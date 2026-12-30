@@ -2,14 +2,16 @@
 //! day, when they leave, what differs from those who stayed
 //! ([`super::churn_compare`]), who is quiet now, and the rest, folded.
 
+use std::collections::HashMap;
+
 use openlens_engine::ChurnReport;
 use openlens_engine::churn::{Daily, State};
+use openlens_engine::commands::people::Beside;
 use openlens_engine::goals::{GoalStanding, Standing};
 
 use super::{card, plain_tile, share_rows};
 use crate::board::{Kpi, kpi_tile};
 use crate::measure::{Chart, Day, GoalLine, Release, big_chart};
-use crate::tables::{Col, TableCard, user_cell};
 use crate::*;
 
 /// A flag made from the quiet users, and how its arms do (#269).
@@ -43,6 +45,11 @@ pub struct ChurnExtras {
     pub audiences: Option<Vec<Audience>>,
     /// The goal on churn, and how the last day stands against it.
     pub goal: Option<GoalStanding>,
+    /// The days and the account of the first quiet users, by id; none when
+    /// they could not be read.
+    pub beside: Option<HashMap<String, Beside>>,
+    /// Why the flag that was just asked for was not made.
+    pub flag_errors: FormErrors,
 }
 
 /// The card `title` while its numbers are being counted (D-390).
@@ -135,24 +142,7 @@ pub fn churn(
                 (curve(b, c, x.goal.as_ref()))
                 (when_they_leave(c))
                 (super::churn_compare::compare(pid, f, c))
-                (quiet(pid, f, c, x))
-                @match x.audiences.as_deref() {
-                    None => p.muted { "The win-back flags cannot be read now." },
-                    Some([]) => {}
-                    Some(audiences) => (TableCard {
-                        label: "Win-back flags",
-                        head: html! { h2 { "Win-back flags" } },
-                        cols: &[Col::Shown("Flag"), Col::Num("Nudged"), Col::Num("Active, last 7 days"), Col::Num("Held out"), Col::Num("Active, last 7 days")],
-                        body: html! { @for a in audiences {
-                            tr {
-                                th scope="row" { a href={ "/p/" (pid) "/flags-edit?key=" (url_enc(&a.flag)) } { code { (a.flag) } } @if !a.enabled { " " span.tag { "off" } } }
-                                td.num { (a.treated) } td.num { strong { (pct(a.treated_active as f64 / a.treated.max(1) as f64)) } }
-                                td.num { (a.held) } td.num { (pct(a.held_active as f64 / a.held.max(1) as f64)) }
-                            }
-                        } },
-                        foot: html! {},
-                    }.render()),
-                }
+                (super::quiet::quiet(pid, f, c, x))
                 (secondary(pid, f, c, x))
             }
         },
@@ -323,97 +313,6 @@ fn in_numbers(pid: &str, f: &Filters, c: &ChurnReport) -> Markup {
     }
 }
 
-/// The limits in use, in words.
-fn quiet_words(q: openlens_engine::churn::Quiet) -> String {
-    let idle = q
-        .idle_days
-        .map(|d| format!("no activity for {d} days or more"));
-    let drop = q
-        .min_drop
-        .map(|d| format!("active on {d} fewer days or more than the window before"));
-    match (idle, drop) {
-        (None, None) => "everyone who has not churned: choose the limits below".to_owned(),
-        (Some(a), None) | (None, Some(a)) => a,
-        (Some(a), Some(b)) => format!("{a}, {b}"),
-    }
-}
-
-/// The users who have not churned, filtered by the reader's own limits: a
-/// table card, with the exports and the win-back flag form for admins once
-/// a limit is chosen.
-fn quiet(pid: &str, f: &Filters, c: &ChurnReport, x: &ChurnExtras) -> Markup {
-    let q = c.quiet_filter;
-    let chosen = q != openlens_engine::churn::Quiet::default();
-    let typed = |v: Option<i64>| v.map_or_else(String::new, |d| d.to_string());
-    let (idle, drop) = (typed(q.idle_days), typed(q.min_drop));
-    let query = format!("idle_days={idle}&min_drop={drop}");
-    // The list, its exports and the flag are about the same users.
-    let kept = html! {
-        input type="hidden" name="env" value=(f.environment);
-        @if let Some(r) = &f.role { input type="hidden" name="role" value=(r); }
-        @if let Some(r) = &f.release { input type="hidden" name="release" value=(r); }
-        @if f.internal { input type="hidden" name="internal" value="1"; }
-    };
-    let limits = html! {
-        form.inline method="get" action={ "/p/" (pid) "/churn#quiet" } {
-            (kept)
-            label { "No activity for " input.narrow type="number" name="idle_days" min="0" max="90" value=(idle); " days or more" }
-            label { "Active days lost against the window before: " input.narrow type="number" name="min_drop" min="0" max="90" value=(drop); " or more" }
-            button.btn type="submit" { "Show" }
-        }
-    };
-    if c.quiet.is_empty() {
-        return html! {
-            div #quiet { (card("quiet-h", "Quiet users", html! {}, html! {
-                (limits)
-                p.muted { "Nobody passes these limits." }
-            })) }
-        };
-    }
-    let foot = html! {
-        div.pad.stack {
-            @if !shared() { (limits) }
-            p.muted.small { "Open a profile to see their last sessions and replays." }
-            @if x.admin && chosen {
-                div.actions {
-                    a.btn href=(detail_url(pid, &format!("/churn/quiet.csv?{query}"), f)) { "CSV" }
-                    a.btn href=(detail_url(pid, &format!("/churn/quiet.json?{query}"), f)) { "JSON" }
-                }
-                form.inline method="post" action={ "/p/" (pid) "/churn/audience" } {
-                    (kept)
-                    input type="hidden" name="idle_days" value=(idle);
-                    input type="hidden" name="min_drop" value=(drop);
-                    label { "Make a flag for them, holding out " input.narrow type="number" name="holdout" min="0" max="50" value="20"; " % as a control group " }
-                    button.btn type="submit" { "Make the flag" }
-                }
-                p.muted.small { "The flag starts off and lists these users (frozen now). Put the nudge behind " code { "openlens.isEnabled(key)" } " and switch it on; the held-out users never get it, so you can compare." }
-            } @else if x.admin {
-                p.muted.small { "Choose a limit to export the list or make a flag for a win-back nudge." }
-            }
-        }
-    };
-    html! {
-        div #quiet {
-            (TableCard {
-                label: "Quiet users",
-                head: html! { h2 { "Quiet users" } span.muted.small { (c.quiet.len()) " of " (compact(c.quiet_matched)) " users, " (quiet_words(q)) } },
-                cols: &[Col::Shown("User"), Col::Shown("Role"), Col::Shown("Last active"), Col::Num("Quiet for"), Col::Num("Active days, last window"), Col::Num("Window before")],
-                body: html! { @for r in &c.quiet {
-                    tr {
-                        td { (user_cell(pid, &r.distinct_id)) }
-                        td.muted { (r.role.as_deref().unwrap_or("—")) }
-                        td.when { (r.last_day) }
-                        td.num { (r.idle_days) " days" }
-                        td.num { (r.recent_days) }
-                        td.num { (r.before_days) }
-                    }
-                } },
-                foot,
-            }.render())
-        }
-    }
-}
-
 /// What people met on their last active day: those who left, and those who
 /// stayed.
 fn friction(pid: &str, c: &ChurnReport) -> Markup {
@@ -429,20 +328,70 @@ fn friction(pid: &str, c: &ChurnReport) -> Markup {
     }
 }
 
-/// The secondary sections, folded: early features, arrival release,
-/// role, who came back and the exit survey.
+/// The rest, in one fold: the win-back flags, the early features, the
+/// release and the role of arrival, who came back, the lifetime and the
+/// exit survey. Open when one of them could not be read.
 fn secondary(pid: &str, f: &Filters, c: &ChurnReport, x: &ChurnExtras) -> Markup {
-    let tz = &f.tz;
+    let unread = x.audiences.is_none() || x.exit.is_none();
     html! {
-        (disclose("In numbers", "", in_numbers(pid, f, c)))
         @if let Some(now) = c.counting {
-            (being_counted("later-h", "Early features, arrival release and who came back", now, tz))
+            (being_counted("later-h", "Early features, arrival release and who came back", now, &f.tz))
         }
-        @if c.counting.is_none() && !c.friction.is_empty() {
-            (disclose("Friction before leaving", "on the last active day", friction(pid, c)))
+        details.card.disclose.churn-more open[unread] {
+            summary {
+                h2 { "More about who left" }
+                span.muted.small { "flags, early features, releases, roles, who came back, exit survey" }
+                (icon("chev"))
+            }
+            div.body {
+                (section("In numbers", in_numbers(pid, f, c)))
+                (win_back(pid, x.audiences.as_deref()))
+                @if c.counting.is_none() && !c.friction.is_empty() {
+                    (section("Friction on the last active day", friction(pid, c)))
+                }
+                (arrivals(c))
+                @if c.counting.is_none() { (section("Who came back", came_back(c))) }
+                (section("Exit survey", exit_survey(c, x)))
+            }
         }
+    }
+}
+
+/// A part of the fold, under its own title.
+fn section(title: &str, body: Markup) -> Markup {
+    html! { section { h3 { (title) } (body) } }
+}
+
+/// The flags made for quiet people, and how many of each group came back.
+fn win_back(pid: &str, audiences: Option<&[Audience]>) -> Markup {
+    let share = |n: i64, of: i64| pct(n as f64 / of.max(1) as f64);
+    match audiences {
+        None => html! { p.alert role="alert" { "The win-back flags cannot be read now." } },
+        Some([]) => html! {},
+        Some(all) => section(
+            "Win-back flags",
+            html! {
+                div.scroll { table {
+                    thead { tr { th scope="col" { "Flag" } (th_num("Nudged")) (th_num("Active, last 7 days")) (th_num("Held out")) (th_num("Active, last 7 days")) } }
+                    tbody { @for a in all {
+                        tr {
+                            th scope="row" { a href={ "/p/" (pid) "/flags-edit?key=" (url_enc(&a.flag)) } { code { (a.flag) } } @if !a.enabled { " " span.tag { "off" } } }
+                            td.num { (a.treated) } td.num { strong { (share(a.treated_active, a.treated)) } }
+                            td.num { (a.held) } td.num { (share(a.held_active, a.held)) }
+                        }
+                    } }
+                } }
+            },
+        ),
+    }
+}
+
+/// The people first seen in the 90 days: what they tried early, the release
+/// and the role they came with.
+fn arrivals(c: &ChurnReport) -> Markup {
+    html! {
         @if !c.lift.is_empty() {
-            (disclose("Features tried in the first 14 days", &format!("{} features", c.lift.len()), html! {
+            (section("Features tried in the first 14 days", html! {
                 div.scroll { table {
                     thead { tr { th scope="col" { "Feature" } (th_num("Tried it")) (th_num("Churned")) (th_num("Did not")) (th_num("Churned")) } }
                     tbody { @for l in &c.lift {
@@ -457,7 +406,7 @@ fn secondary(pid: &str, f: &Filters, c: &ChurnReport, x: &ChurnExtras) -> Markup
             }))
         }
         @if !c.by_release.is_empty() {
-            (disclose("By arrival release", "", html! {
+            (section("By arrival release", html! {
                 div.scroll { table {
                     thead { tr { th scope="col" { "Release" } (th_num("Users")) (th_num("Churned")) } }
                     tbody { @for (r, n, s) in &c.by_release { tr { th scope="row" { code { (r) } } td.num { (compact(*n)) } td.num { (pct(*s)) } } } }
@@ -466,7 +415,7 @@ fn secondary(pid: &str, f: &Filters, c: &ChurnReport, x: &ChurnExtras) -> Markup
             }))
         }
         @if !c.by_role.is_empty() {
-            (disclose("By role", "", html! {
+            (section("By role", html! {
                 div.scroll { table {
                     thead { tr { th scope="col" { "Role" } (th_num("Users")) (th_num("Still here at 30 days")) } }
                     tbody { @for (r, n, s) in &c.by_role { tr { th scope="row" { (r) } td.num { (compact(*n)) } td.num { (pct(*s)) } } } }
@@ -474,31 +423,43 @@ fn secondary(pid: &str, f: &Filters, c: &ChurnReport, x: &ChurnExtras) -> Markup
                 p.muted.small { "Users first seen in these 90 days." }
             }))
         }
-        @if c.counting.is_none() { (disclose("Who came back", &if c.winback.users == 0 { "nobody, last 30 days".to_owned() } else { format!("{} users, last 30 days", c.winback.users) }, html! {
-            @if c.winback.users == 0 { p.muted { "Nobody came back after churning in the last 30 days." } }
-            @else {
-                p { strong { (c.winback.users) } " users came back in the last 30 days, active " (format!("{:.1}", c.winback.mean_active_days)) " days since on average." }
-                p.small { "On release: " @for (i, (r, n)) in c.winback.by_release.iter().enumerate() { @if i > 0 { ", " } code { (r) } " (" (n) ")" } }
-                p.small { "First used: " @for (i, (r, n)) in c.winback.by_feature.iter().enumerate() { @if i > 0 { ", " } code { (r) } " (" (n) ")" } }
-                (counted_to(c))
+    }
+}
+
+/// Those who had left and were seen again.
+fn came_back(c: &ChurnReport) -> Markup {
+    let of = |all: &[(String, i64)]| {
+        html! { @for (i, (name, n)) in all.iter().enumerate() { @if i > 0 { ", " } code { (name) } " (" (n) ")" } }
+    };
+    html! {
+        @if c.winback.users == 0 {
+            p.muted { "Nobody came back after churning in the last 30 days." }
+        } @else {
+            p { strong { (c.winback.users) } " users came back in the last 30 days, active " (format!("{:.1}", c.winback.mean_active_days)) " days since on average." }
+            p.small { "On release: " (of(&c.winback.by_release)) }
+            p.small { "First used: " (of(&c.winback.by_feature)) }
+            (counted_to(c))
+        }
+    }
+}
+
+/// Why people cancel, in their own answers (#269).
+fn exit_survey(c: &ChurnReport, x: &ChurnExtras) -> Markup {
+    let Some(ev) = &x.churn_event else {
+        return html! {
+            p.muted { "Declare the app's cancel event in the feature map (" code { "churn_event: subscription_cancelled" } "): users who send it count as churned at once, and a survey triggered on it becomes the exit survey shown here." }
+        };
+    };
+    html! {
+        p.small { code { (ev) } " · " (c.cancelled) " users cancelled in the window." }
+        @if x.exit.is_none() { p.alert role="alert" { "The answers of the exit survey could not be read now." } }
+        @if x.exit.as_ref().is_some_and(Vec::is_empty) { p.muted { "No survey is triggered on " code { (ev) } " yet: add one on the Surveys page to ask why they leave." } }
+        @for s in x.exit.iter().flatten() {
+            p { strong { (s.key) } @if s.answers.is_empty() { span.muted { " · no answer in the last 30 days" } } }
+            ul.plain-list.small {
+                @for (a, n) in &s.answers { li { (a) " · " (n) } }
+                @for t in &s.latest_text { li.muted { "“" (t) "”" } }
             }
-        })) }
-        (disclose("Exit survey", if x.churn_event.is_none() { "no cancel event declared" } else { "" }, html! {
-            @match &x.churn_event {
-                None => p.muted { "Declare the app's cancel event in the feature map (" code { "churn_event: subscription_cancelled" } "): users who send it count as churned at once, and a survey triggered on it becomes the exit survey shown here." },
-                Some(ev) => {
-                    p.small { code { (ev) } " · " (c.cancelled) " users cancelled in the window." }
-                    @if x.exit.is_none() { p.alert role="alert" { "The answers of the exit survey could not be read now." } }
-                    @if x.exit.as_ref().is_some_and(Vec::is_empty) { p.muted { "No survey is triggered on " code { (ev) } " yet: add one on the Surveys page to ask why they leave." } }
-                    @for s in x.exit.iter().flatten() {
-                        p { strong { (s.key) } @if s.answers.is_empty() { span.muted { " · no answer in the last 30 days" } } }
-                        ul.plain-list.small {
-                            @for (a, n) in &s.answers { li { (a) " · " (n) } }
-                            @for t in &s.latest_text { li.muted { "“" (t) "”" } }
-                        }
-                    }
-                }
-            }
-        }))
+        }
     }
 }

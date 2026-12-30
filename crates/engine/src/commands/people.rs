@@ -6,7 +6,7 @@
 //! `explore.churn`: a reader, never a share link, and only people measured
 //! in detail.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 
@@ -121,11 +121,66 @@ impl Command for List {
                 let role = map.as_ref().and_then(|m| m.resolve_role(&raw));
                 role.map_or_else(|| raw.clone(), str::to_owned)
             });
-            let account = known.account.filter(|a| !a.is_empty());
-            one.small_account = account.as_ref().is_some_and(|a| !named.contains(a));
-            one.account = account.filter(|a| named.contains(a));
+            (one.account, one.small_account) = shown(known.account, &named);
         }
         Ok(out)
+    }
+}
+
+/// What a page shows beside somebody it already names.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Beside {
+    /// The days they were active, oldest first (UTC).
+    pub days: Vec<String>,
+    /// Their account, when it has enough known users to be named.
+    pub account: Option<String>,
+    /// They have an account with too few known users to be named.
+    pub small_account: bool,
+}
+
+/// The days of the last `n`, up to yesterday, on which each of `ids` was
+/// active, and their account. For the people that another list chose: at most
+/// a page of them is read.
+///
+/// # Errors
+/// The project is not there, or the days or the people cannot be read.
+pub async fn beside<H: Host>(
+    host: &H,
+    project: &str,
+    filters: &Filters,
+    ids: &[&str],
+    n: i64,
+) -> Result<HashMap<String, Beside>, Error> {
+    let p = host.project(project).await.ok_or(Error::NotFound)?;
+    let ids = ids.get(..people_list::PAGE).unwrap_or(ids);
+    let storage = |e: openlens_meta::MetaError| Error::Unavailable(e.to_string());
+    let named = named(&host.meta().account_plans(&p.id).map_err(storage)?);
+    let map = host.feature_map(&p.id).await.map(|(m, _)| m);
+    let mut days = people_list::days_of(host.query(), &p.id, map.as_ref(), filters, (ids, n))
+        .await
+        .map_err(|e| Error::Unavailable(e.to_string()))?;
+    let mut out = HashMap::new();
+    for id in ids {
+        let known = host.meta().person(&p.id, id).map_err(storage)?;
+        let (account, small_account) = shown(known.and_then(|k| k.account), &named);
+        out.insert(
+            (*id).to_owned(),
+            Beside {
+                days: days.remove(*id).unwrap_or_default(),
+                account,
+                small_account,
+            },
+        );
+    }
+    Ok(out)
+}
+
+/// The account to show, and whether there is one too small for it.
+fn shown(account: Option<String>, named: &HashSet<String>) -> (Option<String>, bool) {
+    match account.filter(|a| !a.is_empty()) {
+        Some(a) if named.contains(&a) => (Some(a), false),
+        Some(_) => (None, true),
+        None => (None, false),
     }
 }
 

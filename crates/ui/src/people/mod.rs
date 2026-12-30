@@ -13,6 +13,7 @@ mod audience;
 mod churn;
 mod churn_compare;
 mod moves;
+mod quiet;
 mod recurring;
 mod retention;
 mod teams;
@@ -21,13 +22,31 @@ mod visitors;
 pub use accounts::{AccountsView, accounts};
 pub use audience::{AudienceAsk, AudienceView, Counted, audience};
 pub use churn::*;
+pub use quiet::{HOLDOUT_FIELD, QUIET_DAYS};
 pub use retention::*;
 pub use visitors::visitors;
 
 #[cfg(test)]
 mod churn_tests;
 #[cfg(test)]
+mod quiet_tests;
+#[cfg(test)]
 mod tests;
+
+/// Of the `n` days that start on `from`, those that `days` holds.
+fn came_on(days: &[String], from: chrono::NaiveDate, n: i64) -> Vec<bool> {
+    let mut came = vec![false; usize::try_from(n).unwrap_or(0)];
+    for day in days
+        .iter()
+        .filter_map(|d| d.parse::<chrono::NaiveDate>().ok())
+    {
+        let at = usize::try_from((day - from).num_days()).ok();
+        if let Some(c) = at.and_then(|i| came.get_mut(i)) {
+            *c = true;
+        }
+    }
+    came
+}
 
 /// A People page's head: its title and one line under it.
 fn head(title: &str, line: Markup) -> Markup {

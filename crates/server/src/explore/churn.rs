@@ -1,6 +1,7 @@
 //! The Churn page.
 
 use super::*;
+use openlens_engine::commands::people::beside;
 
 /// `GET /p/{id}/churn` (#247).
 pub(crate) async fn churn(
@@ -26,16 +27,34 @@ pub(crate) async fn churn(
     );
     let quiet = quiet_of(&raw);
     // Streamed when slow (#686, D-073).
-    crate::streamed::page(shell, content(state, p, f, quiet, viewer.admin)).await
+    let asked = Asked {
+        quiet,
+        admin: viewer.admin,
+        flag_errors: openlens_ui::FormErrors::new(),
+    };
+    crate::streamed::page(shell, content(state, p, f, asked)).await
 }
 
-/// The page, computed now, for a reader who is an `admin` or not.
-async fn content(
+/// What the page is asked for, besides its filters.
+pub(super) struct Asked {
+    /// The limits of the quiet users.
+    pub quiet: openlens_engine::churn::Quiet,
+    /// The reader is an admin.
+    pub admin: bool,
+    /// Why the flag for the quiet users was not made, when it was asked for.
+    pub flag_errors: openlens_ui::FormErrors,
+}
+
+/// The page, computed now; a refused flag answers 400 with its dialog open.
+pub(super) async fn content(
     state: AppState,
     p: openlens_meta::Project,
     f: openlens_engine::Filters,
-    quiet: openlens_engine::churn::Quiet,
-    admin: bool,
+    Asked {
+        quiet,
+        admin,
+        flag_errors,
+    }: Asked,
 ) -> Response {
     let map = crate::load_map(&state, &p.id).await;
     let input = cmd::ChurnInput {
@@ -65,17 +84,24 @@ async fn content(
         key: &p.api_key,
     };
     let churn_event = map.as_ref().and_then(|(m, _)| m.churn_event.clone());
+    let ids: Vec<&str> = c.quiet.iter().map(|q| q.distinct_id.as_str()).collect();
+    let days = openlens_ui::QUIET_DAYS;
+    let known = beside(&state, &p.id, &f, &ids, days).await;
+    let status = if flag_errors.is_empty() {
+        StatusCode::OK
+    } else {
+        StatusCode::BAD_REQUEST
+    };
     let extras = openlens_ui::ChurnExtras {
         admin,
         exit: exit_answers(&state, &p.id, churn_event.as_deref(), admin).await,
         audiences: audiences(&state, &p.id).await,
         churn_event,
         goal: block(&p.id, "goal on churn", goal_of(&state, &p.id, &c)).flatten(),
+        beside: block(&p.id, "days of the quiet users", known),
+        flag_errors,
     };
-    html_page(
-        StatusCode::OK,
-        openlens_ui::churn(&info, &b, &f, &c, &extras),
-    )
+    html_page(status, openlens_ui::churn(&info, &b, &f, &c, &extras))
 }
 
 /// The goal on churn, against the rate of the last day.

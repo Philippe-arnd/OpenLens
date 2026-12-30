@@ -358,18 +358,11 @@ fn people(p: &ProjectInfo<'_>, f: &Filters, v: &AudienceView<'_>) -> Markup {
 
 /// The squares of a person: one a day, or one a week for a long period.
 fn squares(list: &PeopleList, one: &Listed) -> Markup {
-    let day = |t: &str| t.parse::<chrono::NaiveDate>().ok();
-    let n = usize::try_from(list.period_days).unwrap_or(0);
-    let mut came = vec![false; n];
-    if let Some(from) = day(&list.from) {
-        for d in one.days.iter().filter_map(|d| day(d)) {
-            if let Ok(i) = usize::try_from((d - from).num_days())
-                && let Some(c) = came.get_mut(i)
-            {
-                *c = true;
-            }
-        }
-    }
+    let n = list.period_days;
+    let came = match list.from.parse() {
+        Ok(from) => super::came_on(&one.days, from, n),
+        Err(_) => Vec::new(),
+    };
     let (each, what) = if n > 28 { (7, "week") } else { (1, "day") };
     let marks: Vec<DayMark> = came
         .chunks(each)

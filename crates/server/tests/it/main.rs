@@ -77,6 +77,7 @@ mod pages;
 mod portfolio;
 mod privacy;
 mod probes;
+mod quiet_people;
 mod reach;
 mod real_journeys;
 mod recurring;
