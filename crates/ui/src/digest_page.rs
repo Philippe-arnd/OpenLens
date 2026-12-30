@@ -94,7 +94,7 @@ pub fn digest(p: &ProjectInfo<'_>, d: &openlens_engine::Digest, mailed: bool) ->
                 (crate::digest_story::story(d))
                 section.kpis aria-label="Key numbers" {
                     @let a_day = if d.population.is_some() { " a day" } else { "" };
-                    @for (label, x) in [("Active users", &d.users), ("All visitors", &d.visitors)] {
+                    @for (label, x) in [("Active people", &d.users), ("All visitors", &d.visitors)] {
                         (digest_tile(&format!("{label}{a_day}"), x.now, x.before, x.change()))
                     }
                     @for (label, x) in [("Sessions", &d.sessions), ("Errors", &d.errors)] {

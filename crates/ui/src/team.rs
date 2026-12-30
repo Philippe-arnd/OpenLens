@@ -37,7 +37,7 @@ pub fn projects(
         None,
         html! {
             div.heading {
-                div { h1 { "Projects" } p.muted { "One per app. Pick one to open its Focus board." } }
+                div { h1 { "Projects" } p.muted { "One per app. Pick one to open its Home." } }
                 @if admin { a.btn href="/settings" { (icon("gear")) "Administration" } }
             }
             @if let Some(s) = setup { (crate::get_started_line(s)) }
@@ -58,7 +58,7 @@ pub fn projects(
                                 p.muted { "No events in the last 7 days" }
                             }
                             @if let Some(t) = &p.last_event { p.muted.small { "Last event " (t.get(..16).unwrap_or(t)) " UTC" } }
-                            // What the Focus board's strip says first, from
+                            // What the Home page says first, from
                             // the metadata only (no query): is it up, is
                             // anything open.
                             @let (tone, word) = match p.app_state {

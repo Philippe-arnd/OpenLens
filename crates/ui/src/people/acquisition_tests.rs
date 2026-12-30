@@ -1,7 +1,5 @@
 //! People › Acquisition (#1355).
 
-#![allow(clippy::unwrap_used)]
-
 use super::*;
 use openlens_engine::{AcquisitionName, AcquisitionReport, AcquisitionRow, AcquisitionSteps};
 

@@ -89,7 +89,7 @@ pub fn person(
                 a.btn href=(all_events) { "All their events" }
                 @if admin {
                     (crate::components::more_menu("person-more", "More actions", html! {
-                        a href={ (page) "/export.json" } { (icon("down")) "Export their data" }
+                        a href={ (page) "/export.json" } { (icon("download")) "Export their data" }
                         a.danger href=(confirm_href(&page, Confirm::Forget)) { (icon("trash")) "Forget this person…" }
                     }))
                 }

@@ -31,6 +31,8 @@ pub(super) async fn click_map_for(
         filters,
         viewport: None,
         cells: None,
+        // Neither the page nor the overlay shows the rest.
+        clicks_only: true,
     };
     pages::GetClickMap::run(state, &Caller::default(), input).await
 }
@@ -45,7 +47,7 @@ pub(super) async fn pages_for(
     let input = pages::ListInput {
         project: p.id.clone(),
         filters,
-        viewport: None,
+        ..pages::ListInput::default()
     };
     Ok(pages::List::run(state, &Caller::default(), input)
         .await?

@@ -124,14 +124,14 @@ fn goal_of(
 }
 
 /// Answers of the surveys shown on the map's `churn_event` (an exit
-/// survey, #269); none when they, or the surveys, could not be read. What
-/// somebody wrote comes with them when `texts` (D-116).
+/// survey, #269); none when they, or the surveys, could not be read. The free
+/// answers come with them for an admin only (`texts`, D-116).
 async fn exit_answers(
     state: &AppState,
     project: &str,
     churn_event: Option<&str>,
     texts: bool,
-) -> Option<Vec<openlens_engine::SurveyResults>> {
+) -> Option<Vec<openlens_engine::surveys::SurveyResults>> {
     let Some(ev) = churn_event else {
         return Some(Vec::new());
     };
@@ -156,7 +156,7 @@ async fn exit_answers(
     // One that nobody answered is there all the same.
     for key in keys {
         if !answers.iter().any(|r| r.key == key) {
-            answers.push(openlens_engine::SurveyResults {
+            answers.push(openlens_engine::surveys::SurveyResults {
                 key,
                 ..Default::default()
             });

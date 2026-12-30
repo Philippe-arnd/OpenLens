@@ -125,12 +125,13 @@ async fn content(
         read(&state.query, &p.id, map, &f, use_in(Cadence::Daily, false)).await
     };
     let caller = Caller::default();
-    let (b, anyone, weeks, shape, list) = tokio::join!(
+    let (b, anyone, weeks, shape, list, home) = tokio::join!(
         filter_bar(&state, &p.id, &f, map.map(|(m, _)| m)),
         openlens_engine::any_person(&state.query, &p.id),
         by_week,
         read(&state.query, &p.id, map, &f, use_in(cadence, true)),
-        List::run(&state, &caller, input)
+        List::run(&state, &caller, input),
+        crate::boards::from_home(&state, &p.id, &f, map)
     );
     let b = match b {
         Ok(b) => b,
@@ -173,6 +174,7 @@ async fn content(
                 list: list.as_ref(),
                 refused: refused.as_deref(),
                 accounts: accounts::sends_accounts(&state, &p.id),
+                home: &home,
             },
         ),
     )

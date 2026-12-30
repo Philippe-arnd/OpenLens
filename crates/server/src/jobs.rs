@@ -182,6 +182,8 @@ pub(crate) async fn run_jobs(state: AppState, digest: Job, digest_first: Duratio
     });
     // Feedback themes (#1127): checked every 10 minutes.
     feedback_themes::spawn(state.clone());
+    // The moments of new recordings (#1388): every 10 minutes.
+    replay_reading::spawn(state.clone());
     // Follow-up questions' cohorts (#1131): read every 10 minutes.
     cohorts::spawn(state.clone());
     // Weekly digest: checked every 10 minutes.

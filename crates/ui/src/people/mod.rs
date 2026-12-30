@@ -26,7 +26,6 @@ pub use acquisition::acquisition;
 pub use audience::{AudienceAsk, AudienceView, Counted, audience};
 pub use churn::*;
 pub use lifecycle::lifecycle;
-pub(crate) use lifecycle::stages;
 pub use quiet::{HOLDOUT_FIELD, QUIET_DAYS};
 pub use retention::*;
 pub use revenue::{RevenueView, revenue};
@@ -82,7 +81,6 @@ fn plain_tile(label: &str, value: Markup, sub: String) -> Markup {
         label,
         Kpi {
             value,
-            graded: None,
             more: None,
             sub,
             moved: None,

@@ -19,6 +19,8 @@ fn a_label_says_whether_its_kpi_is_a_share() {
         assert_eq!(label_is_share(&label), share, "{label}");
     }
     assert!(!label_is_share("A KPI of an older version"));
+    // An objective closed before 0.21 keeps the name of its time (#1307).
+    assert!(label_is_share("Task completion"));
 }
 
 #[test]

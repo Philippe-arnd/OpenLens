@@ -22,7 +22,7 @@ fn breadcrumbs_follow_the_section_and_the_instance_pages() {
         .into_string();
     assert!(i.contains("Administration") && i.contains("aria-current=\"page\">Storage"));
     assert!(
-        Crumbs::of("Focus board", Some(&p))
+        Crumbs::of("Home", Some(&p))
             .render()
             .into_string()
             .contains("aria-current=\"page\">Demo")
@@ -212,10 +212,10 @@ fn a_page_shows_its_section_tabs_with_the_current_one_marked() {
         "one page, no tabs"
     );
     assert!(
-        section_tabs("Focus board", &p).into_string().is_empty(),
+        section_tabs("Home", &p).into_string().is_empty(),
         "the board"
     );
-    assert_eq!(group_of("Focus board").map(|g| g.label), Some("Home"));
+    assert_eq!(group_of("Home").map(|g| g.label), Some("Home"));
 }
 
 /// A project may bear the name of a page: that page still says where it
@@ -538,9 +538,12 @@ fn pages_carry_no_inline_style_and_no_script() {
         setup: Some((1, 3)),
         ..Board::default()
     };
-    let board = crate::board(&demo(), &b, &Filters::default(), "http://x", None, &[]).into_string();
-    // The alerts and the setup are one status strip (#614).
-    assert_eq!(board.matches(r#"class="card now""#).count(), 1);
+    let board = crate::board(&demo(), &b, &Filters::default(), "http://x", None).into_string();
+    // The incident and the setup have a line each (#1316).
+    for line in ["1 incident is open", "1 of 3 required setup steps are done"] {
+        let text = board.replace("<strong>", "").replace("</strong>", "");
+        assert_eq!(text.matches(line).count(), 1, "{line}: {text}");
+    }
     assert!(board.contains("class=\"topbar\"") && board.contains("aria-label=\"Breadcrumb\""));
     let pages = [
         board,

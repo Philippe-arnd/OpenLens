@@ -1,7 +1,5 @@
 //! People › Revenue (#1357).
 
-#![allow(clippy::unwrap_used)]
-
 use super::*;
 use openlens_engine::recurring::{
     AccountRevenue, Behaviour, FeatureUse, InCurrency, Kind, Month, Moved, Recurring, SmallMoved,

@@ -19,9 +19,14 @@ pub(crate) async fn forms(
     let f = q.filters(&auth::tz_for(&state, &headers));
     let map = crate::load_map(&state, &p.id).await;
     let caller = Caller::default();
+    let input = cmd::FormsInput {
+        project: p.id.clone(),
+        filters: f.clone(),
+        days: None,
+    };
     let (b, list) = tokio::join!(
         filter_bar(&state, &p.id, &f, map.as_ref().map(|(m, _)| m)),
-        cmd::Forms::run(&state, &caller, filtered(&p, &f))
+        cmd::Forms::run(&state, &caller, input)
     );
     let info = openlens_ui::ProjectInfo {
         id: &p.id,

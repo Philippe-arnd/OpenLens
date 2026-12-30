@@ -22,12 +22,14 @@ fn enc(v: &str) -> String {
 pub(crate) fn feedback(
     c: &Client,
     project: &str,
-    feature: Option<&str>,
+    texts: &[(&str, &Option<String>)],
     days: Option<i64>,
 ) -> Result<bool, String> {
     let mut q = Vec::new();
-    if let Some(f) = feature {
-        q.push(format!("feature={}", enc(f)));
+    for (key, value) in texts {
+        if let Some(v) = value {
+            q.push(format!("{key}={}", enc(v)));
+        }
     }
     if let Some(d) = days {
         q.push(format!("days={d}"));

@@ -46,7 +46,7 @@ fn gone(a: &Action, unread: bool) -> bool {
 }
 
 /// Does `a` wait for a person's decision?
-pub(super) fn waits(a: &Action, unread: bool) -> bool {
+fn waits(a: &Action, unread: bool) -> bool {
     matches!(a.state, State::New | State::Proposed) && !gone(a, unread)
 }
 

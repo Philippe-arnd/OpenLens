@@ -11,7 +11,7 @@
 //! reload would wipe what they type). Beside the checklist (under it on
 //! a phone, #857), the *Now* line and what the agent did (#805,
 //! `setup_activity`). Once the required steps are done, the page stops
-//! refreshing and leads to the Focus board (#857).
+//! refreshing and leads to Home (#857).
 
 use openlens_engine::commands::setup::{Activity, By, ProjectSetup, ProjectStep};
 
@@ -76,6 +76,14 @@ pub fn project_setup_steps(s: &ProjectSetup) -> Vec<SetupStep> {
         .collect()
 }
 
+/// What to ask the coding agent for the feature map of `name`; Home shows it
+/// too while there is none (#1316).
+pub(crate) fn map_prompt(name: &str, id: &str) -> String {
+    format!(
+        "Write openlens.features.yaml for {name} (OpenLens project `{id}`): features, entry points, success events and roles. Lint it, push it with `push_feature_map`, then read `map_health` and fix what it finds."
+    )
+}
+
 /// What a step does, and the action: a prompt for the agent's steps (the
 /// app and project named), a sentence and a link for the person's.
 fn explain(s: &ProjectSetup, key: &str) -> (&'static str, Action) {
@@ -102,9 +110,7 @@ fn explain(s: &ProjectSetup, key: &str) -> (&'static str, Action) {
         ),
         "map" => (
             "The feature map names the app's features, their pages and their success events. Every number on the board is read through it.",
-            prompt(format!(
-                "Write openlens.features.yaml for {name} (OpenLens project `{id}`): features, entry points, success events and roles. Lint it, push it with `push_feature_map`, then read `map_health` and fix what it finds."
-            )),
+            prompt(map_prompt(name, id)),
         ),
         "release" => (
             "The SDK tags every event with the app's release (its version or commit), so each release is compared with the days before it.",
@@ -343,7 +349,7 @@ pub fn setup_progress_page(p: &ProjectInfo<'_>, s: &ProjectSetup, v: &SetupProgr
                     }
                     @if s.complete() {
                         div.actions.setup-done {
-                            a.btn.primary href={ "/p/" (url_enc(p.id)) } { (icon("board")) "Go to the Focus board" }
+                            a.btn.primary href={ "/p/" (url_enc(p.id)) } { (icon("board")) "Go to Home" }
                         }
                     }
                 }
@@ -462,7 +468,7 @@ mod tests {
 
     /// #857: what the agent does comes after the steps in the page (so a
     /// phone shows the steps first), and once the required steps are done
-    /// the page leads to the Focus board and stops refreshing.
+    /// the page leads to Home and stops refreshing.
     #[test]
     fn a_set_up_project_leads_to_the_focus_board_and_holds_still() {
         use openlens_engine::commands::setup::activity::{Now, NowState};
@@ -493,13 +499,13 @@ mod tests {
         let html = setup_progress_page(&p, &s, &v).into_string();
         let steps = html.find("aria-label=\"Setup progress\"");
         assert!(steps.is_some() && steps < html.find("id=\"now-h\""));
-        assert!(!html.contains("Go to the Focus board"));
+        assert!(!html.contains("Go to Home"));
         for st in &mut s.steps {
             st.done = true;
         }
         s.done = s.total;
         let html = setup_progress_page(&p, &s, &v).into_string();
-        assert!(html.contains("href=\"/p/shop\"") && html.contains("Go to the Focus board"));
+        assert!(html.contains("href=\"/p/shop\"") && html.contains("Go to Home"));
         assert!(!html.contains("http-equiv=\"refresh\""));
     }
 }

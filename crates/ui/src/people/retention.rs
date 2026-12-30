@@ -1,5 +1,5 @@
 //! Retention (#619): the weekly cohorts and the line that sums them up,
-//! moved from the Focus board, which links here (#1198), and how long users
+//! moved from Home, which links here (#1198), and how long users
 //! stay, drawn as a survival curve (it was a list of days on Churn).
 
 use super::{card, head};

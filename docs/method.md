@@ -46,7 +46,7 @@ The agent reads what is known (`findings`, `learnings`, `goals`), compares (`ins
 
 ### 4. Improve: what do we change?
 
-The finding enters **Next actions**, the inbox of decisions, shown five at a time. With `propose_action` the agent adds options with their cost, its advice, and a **prediction**. The person approves, asks for more evidence, or dismisses with a reason.
+The finding enters **Next actions**, the inbox of decisions, shown five at a time. With `propose_action` the agent adds options with their cost, its advice, and a **prediction**. The person approves, asks for more evidence, or dismisses with a reason. They can undo an approval until its issue is recorded, and a dismissal while it lasts.
 
 `evidence_budget` says beforehand whether the traffic can show the change. The agent reads `change_brief` before it codes, and `change_impact` before the merge: who the change touches, and what to read first afterwards. It files the ticket with its own tools and records the link (`record_ticket`). OpenLens files nothing.
 
@@ -69,10 +69,10 @@ In between, OpenLens alerts on facts (the app is down, a job failed, a goal's gu
 | Backfill | Agent | `openlens-cli import` loads users and past successes from the app's database or an export. |
 | Verify | Agent | `openlens-cli verify` checks the round trip, the roles and each feature's events. `openlens-cli features lint` checks the map against the code. |
 | Agree the alerts | Both | The agent proposes rules and sets those the person confirms. Optional. |
-| First login | Person | The Focus board already holds data. |
+| First login | Person | Home already holds data. |
 
 `openlens-cli rules` prints the block to add to the app's `AGENTS.md`: keep the map current, record each release, analyse, conclude.
 
-The person sees the Focus board, *Next actions*, and the people, sessions and events behind each number. The rest is for agents: MCP tools, read-only SQL and exports. You ask your agent, and it asks OpenLens.
+The person sees Home, *Next actions*, and the people, sessions and events behind each number. The rest is for agents: MCP tools, read-only SQL and exports. You ask your agent, and it asks OpenLens.
 
 The dashboard's footer calls the same five steps *map → measure → focus → act → compare*. The plan behind the method is in [vision.md](vision.md).

@@ -21,8 +21,8 @@
 
 
   /* Each ⓘ anchors its own popover (ids: the CSP forbids style=). */
-  #kpi-churn-rate-btn { anchor-name: --kpi-churn-rate; }
-  #kpi-churn-rate { position-anchor: --kpi-churn-rate; }
+  #kpi-churn-btn { anchor-name: --kpi-churn; }
+  #kpi-churn { position-anchor: --kpi-churn; }
   #kpi-net-change-btn { anchor-name: --kpi-net-change; }
   #kpi-net-change { position-anchor: --kpi-net-change; }
   #kpi-at-risk-now-btn { anchor-name: --kpi-at-risk-now; }

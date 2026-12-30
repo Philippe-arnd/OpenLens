@@ -54,6 +54,7 @@ pub fn revenue(p: &ProjectInfo<'_>, b: &Board, f: &Filters, v: &RevenueView<'_>)
                     p.alert role="alert" { "The subscriptions could not be read now. Reload the page to try again." }
                 }
                 @if let Some(r) = v.recurring { (recurring::section(p.id, f, r)) }
+                (crate::board::moved::plans(b))
                 @match v.payments {
                     Some(r) => { (counted) (payments(r)) },
                     None if subscribed => {}

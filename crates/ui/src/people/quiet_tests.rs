@@ -1,7 +1,5 @@
 //! *Going quiet* and the flag for these people (#1353).
 
-#![allow(clippy::unwrap_used)]
-
 use std::collections::HashMap;
 
 use super::*;

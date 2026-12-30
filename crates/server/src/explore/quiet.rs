@@ -150,15 +150,15 @@ pub(crate) async fn make_audience(
                 filters: Some(filters.clone()),
             };
             match cmd::MakeAudience::run(&state, &Caller::default(), input).await {
-                Ok(made) => Ok(made.key),
+                Ok(made) => Ok(made),
                 Err(Error::NotFound) => return not_found("No such project."),
                 Err(Error::Unavailable(e)) => return not_found(&e),
                 Err(Error::Invalid(e) | Error::Storage(e)) => Err(FormErrors::form(&e)),
             }
         }
     };
-    let key = match made {
-        Ok(key) => key,
+    let made = match made {
+        Ok(made) => made,
         Err(errors) => {
             let asked = super::churn::Asked {
                 quiet,
@@ -168,8 +168,8 @@ pub(crate) async fn make_audience(
             return super::churn::content(state, p, filters, asked).await;
         }
     };
-    crate::privacy::audit(&state, &headers, Some(&p.id), "flag.save", &key);
-    Redirect::to(&format!("/p/{}/flags-edit?key={key}", p.id)).into_response()
+    crate::privacy::audit(&state, &headers, Some(&p.id), "flag.save", &made.said);
+    Redirect::to(&format!("/p/{}/flags-edit?key={}", p.id, made.key)).into_response()
 }
 
 /// `GET /api/projects/{id}/churn[?idle_days=][&min_drop=]` with the page's

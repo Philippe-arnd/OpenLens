@@ -52,6 +52,7 @@ fn page(path: &str, views: i64, hotspots: Vec<Hotspot>) -> PageStats {
         reach_half: 0.6,
         reach_end: 0.2,
         hotspots,
+        ..PageStats::default()
     }
 }
 
@@ -281,6 +282,7 @@ fn feature_flow_colours_nodes_by_class_and_keeps_the_table_as_a_disclosure() {
         sessions: 10,
         succeeded: 6,
         partial: true,
+        ..openlens_engine::Flow::default()
     };
     let html = flows(
         &demo(),

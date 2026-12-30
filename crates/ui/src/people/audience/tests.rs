@@ -1,7 +1,5 @@
 //! The Audience page's tests (#1349).
 
-#![allow(clippy::unwrap_used)]
-
 use super::*;
 use openlens_engine::people_list::Totals;
 use openlens_engine::use_shape::Group;
@@ -123,6 +121,7 @@ fn view<'a>(ask: &'a AudienceAsk, s: &'a Shape, l: &'a PeopleList) -> AudienceVi
         list: Some(l),
         refused: None,
         accounts: false,
+        home: &FromHome::BeingCounted,
     }
 }
 

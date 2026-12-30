@@ -247,7 +247,7 @@ fn the_churn_chart_is_named_after_what_it_counts() {
         html.contains("aria-label=\"Users churned per week\""),
         "{html}"
     );
-    assert!(!html.contains("Daily active users"), "{html}");
+    assert!(!html.contains("Daily active people"), "{html}");
 }
 
 /// #1147 (D-217): the last places are rows with both shares and a session

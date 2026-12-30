@@ -491,6 +491,18 @@ async fn the_feature_flow_page_and_api() {
     let api = body_text(get(&h, "/api/projects/default/flows", None, true).await).await;
     let v: serde_json::Value = serde_json::from_str(&api).unwrap();
     assert!(v["sessions"].as_i64().unwrap() <= 1, "{api}");
+    // Nothing is a success in this map: the flow is there, and says it.
+    assert!(v["first_success"].is_null() && v["first_success_note"].is_string());
+
+    // `from` and `to` are also the days of the period: the feature then has
+    // another name (#1440).
+    let today = chrono::Utc::now().date_naive();
+    let first = today - chrono::Duration::days(1);
+    let days = format!("/api/projects/default/flows?from={first}&to={today}&after=cart");
+    let v = body_text(get(&h, &days, None, true).await).await;
+    let v: serde_json::Value = serde_json::from_str(&v).unwrap();
+    assert_eq!(v["period"]["from"], first.to_string(), "{v}");
+    assert_eq!(v["steps"][0][0][0], "cart", "{v}");
 }
 
 #[tokio::test]
@@ -513,7 +525,27 @@ async fn the_live_view_shows_who_is_here_and_refreshes() {
         "10;url=/p/default/live?env=production&tz=UTC"
     );
     let html = body_text(r).await;
-    assert!(html.contains("Active now") && html.contains("$pageview") && !html.contains(" style="));
+    assert!(html.contains("in the last 5 minutes") && html.contains("Opened <code>"));
+    assert!(!html.contains(" style="));
+    // No address yet: the first check says so, and the two others stay.
+    assert!(
+        html.contains("Nobody asks the app whether it answers"),
+        "{html}"
+    );
+    assert!(html.contains("No alert is open"));
+    // The fold is in the address, so the next load keeps it open.
+    let r = get(
+        &h,
+        "/p/default/live?env=production&more=1",
+        Some(&owner),
+        false,
+    )
+    .await;
+    assert_eq!(
+        r.headers()["refresh"],
+        "10;url=/p/default/live?env=production&more=1"
+    );
+    assert!(body_text(r).await.contains("aria-expanded=\"true\""));
 }
 
 #[tokio::test]
@@ -802,14 +834,8 @@ async fn revenue_shows_only_when_success_events_carry_amounts() {
     let (status, _) = post(&h, "/capture", batch(&h.key), false).await;
     assert_eq!(status, StatusCode::OK);
     openlens_server::flush_now(&h.state).unwrap();
-    let board = body_text(get(&h, "/p/default", Some(&owner), false).await).await;
-    // The Revenue tile is known by its definition's ⓘ (the v3 tile has
-    // no question eyebrow, #1059).
-    let tile = r#"aria-label="Definition: Revenue""#;
-    assert!(
-        !board.contains(tile),
-        "nothing changes without amounts: no Revenue tile"
-    );
+    let without = body_text(get(&h, "/p/default/revenue", Some(&owner), false).await).await;
+    assert!(!without.contains(" EUR"), "nothing changes without amounts");
 
     h.state
         .meta
@@ -831,12 +857,11 @@ async fn revenue_shows_only_when_success_events_carry_amounts() {
     let (status, _) = post(&h, "/capture", body.into_bytes(), false).await;
     assert_eq!(status, StatusCode::OK);
     openlens_server::flush_now(&h.state).unwrap();
-    let board = body_text(get(&h, "/p/default", Some(&owner), false).await).await;
-    assert!(
-        board.contains(tile) && board.contains("28.45 EUR"),
-        "the Revenue tile (the card left the board, #620): 10 + 20.5 × 0.9, other events ignored"
-    );
     let page = body_text(get(&h, "/p/default/revenue", Some(&owner), false).await).await;
+    assert!(
+        page.contains("28.45 EUR"),
+        "10 + 20.5 × 0.9, other events ignored"
+    );
     assert!(page.contains("checkout") && page.contains("Converted") && !page.contains(" style="));
 }
 

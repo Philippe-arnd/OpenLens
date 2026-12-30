@@ -390,7 +390,7 @@ pub(super) async fn run<H: Host>(
         }
         "orders.set" => {
             orders::Set::run(host, caller, parse(command, input)?).await?;
-            Ok("The standing order is on. See it in Next actions.".into())
+            Ok("The standing order is on. See it in Alert rules.".into())
         }
         "tickets.target" => {
             let repo = tickets::SetTarget::run(host, caller, parse(command, input)?).await?;

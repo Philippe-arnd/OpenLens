@@ -18,7 +18,7 @@ pub(super) const ROUTES: &[super::Route] = &[
         "GET",
         "/api/projects/{project}/flows",
         "read",
-        "Feature flows over 30 days. `partial`: measured on part of the sessions, each of them whole, when there are more of them than one read returns.",
+        "Feature flows over the last 28 whole days, or another period with the board's `window`, `since` or `from`/`to` (30 days at most, `period` says which were read). `from` with a feature key instead of a day starts at its first use, and `to=success` keeps the sessions that reached a success event; beside a period of days, `after` and `only=success` say the same. A session ends in `✓ success`, in `exit`, or in `goes on` when it used more than the 5 features shown. `paths`: how the sessions start, 2 or 3 features long, with their sessions and people; `paths_left_out` counts those that fewer than 3 people took. `first_success`: over 90 days whatever the period, the people who finished a feature for the first time, the features they started in the day before and the paths they took most; null with `first_success_note` when there is none. `partial`: measured on part of the sessions, each of them whole, when there are more of them than one read returns.",
     ),
     (
         "GET",
@@ -42,7 +42,7 @@ pub(super) const ROUTES: &[super::Route] = &[
         "GET",
         "/api/projects/{project}/feedback",
         "read",
-        "What users said (`$feedback`, and the mood check's texts after Not great) over `days` (1 to 90, default 30) in one environment (`env`, production by default), for one `feature` key or all: the count, feedbacks per rating 1 to 5, without a rating, the mean rating, per feature, `not_great`, the latest texts (newest first, `limit` 1 to 200, default 20) with their rating, date, feature, how it was found (`found`: `named`, `page` or `words`), `source` and who sent them, `recorded` (what agents recorded, second-hand: in no other count or mean), and `groups`: every feature's counts and latest texts, the texts without a feature last, with its `themes` while a project admin has them on (#1127; `themes_unread` is true when they could not be read), each with its people's `behaviour` against the feature's other users (#1128: both counts, the `difference`, its 95% `interval` and its `p`; `behaviour_tests` counts the comparisons). Texts are removed after 90 days; the ratings stay.",
+        "What users said (`$feedback`, and the mood check's texts after Not great) over `days` (1 to 90, default 30) in one environment (`env`, production by default), for one `feature` key or all: the count, feedbacks per rating 1 to 5, without a rating, the mean rating, per feature, `not_great`, the latest texts (newest first, `limit` 1 to 200, default 20) with their rating, date, feature, how it was found (`found`: `named`, `page`, `words` or `survey`), `source` (`survey` for the answer in words to a micro-survey, with the key of the `survey`) and who sent them, `surveys` (how many of those answers: in no other count or mean), `recorded` (what agents recorded, second-hand: in no other count or mean), and `groups`: every feature's counts and latest texts, the texts without a feature last, with its `themes` while a project admin has them on (#1127; `themes_unread` is true when they could not be read), each with its people's `behaviour` against the feature's other users (#1128: both counts, the `difference`, its 95% `interval` and its `p`; `behaviour_tests` counts the comparisons). `theme` (an id, with its `feature`) keeps the texts of one theme, `cursor` takes `next` for the texts after. `release`: the latest release that came in the period, and `since_release` on each group and theme, what came since; absent without one. Feedback texts are removed after 90 days; the ratings stay.",
     ),
     (
         "GET",
@@ -66,7 +66,19 @@ pub(super) const ROUTES: &[super::Route] = &[
         "GET",
         "/api/projects/{project}/flags",
         "read",
-        "Feature flags, each with the `mark` of what it says now.",
+        "Feature flags, each with the `mark` of what it says now and its dates when they are known: `first_on_at` (or `never_on`), `switched_at` (made, or last switched on or off), `everyone_since` (on, at 100%, nobody left out). A flag from before 0.21 has no date until it changes.",
+    ),
+    (
+        "GET",
+        "/api/projects/{project}/events/summary",
+        "read",
+        "How many events the filters of the Events page keep, over the last `days` (1 to 90, default 30) in `env`: `total`, `days` (every day with its `count`, 0 without an event; a day whose events are no longer kept is absent), `release` (the latest one that came in the period) and `since_release`, the events since it came, both absent without one (`release_unread` true: the releases could not be read). `event` (exact name), `family` (`page`, `click`, `form`, `feature`, `identify`, `error`, `vital`, `survey`, `custom` or `other`), `person` (exact id), `path` (a part of the address), `browser` (that of the session's page views, as `Firefox`) and `search`: an exact event name, an exact person id or a part of the address.",
+    ),
+    (
+        "GET",
+        "/api/projects/{project}/flag-effects",
+        "read",
+        "Each feature flag against the sessions without it, over the last `days` (1 to 90, default 30) in `env`: `finished`, the difference in finished tasks (`by`, with its 95% range `low`..`high`, -1 to 1), and `errors`, the same for sessions with an error. `why_none` when there is no difference to give: `variants`, `nobody_with`, `nobody_without`, `nothing_to_compare`, `unread`. `random_split` false: the flag names roles, accounts, people or rules, so the two sides may differ for another reason. Sessions are compared, not people.",
     ),
     (
         "PUT",
@@ -90,25 +102,25 @@ pub(super) const ROUTES: &[super::Route] = &[
         "GET",
         "/api/projects/{project}/forms",
         "read",
-        "Forms and where people give up, counted per fill: sending the form ends one, the next field starts another, in the same session or not (`sessions` of a field is the fills that reached it). `partial` on each: counted on part of the 30 days' sessions, each of them whole, when there are more of them than one read returns.",
+        "Forms and where people give up over the last `days` (1 to 90, default 30), counted per fill: sending the form ends one, the next field starts another, in the same session or not (`sessions` of a field is the fills that reached it, `position` its place in the form: the median rank at which the fills first reach it). `partial` on each: counted on part of the period's sessions, each of them whole, when there are more of them than one read returns.",
     ),
     (
         "GET",
         "/api/projects/{project}/pages",
         "read",
-        "The 15 most viewed pages of the last 30 days (`env`, `role`, `release`): views, all visitors (`all_visitors`, logged in or not), median scroll depth, the share that reached half and the end of the page, and the 5 most clicked elements (label, feature, clicks, rage clicks). `viewport` (`mobile` < 768 px, `tablet` < 1024 px, `desktop`) counts only that class's clicks; views and scroll count every device.",
+        "The pages of the last `days` (1 to 90, default 30), the most viewed first (`env`, `role`, `release`): `total`, how many there are, and `limit` of them (1 to 100, default 15), in the order of `sort` (`views`, `people` or `path`), only those whose address holds `search`. For each: its `feature`, views, all visitors (`all_visitors`, logged in or not), median scroll depth, the share that reached half and the end of the page, and the 5 most clicked elements (label, feature, clicks, rage clicks), `fast`, the visits that sent a Web Vital on it and those where none was over its good limit (absent when none sent one), and `recorded`, its recorded sessions and those with a click without effect on it (absent when none was recorded; `recordings_unread` counts the recordings not read yet). `viewport` (`mobile` < 768 px, `tablet` < 1024 px, `desktop`) counts only that class's clicks; views and scroll count every device.",
     ),
     (
         "GET",
         "/api/projects/{project}/pages/map",
         "read",
-        "One page's click map (`path`, required) over the last 30 days: cells of 1/50 of the viewport width by 20 page pixels as `[column, row, clicks, rage]`, busiest first (`cells` 1 to 3000, default 3000), the clicks with a position and their median viewport width, clicks per viewport class, and the 20 most clicked elements (label, feature, clicks, rage). `viewport` keeps one class.",
+        "One page's click map (`path`, required) over the last 28 whole days, or another period of at most 30 days with the board's `window`, `since` or `from`/`to` (`period` says which days were read): cells of 1/50 of the viewport width by 20 page pixels as `[column, row, clicks, rage]`, busiest first (`cells` 1 to 3000, default 3000), the clicks with a position and their median viewport width, clicks per viewport class, and the 20 most clicked elements (label, feature, clicks, rage, `people`, `tag`, and `at`: the middle of their clicks, `x` as a share of the width and `y` in page pixels). `scroll` gives the `people` who viewed the page, the `visits` whose scroll was measured and the share of them that reached each tenth of the page; `dead` the clicks that did nothing, per element, from the sessions recorded in the last 14 days: without a recording, `elements` is null and `note` says why. `viewport` keeps one class.",
     ),
     (
         "GET",
         "/api/projects/{project}/surveys",
         "read",
-        "Micro-surveys and their answers (`results`). When the answers cannot be read, `results` is left out and `results_unread` says why. 503 when the surveys themselves cannot be read.",
+        "`surveys.list`: the micro-surveys, each with the `feature` whose event shows it, and their answers over the last `days` (1 to 90, default 30; `env`, `role`, `release`) in `results`: `answers`, `marks` (each mark or choice the question offers with its count, 0 included), `answered`, `texts` (how many answered in words), `dismissed`, the mean and the latest texts. When the answers cannot be read, `results` is left out and `results_unread` says why. 503 when the surveys themselves cannot be read.",
     ),
     (
         "PUT",
@@ -127,6 +139,12 @@ pub(super) const ROUTES: &[super::Route] = &[
         "/api/projects/{project}/replays",
         "read",
         "Recordings. `distinct_id` keeps one person's, those of a visit that began before their sign-in included.",
+    ),
+    (
+        "GET",
+        "/api/projects/{project}/recordings",
+        "read",
+        "The recorded sessions of the last `days` (1 to 30, default 28), newest first, 50 at most. Each has `person`, `started`, `secs`, `browser`, `read` (false: its moments are not read yet, so nothing is known of them), `tally` (frictions, errors), `moments` (`ms`, `kind`, `error`; 100 at most, never a pause) and `used`: the features it used with, for those with a success event, `end` (`finished`, `finished_after_error`, `not_finished`; absent while it is not known). `counts` gives how many there are for each `show` (`all`, `troubled`, `errors`), `unread` how many are not read yet. `search` keeps a person or a page, `env` an environment, `cursor` takes `next`.",
     ),
     (
         "GET",

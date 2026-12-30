@@ -103,7 +103,7 @@ pub fn survey_edit(
                     label.field { "Feature" input type="text" name="target_feature" value=(t_feature) maxlength="64" placeholder="export"; small { "Left unfinished only: the feature's key in the map." } }
                     label.field { "Step event" input type="text" name="target_step" value=(t_step) maxlength="100" placeholder="export_started"; small { "Optional: the step they stopped after." } }
                     label.field { "Days without activity" input type="number" name="target_idle_days" min="1" max="30" value=(t_idle) placeholder="14"; small { "Account at risk only: nobody in it was active for this many days or more." } }
-                    label.field { "Points of active users lost" input type="number" name="target_min_drop" min="1" max="100" value=(t_drop) placeholder="30"; small { "Account at risk only: against the 30 days before. Give one of the two, or both." } }
+                    label.field { "Points of active people lost" input type="number" name="target_min_drop" min="1" max="100" value=(t_drop) placeholder="30"; small { "Account at risk only: against the 30 days before. Give one of the two, or both." } }
                 }
                 label.switch {
                     input type="checkbox" role="switch" name="enabled" checked[s.enabled];
@@ -139,13 +139,22 @@ fn asks(t: &openlens_flags::survey::Target) -> Markup {
                 "the users of accounts"
                 @if let Some(d) = t.idle_days { " without activity for " (d) " days or more" }
                 @if t.idle_days.is_some() && t.min_drop.is_some() { " and" }
-                @if let Some(p) = t.min_drop { " whose share of active users fell by " (p) " points or more" }
+                @if let Some(p) = t.min_drop { " whose share of active people fell by " (p) " points or more" }
             }
             ("churned", _) => { "people who sent the churn event" }
             ("not_great", _) => { "people whose last mood answer was Not great" }
             (other, _) => { (other) }
         }
     }
+}
+
+/// How many free answers `r` has that the reader is not given; none when there
+/// is none, or when they are there.
+pub(crate) fn kept_back(r: &openlens_engine::surveys::SurveyResults) -> Option<String> {
+    (r.texts > 0 && r.latest_text.is_empty()).then(|| {
+        let s = if r.texts == 1 { "" } else { "s" };
+        format!("{} text{s}, only admins read them.", compact(r.texts))
+    })
 }
 
 /// Micro-surveys and their answers. A follow-up question (#1131, D-186)
@@ -156,7 +165,7 @@ fn asks(t: &openlens_flags::survey::Target) -> Markup {
 pub fn surveys(
     p: &ProjectInfo<'_>,
     list: &[openlens_flags::survey::Survey],
-    results: Result<&[openlens_engine::SurveyResults], &str>,
+    results: Result<&[openlens_engine::surveys::SurveyResults], &str>,
     sizes: &std::collections::BTreeMap<String, openlens_engine::cohorts::Size>,
     admin: bool,
     may_change: bool,
@@ -189,7 +198,7 @@ pub fn surveys(
             }
             @for s in list {
                 @let r = results.ok().and_then(|all| all.iter().find(|r| r.key == s.key));
-                @let answered: i64 = r.map_or(0, |r| r.answers.iter().map(|a| a.1).sum());
+                @let answered = r.map_or(0, |r| r.answered);
                 @let max = r.map_or(1, |r| r.answers.iter().map(|a| a.1).max().unwrap_or(1)).max(1) as f64;
                 section.card.wide.survey {
                     div.section-head {
@@ -237,6 +246,7 @@ pub fn surveys(
                             h3.small { "Latest answers" }
                             ul { @for t in &r.latest_text { li { q { (t) } } } }
                         }
+                        @if let Some(n) = kept_back(r) { p.small.muted { (n) } }
                     }
                 }
             }

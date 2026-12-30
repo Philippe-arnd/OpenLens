@@ -15,7 +15,7 @@ use axum::{Json, Router};
 use openlens_engine::commands::views::FilteredInput;
 use openlens_engine::commands::{
     Caller, Command, Error, agent_visitors, alerts, explore, features, frictions, goals, journeys,
-    pages, replays, tickets, usage,
+    replays, tickets, usage,
 };
 use openlens_meta::Project;
 use serde::Deserialize;
@@ -48,12 +48,9 @@ pub(super) fn routes() -> Router<AppState> {
         )
         .route("/api/projects/{project}/acquisition", get(acquisition))
         .route("/api/projects/{project}/lifecycle", get(lifecycle))
-        .route("/api/projects/{project}/forms", get(forms))
         .route("/api/projects/{project}/audience", get(audience))
         .route("/api/projects/{project}/agent-visitors", get(agents))
         .route("/api/projects/{project}/live", get(live))
-        .route("/api/projects/{project}/pages", get(pages_list))
-        .route("/api/projects/{project}/pages/map", get(pages_map))
         .route(
             "/api/projects/{project}/replays/{session}/digest",
             get(session_digest),
@@ -426,7 +423,7 @@ async fn churn_flag_make(
     };
     match explore::MakeAudience::run(&state, &Caller::default(), input).await {
         Ok(made) => {
-            crate::privacy::audit(&state, &headers, Some(&p.id), "flag.save", &made.key);
+            crate::privacy::audit(&state, &headers, Some(&p.id), "flag.save", &made.said);
             Json(json!({ "flag": made.key, "enabled": false })).into_response()
         }
         Err(e) => failed(e),
@@ -493,23 +490,6 @@ fn filtered(p: Project, q: &FilterQuery) -> explore::FilteredInput {
     explore::FilteredInput {
         filters: q.filters("UTC"),
         project: p.id,
-    }
-}
-
-/// `GET /api/projects/{id}/forms`: `explore.forms`.
-async fn forms(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Path(id): Path<String>,
-    Query(q): Query<FilterQuery>,
-) -> Response {
-    let p = match open(&state, &headers, &id).await {
-        Ok(p) => p,
-        Err(r) => return *r,
-    };
-    match explore::Forms::run(&state, &Caller::default(), filtered(p, &q)).await {
-        Ok(forms) => Json(json!({ "forms": forms })).into_response(),
-        Err(e) => failed(e),
     }
 }
 
@@ -581,72 +561,6 @@ async fn live(
         Err(r) => return *r,
     };
     answer(explore::GetLive::run(&state, &Caller::default(), filtered(p, &q)).await)
-}
-
-#[derive(Deserialize)]
-struct PagesQuery {
-    #[serde(flatten)]
-    f: FilterQuery,
-    /// The page, for `/pages/map`.
-    path: Option<String>,
-    /// `mobile`, `tablet` or `desktop`.
-    viewport: Option<String>,
-    /// Cells of the click map, 1 to 3000 (a string: flattened queries
-    /// take no numbers).
-    cells: Option<String>,
-}
-
-/// `GET /api/projects/{id}/pages[?viewport=]`: `pages.list` (#961).
-async fn pages_list(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Path(id): Path<String>,
-    Query(q): Query<PagesQuery>,
-) -> Response {
-    let p = match open(&state, &headers, &id).await {
-        Ok(p) => p,
-        Err(r) => return *r,
-    };
-    let input = pages::ListInput {
-        filters: q.f.filters("UTC"),
-        project: p.id,
-        viewport: q.viewport,
-    };
-    answer(pages::List::run(&state, &Caller::default(), input).await)
-}
-
-/// `GET /api/projects/{id}/pages/map?path=[&viewport=][&cells=]`:
-/// `pages.click_map` (#961).
-async fn pages_map(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Path(id): Path<String>,
-    Query(q): Query<PagesQuery>,
-) -> Response {
-    let p = match open(&state, &headers, &id).await {
-        Ok(p) => p,
-        Err(r) => return *r,
-    };
-    let cells = match q.cells.as_deref().map(str::trim).filter(|c| !c.is_empty()) {
-        None => None,
-        Some(c) => match c.parse::<usize>() {
-            Ok(n) => Some(n),
-            Err(_) => {
-                return err(
-                    StatusCode::UNPROCESSABLE_ENTITY,
-                    "cells must be a whole number",
-                );
-            }
-        },
-    };
-    let input = pages::ClickMapInput {
-        filters: q.f.filters("UTC"),
-        project: p.id,
-        path: q.path.unwrap_or_default(),
-        viewport: q.viewport,
-        cells,
-    };
-    answer(pages::GetClickMap::run(&state, &Caller::default(), input).await)
 }
 
 #[derive(Deserialize)]

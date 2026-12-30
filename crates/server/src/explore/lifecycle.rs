@@ -47,9 +47,11 @@ async fn content(
         by: by.map(str::to_owned),
     };
     let caller = Caller::default();
-    let (b, l) = tokio::join!(
+    let (b, l, home) = tokio::join!(
         filter_bar(&state, &p.id, &f, map.as_ref().map(|(m, _)| m)),
-        cmd::GetLifecycle::run(&state, &caller, input)
+        cmd::GetLifecycle::run(&state, &caller, input),
+        // The visitors of Home, below the steps (#1317).
+        crate::boards::from_home(&state, &p.id, &f, map.as_ref().map(|(m, v)| (m, *v)))
     );
     let info = openlens_ui::ProjectInfo {
         id: &p.id,
@@ -61,7 +63,7 @@ async fn content(
             let average = crate::population::current_words().is_some();
             html_page(
                 StatusCode::OK,
-                openlens_ui::lifecycle(&info, &b, &f, &l, average),
+                openlens_ui::lifecycle(&info, &b, &f, &l, average, &home),
             )
         }
         (Err(e), _) => cant_show(&e.to_string()),

@@ -122,7 +122,7 @@ pub(crate) fn parts(pid: &str, d: &Digest) -> Markup {
                 h2 #digest-acc-h { (icon("users")) "Accounts" }
                 p {
                     strong { (a.active) } " of " (a.listed) " had an active user in the last 30 days."
-                    @if !a.falls.is_empty() { " The share of active users fell the most in:" }
+                    @if !a.falls.is_empty() { " The share of active people fell the most in:" }
                 }
                 @if !a.falls.is_empty() {
                     ul.plain-list { @for (n, points) in &a.falls { li { (n) " " span.muted { (points) " points" } } } }
@@ -164,7 +164,7 @@ mod tests {
                 feature: "checkout".into(),
                 name: "Checkout <1>".into(),
                 measure: "completion",
-                label: "Task completion",
+                label: "Finished",
                 target: 0.8,
                 value: 0.6,
                 sample: 25,

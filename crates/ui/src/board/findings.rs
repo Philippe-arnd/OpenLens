@@ -65,8 +65,9 @@ fn measures(b: &Board, x: &Finding) -> Markup {
     crate::release_verdict::layers(&layers)
 }
 
-/// The section.
-pub(super) fn findings(pid: &str, f: &Filters, b: &Board) -> Markup {
+/// The section, on Next actions. `b` has the findings, and the names and
+/// the measures beside them when Home was counted lately.
+pub fn findings_section(pid: &str, f: &Filters, b: &Board) -> Markup {
     let a = &b.analysed;
     let unread = a.unavailable.is_some();
     html! {

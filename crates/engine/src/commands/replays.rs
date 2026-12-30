@@ -1,7 +1,7 @@
 //! Recordings as commands (#961): `replays.digest`, one recorded session
 //! as a short list of moments. `GET /api/projects/{id}/replays/{session}/digest`,
 //! `openlens-cli session-digest` and the MCP `session_digest` tool run it.
-//! The rules are in [`crate::session_digest`].
+//! The rules are in [`crate::session_digest`]. `replays.list` is in `replays/list.rs`.
 
 use std::collections::BTreeMap;
 
@@ -13,6 +13,15 @@ use crate::frictions::derive;
 use crate::session_digest::around::{self, Context, TaskEnd};
 use crate::session_digest::story::{Marker, Part, Tally};
 use crate::session_digest::{self, Kind, Moment};
+
+mod context;
+mod list;
+
+pub use context::{End, Used};
+pub use list::{
+    Counts, DEFAULT_DAYS, List, ListInput, MAX_LIMIT, MAX_MOMENTS, Mark, Recording, Replays, Show,
+    read_moments, waiting,
+};
 
 /// The most other sessions with the same error returned.
 pub const SAME_ERROR_MAX: usize = 5;

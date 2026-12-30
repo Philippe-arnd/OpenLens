@@ -100,7 +100,7 @@ fn existing(l: &LifecycleLine, period: &str) -> Option<String> {
 /// The stages of everyone in tiles, the existing users, and why the cohort is
 /// empty, when it is (#1006, D-159). `average`: the visitors are those of an
 /// average day.
-pub(crate) fn stages(l: &Lifecycle, period: &str, average: bool) -> Markup {
+fn stages(l: &Lifecycle, period: &str, average: bool) -> Markup {
     let line = &l.total;
     let rated = line.visitor_rate.as_ref().is_some_and(|r| r.available);
     html! {
@@ -110,7 +110,6 @@ pub(crate) fn stages(l: &Lifecycle, period: &str, average: bool) -> Markup {
                     value: html! { (compact(s.people)) },
                     sub: sub(line, s.key, period, average),
                     moved: None,
-                    graded: None,
                     more: (s.key == "account").then(|| visitor_rate(line)).flatten(),
                 }))
             }
@@ -142,12 +141,14 @@ pub(super) fn link(pid: &str, f: &Filters, by: &str) -> String {
 
 /// Every step, for everyone, then for each group of the split. `average`:
 /// some users are anonymous, so the visitors are those of an average day.
+/// `home`: the board of Home, for where the visitors came from (#1317).
 pub fn lifecycle(
     p: &ProjectInfo<'_>,
     b: &Board,
     f: &Filters,
     l: &Lifecycle,
     average: bool,
+    home: &FromHome,
 ) -> Markup {
     let by = l.by.unwrap_or("");
     let hrefs = SPLITS.map(|(key, _)| link(p.id, f, key));
@@ -197,6 +198,7 @@ pub fn lifecycle(
                         (groups(l, by))
                     }
                 }
+                (crate::board::moved::visitors(home))
             }
         },
     )
@@ -234,9 +236,8 @@ fn groups(l: &Lifecycle, by: &str) -> Markup {
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::unwrap_used)]
     use super::*;
-    use openlens_engine::lifecycle::Stage;
+    use openlens_engine::lifecycle::{Stage, VisitorRate};
 
     fn line(value: &str, stages: &[(&'static str, i64)]) -> LifecycleLine {
         LifecycleLine {
@@ -264,7 +265,7 @@ mod tests {
             role: Some("admin".into()),
             ..Filters::default()
         };
-        lifecycle(&p, &Board::default(), &f, l, false).into_string()
+        lifecycle(&p, &Board::default(), &f, l, false, &FromHome::BeingCounted).into_string()
     }
 
     /// An internal tool has no visitor and no payment: neither a tile nor a
@@ -295,6 +296,38 @@ mod tests {
             "{body}"
         );
         assert!(!html.contains(" style="));
+    }
+
+    /// D-341: with anonymous users, the visitors are those of an average day
+    /// and their rate is made from all of them. The page says both, since
+    /// the numbers side by side do not give that rate.
+    #[test]
+    fn the_visitors_of_an_average_day_are_said_to_be_so() {
+        let l = Lifecycle {
+            days: 90,
+            churn_days: 14,
+            total: LifecycleLine {
+                visitor_rate: Some(VisitorRate {
+                    available: true,
+                    why: None,
+                    visitors: 235,
+                    linked_accounts: 5,
+                    accounts: 5,
+                    rate: 5.0 / 240.0,
+                    upper: 5.0 / 240.0,
+                }),
+                ..line("", &[("visitor", 8), ("account", 5)])
+            },
+            by: None,
+            groups: Vec::new(),
+            note: None,
+        };
+        let said = ["anonymous, a day on average", "every visitor of the period"];
+        let of = |average| stages(&l, "in the last 90 days", average).into_string();
+        let html = of(false);
+        assert!(said.iter().all(|s| !html.contains(s)), "{html}");
+        let html = of(true);
+        assert!(said.iter().all(|s| html.contains(s)), "{html}");
     }
 
     #[test]

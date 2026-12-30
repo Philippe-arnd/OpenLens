@@ -8,6 +8,7 @@ mod accounts;
 mod agent_visitors;
 mod alert_channels;
 mod alert_routing;
+mod alert_rule_form;
 mod alert_rules;
 mod alert_rules_page;
 mod alert_send;
@@ -89,6 +90,7 @@ pub use purge::sweep_deleted_projects;
 mod instance_status_page;
 mod releases;
 mod replay;
+mod replay_reading;
 mod rollup_pass;
 mod rollup_write;
 mod rounds;
@@ -189,7 +191,7 @@ pub(crate) use flush::{flush, flush_for};
 pub use for_tests::{
     alert_email_for_tests, alert_tick, cohorts_now, digest_for_tests, feedback_themes_now,
     flags_for_tests, freeze_client_rate_limits, network_for_tests, probe_for_tests,
-    stop_judged_alerts,
+    read_replays_now, stop_judged_alerts,
 };
 pub use jobs::background;
 pub(crate) use maps::{load_map, map_history, map_release, read_map, record_release_maps};

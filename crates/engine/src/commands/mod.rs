@@ -29,11 +29,13 @@ pub mod ask;
 pub mod audit;
 pub mod board;
 pub mod capacity;
+mod days;
 pub mod delivery;
 pub mod dependencies;
 pub mod deploys;
 pub mod documents;
 pub mod errors;
+pub mod events;
 pub mod evidence;
 pub mod explore;
 pub mod features;
@@ -69,6 +71,7 @@ pub mod setup;
 pub mod status_page;
 pub mod storage;
 pub mod subscriptions;
+pub mod surveys;
 pub mod tickets;
 pub mod tokens;
 pub mod uptime;
@@ -181,10 +184,14 @@ pub const REGISTRY: &[Spec] = &[
     spec::<findings::Close>(),
     // Next actions (#715, D-114).
     spec::<actions::Next>(),
+    spec::<actions::Curve>(),
+    spec::<actions::PastDecisions>(),
     spec::<actions::Propose>(),
     spec::<actions::AskMore>(),
     spec::<actions::Approve>(),
     spec::<actions::Dismiss>(),
+    spec::<actions::Undo>(),
+    spec::<actions::Predict>(),
     // Product memory: what was tried, dismissed and predicted (#1092).
     spec::<learnings::List>(),
     spec::<deploys::RotateHook>(),
@@ -207,6 +214,7 @@ pub const REGISTRY: &[Spec] = &[
     spec::<ask::lookups::GetFeedback>(),
     spec::<flags::List>(),
     spec::<flags::Update>(),
+    spec::<flags::GetEffects>(),
     // Explore (#507).
     spec::<explore::GetPerson>(),
     spec::<explore::Breakdown>(),
@@ -293,6 +301,8 @@ pub const REGISTRY: &[Spec] = &[
     // What users say (#718).
     spec::<feedback::List>(),
     spec::<feedback::Record>(),
+    // The micro-surveys and their answers (#1398).
+    spec::<surveys::List>(),
     // Searches with no result and help asked for (#1104).
     spec::<searches::List>(),
     // What becomes of the AI features' answers (#1101).
@@ -327,9 +337,11 @@ pub const REGISTRY: &[Spec] = &[
     spec::<views::Insights>(),
     spec::<views::KpiReport>(),
     // Pages and their heatmap (#961).
+    spec::<events::Summary>(),
     spec::<pages::List>(),
     spec::<pages::GetClickMap>(),
     // One recorded session as moments (#961).
+    spec::<replays::List>(),
     spec::<replays::Digest>(),
     // Frictions across recorded sessions (#961).
     spec::<frictions::List>(),
@@ -457,12 +469,6 @@ pub trait Host: Sync {
     /// What happened in the project over the last `days` (releases first
     /// seen, changes, alerts, notes).
     fn changes(&self, project: &str, releases: &[(String, String)], days: i64) -> Vec<Change>;
-    /// The decisions that wait for a person in this project were just
-    /// counted, by a caller that listed them: a host may keep the count for
-    /// its menu (#1305). Nothing by default.
-    fn decisions_counted(&self, project: &str, waiting: usize) {
-        let _ = (project, waiting);
-    }
     /// Compare the newest releases of the environment that are not compared
     /// yet, without waiting for them: the next `releases.list` has their
     /// better and worse counts (#1367). A host that does no work behind its

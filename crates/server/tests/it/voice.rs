@@ -180,6 +180,19 @@ async fn feedback_is_grouped_by_the_feature_it_names_its_page_or_the_users_words
     assert_eq!(placed("Lovely"), None, "{all}");
 
     // One feature, by its old key too.
+    // Two texts at a time, each once; a theme is one of a feature (#1400).
+    let list = "/api/projects/default/feedback";
+    let first = read(&h, &format!("{list}?limit=2")).await;
+    let next = first["next"].as_str().unwrap();
+    let rest = read(&h, &format!("{list}?cursor={next}")).await;
+    let seen = [&first, &rest].map(|r| r["latest"].as_array().unwrap().len());
+    assert_eq!(seen[0] + seen[1], all["latest"].as_array().unwrap().len());
+    assert!(rest["next"].is_null() && rest["total"] == all["total"]);
+    assert!(all["release"].is_null(), "no release came: {all}");
+    for wrong in ["theme=t1", "theme=t1&feature=editor", "cursor=x"] {
+        let answer = get(&h, &format!("{list}?{wrong}"), None, true).await;
+        assert_eq!(answer.status(), StatusCode::BAD_REQUEST, "{wrong}");
+    }
     let editor = read(&h, "/api/projects/default/feedback?feature=writer").await;
     assert_eq!(
         (editor["total"].as_i64(), editor["not_great"].as_i64()),

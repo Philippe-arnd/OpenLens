@@ -1,7 +1,5 @@
 //! The Churn page's tests (#1352).
 
-#![allow(clippy::unwrap_used)]
-
 use super::*;
 use openlens_engine::ChurnReport;
 use openlens_engine::candidates::Candidate;

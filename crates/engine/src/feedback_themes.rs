@@ -101,6 +101,10 @@ pub struct ThemeView {
     pub count: i64,
     /// Its texts in the first and in the second half of the period.
     pub halves: (i64, i64),
+    /// Its texts since the latest release of the period came (#1400); absent
+    /// without one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub since_release: Option<i64>,
     /// Its latest texts, at most [`EXAMPLES`].
     pub examples: Vec<FeedbackItem>,
     /// How its people behaved against the feature's other users (#1128).
@@ -193,7 +197,7 @@ pub async fn texts(
     map: Option<&openlens_featuremap::FeatureMap>,
     f: &Filters,
 ) -> Result<(BTreeMap<String, Vec<Text>>, bool)> {
-    let (items, capped) = crate::feedback::read_items(q, project, map, f, MAX_DAYS).await?;
+    let (items, capped) = crate::feedback::read_items(q, project, map, f, MAX_DAYS, None).await?;
     let mut out: BTreeMap<String, Vec<Text>> = BTreeMap::new();
     for i in items {
         let said: String = i.text.trim().chars().take(MAX_CHARS).collect();
@@ -433,9 +437,15 @@ pub fn apply(
 /// The themes of a feature as shown, the most first: each with its texts
 /// among `held` (the feature's texts of the period, newest first), those
 /// before and after `middle` (a time, `YYYY-MM-DDTHH:MM:SS`) and its
-/// latest [`EXAMPLES`]. A theme with no text in the period is left out.
+/// latest [`EXAMPLES`]. `since` is when the latest release came, in the same
+/// form. A theme with no text in the period is left out.
 #[must_use]
-pub fn views(ft: &FeatureThemes, held: &[FeedbackItem], middle: &str) -> Vec<ThemeView> {
+pub fn views(
+    ft: &FeatureThemes,
+    held: &[FeedbackItem],
+    middle: &str,
+    since: Option<&str>,
+) -> Vec<ThemeView> {
     let mut out: Vec<ThemeView> = ft
         .themes
         .iter()
@@ -448,13 +458,16 @@ pub fn views(ft: &FeatureThemes, held: &[FeedbackItem], middle: &str) -> Vec<The
             if mine.is_empty() {
                 return None;
             }
-            let later = mine.iter().filter(|i| i.at.as_str() >= middle).count() as i64;
+            let from = |t: &str| mine.iter().filter(|i| i.at.as_str() >= t).count() as i64;
+            let later = from(middle);
+            let since_release = since.map(from);
             let count = mine.len() as i64;
             Some(ThemeView {
                 id: t.id.clone(),
                 name: t.name.clone(),
                 count,
                 halves: (count - later, later),
+                since_release,
                 examples: mine.into_iter().take(EXAMPLES).cloned().collect(),
                 behaviour: None,
             })
@@ -629,10 +642,10 @@ mod tests {
                 ..FeedbackItem::default()
             })
             .collect();
-        let v = views(&ft, &held, "2026-12-07T00:00:00");
+        let v = views(&ft, &held, "2026-12-07T00:00:00", None);
         assert_eq!(v.len(), 1);
         assert_eq!((v[0].count, v[0].halves), (2, (1, 1)));
         assert_eq!(v[0].examples.len(), 2);
-        assert!(views(&ft, &[], "2026-12-07T00:00:00").is_empty());
+        assert!(views(&ft, &[], "2026-12-07T00:00:00", None).is_empty());
     }
 }

@@ -36,7 +36,7 @@ pub(crate) fn drawer(
                     summary.switch {
                         (project_mark(p))
                         span.label { span.sr-only { "Switch project, now " } (p.name) }
-                        span.chev aria-hidden="true" { (icon("down")) }
+                        span.chev aria-hidden="true" { (icon("chev")) }
                     }
                     (switch_links(p, title))
                 }

@@ -133,6 +133,8 @@ pub struct AudienceView<'a> {
     pub refused: Option<&'a str>,
     /// The app sends `account`.
     pub accounts: bool,
+    /// The board of Home, for the sessions of each day and those of agents.
+    pub home: &'a FromHome,
 }
 
 /// The Audience page.
@@ -182,6 +184,7 @@ pub fn audience(p: &ProjectInfo<'_>, b: &Board, f: &Filters, v: &AudienceView<'_
                 a href=(detail_url(p.id, "/audience/visitors", f)) { "All visitors" } ": countries, devices and languages, logged in or not."
                 @if v.accounts { br; a href=(detail_url(p.id, "/accounts", f)) { "Accounts" } ": the companies or teams of your people." }
             }
+            div.board.people { (crate::board::moved::audience(v.home)) }
         },
     )
 }
