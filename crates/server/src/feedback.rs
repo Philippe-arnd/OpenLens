@@ -147,7 +147,7 @@ pub(crate) async fn page(
     let map = crate::load_map(&state, &p.id).await;
     let (read, home, bar) = futures::join!(
         List::run(&state, &caller, input),
-        crate::boards::from_home(&state, &p.id, &f, map.as_ref().map(|(m, v)| (m, *v))),
+        crate::boards::aside_from_home(&state, &p.id, &f, map.as_ref().map(|(m, v)| (m, *v))),
         openlens_engine::filter_options(&state.query, &p.id, &f, map.as_ref().map(|(m, _)| m))
     );
     // Without the lists of the bar, what people wrote still shows.

@@ -15,7 +15,7 @@ use chrono::{Datelike, NaiveDate};
 use openlens_featuremap::{FeatureMap, RevenueSettings};
 use serde::{Deserialize, Serialize};
 
-use crate::{Board, FullBoard};
+use crate::{Aside, FullBoard};
 
 mod ended;
 mod standing;
@@ -120,6 +120,7 @@ pub fn why_not(kpi: &str, map: Option<&FeatureMap>, b: &FullBoard, w: &Weekly) -
         }
         "signup_rate" => {
             let rate = b
+                .aside
                 .lifecycle
                 .as_ref()
                 .and_then(|l| l.total.visitor_rate.as_ref());
@@ -149,8 +150,8 @@ pub fn why_not(kpi: &str, map: Option<&FeatureMap>, b: &FullBoard, w: &Weekly) -
 
 /// The visitor → account rate of the last 30 days (the lifecycle's lower
 /// bound, D-111); none without anonymous traffic or in cookieless mode.
-fn signup_rate(b: &Board) -> Option<f64> {
-    b.lifecycle
+fn signup_rate(a: &Aside) -> Option<f64> {
+    a.lifecycle
         .as_ref()?
         .total
         .visitor_rate
@@ -469,7 +470,8 @@ pub fn kpi_values_with(b: &FullBoard, w: &Weekly, kpi: &str) -> (Option<f64>, Ve
         "recurring_revenue" => (w.recurring.now, w.recurring.series.clone()),
         "paid_conversion" => (
             None,
-            b.plans
+            b.aside
+                .plans
                 .as_ref()
                 .and_then(|p| p.conversion.as_ref())
                 .map(|c| c.weekly.clone())
@@ -672,7 +674,7 @@ pub fn kpi_values(b: &FullBoard, kpi: &str) -> (Option<f64>, Vec<(String, f64)>)
     let now = match kpi {
         "tasks_per_session" => b.detail.releases.first().map(|r| r.tasks_per_session),
         "weekly_retention" => retention_newest(b).map(|x| x.0),
-        k => standing::home_value(b, k),
+        k => standing::home_value(b, Some(&b.aside), k),
     };
     (now, of_releases)
 }

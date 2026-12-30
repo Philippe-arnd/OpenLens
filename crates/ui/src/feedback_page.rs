@@ -24,7 +24,7 @@ pub struct FeedbackView<'a> {
     /// The themes' switch, for an admin only.
     pub themes: Option<&'a Status>,
     /// How people feel, a number of Home.
-    pub home: &'a crate::FromHome,
+    pub home: &'a crate::FromHome<openlens_engine::WithAside>,
     /// It starts after the latest texts.
     pub older: bool,
 }

@@ -56,7 +56,7 @@ async fn a_move_from_free_to_pro_counts_once_as_an_upgrade_on_its_release() {
     let b = board(&q, "p", &Filters::default(), Some((&map, 1)))
         .await
         .unwrap();
-    let plans = b.home.plans.expect("the map declares plans");
+    let plans = b.aside.plans.expect("the map declares plans");
     assert_eq!(
         (plans.upgrades, plans.downgrades),
         (1, 1),
@@ -90,7 +90,7 @@ async fn the_planted_conversion_driver_ranks_first() {
         "{first:?}"
     );
     assert!(first.measure.contains("free users"), "{}", first.measure);
-    let plans = b.home.plans.unwrap();
+    let plans = b.aside.plans.unwrap();
     assert!(plans.upgrades + plans.prev_upgrades > plans.downgrades + plans.prev_downgrades);
     assert!(
         plans
@@ -115,7 +115,7 @@ async fn an_app_without_plans_sees_nothing_new() {
     assert!(map.plans.is_empty());
     for m in [Some((&map, 1)), None] {
         let b = board(&q, "p", &Filters::default(), m).await.unwrap();
-        assert!(b.plans.is_none());
+        assert!(b.aside.plans.is_none());
         assert!(b.comparisons().iter().all(|c| c.kind != "conversion"));
         let v = serde_json::to_value(&b).unwrap();
         assert!(v.get("plans").is_none(), "no plans key in the board");

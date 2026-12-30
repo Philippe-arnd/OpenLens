@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{Goal, Weekly, kpi_info, retention_newest};
 use crate::ranges::Range;
-use crate::{Board, FullBoard};
+use crate::{Aside, Board, FullBoard};
 
 /// How a value stands against a target.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -131,9 +131,9 @@ pub fn goal_of<'a>(goals: &'a [Goal], kpi: &str, today: NaiveDate) -> Option<&'a
         .or_else(|| of_kpi().max_by(|a, b| a.deadline.cmp(&b.deadline)))
 }
 
-/// The value of `kpi` on the home part of the board; none for a KPI that is
-/// not on it.
-pub(super) fn home_value(b: &Board, kpi: &str) -> Option<f64> {
+/// The value of `kpi` on the home part of the board, or on its blocks read
+/// `aside`; none for a KPI that is on neither.
+pub(super) fn home_value(b: &Board, aside: Option<&Aside>, kpi: &str) -> Option<f64> {
     match kpi {
         "error_rate" => Some(b.sessions.error_rate),
         "bounce_rate" => Some(b.sessions.bounce_rate),
@@ -148,12 +148,12 @@ pub(super) fn home_value(b: &Board, kpi: &str) -> Option<f64> {
         "stickiness" => Some(b.users.stickiness),
         "dau" => Some(b.users.dau as f64),
         "mau" => Some(b.users.mau as f64),
-        "paid_conversion" => b
+        "paid_conversion" => aside?
             .plans
             .as_ref()
             .and_then(|p| p.conversion.as_ref())
             .map(crate::plans::Conversion::rate),
-        "signup_rate" => super::signup_rate(b),
+        "signup_rate" => super::signup_rate(aside?),
         "lcp_p75" | "inp_p75" | "cls_p75" => {
             let name = kpi.get(..3).unwrap_or("").to_uppercase();
             b.vitals.iter().find(|v| v.name == name).map(|v| v.p75)
@@ -169,7 +169,7 @@ fn feature<'a>(b: &'a Board, kpi: &str) -> Option<&'a crate::FeatureUse> {
 }
 
 /// What [`home_value`] is made from.
-fn home_behind(b: &Board, kpi: &str) -> Behind {
+fn home_behind(b: &Board, aside: Option<&Aside>, kpi: &str) -> Behind {
     let s = &b.sessions;
     match kpi {
         "dau" | "mau" => Behind::EXACT,
@@ -183,16 +183,14 @@ fn home_behind(b: &Board, kpi: &str) -> Behind {
                 .map_or(Spread::Unknown, Spread::Range),
             n: None,
         },
-        "paid_conversion" => b
-            .plans
-            .as_ref()
+        "paid_conversion" => aside
+            .and_then(|a| a.plans.as_ref())
             .and_then(|p| p.conversion.as_ref())
             .map_or_else(Behind::default, |c| {
                 Behind::share(Range::of(c.converted, c.free_users), c.free_users)
             }),
-        "signup_rate" => b
-            .lifecycle
-            .as_ref()
+        "signup_rate" => aside
+            .and_then(|a| a.lifecycle.as_ref())
             .and_then(|l| l.total.visitor_rate.as_ref())
             .map_or_else(Behind::default, |r| {
                 let n = r.visitors + r.linked_accounts;
@@ -210,8 +208,9 @@ fn home_behind(b: &Board, kpi: &str) -> Behind {
 /// comes from the last week of a series has no known total, so no range.
 #[must_use]
 pub fn behind(b: &FullBoard, w: &Weekly, kpi: &str) -> Behind {
-    if home_value(b, kpi).is_some() {
-        return home_behind(b, kpi);
+    let aside = Some(&b.aside);
+    if home_value(b, aside, kpi).is_some() {
+        return home_behind(b, aside, kpi);
     }
     let counted = if kpi == "weekly_retention" {
         retention_newest(b)
@@ -249,15 +248,21 @@ pub struct GoalStanding {
     pub standing: Standing,
 }
 
-/// The measures of `b` that have a goal among `goals`, each against the one
-/// [`goal_of`] gives. The value is the one on the board, over its window.
+/// The measures of `b`, and of its blocks read `aside`, that have a goal
+/// among `goals`, each against the one [`goal_of`] gives. The value is the
+/// one on the board, over its window.
 #[must_use]
-pub fn standings(b: &Board, goals: &[Goal], today: NaiveDate) -> Vec<GoalStanding> {
+pub fn standings(
+    b: &Board,
+    aside: Option<&Aside>,
+    goals: &[Goal],
+    today: NaiveDate,
+) -> Vec<GoalStanding> {
     let kpis: std::collections::BTreeSet<&str> = goals.iter().map(|g| g.kpi.as_str()).collect();
     kpis.into_iter()
         .filter_map(|kpi| {
-            let (goal, value) = (goal_of(goals, kpi, today)?, home_value(b, kpi)?);
-            let spread = home_behind(b, kpi).spread;
+            let (goal, value) = (goal_of(goals, kpi, today)?, home_value(b, aside, kpi)?);
+            let spread = home_behind(b, aside, kpi).spread;
             Some(GoalStanding {
                 kpi: kpi.to_owned(),
                 label: kpi_info(kpi).0,
@@ -375,8 +380,8 @@ mod tests {
         b.sessions.count = 1_000;
         b.sessions.error_rate = 0.2;
         b.sessions.error_rate_range = Range::of(200, 1_000);
-        assert!(standings(&b, &[], today).is_empty());
-        b.goal_standings = standings(&b, &[goal("g", "error_rate", "2026-12-01")], today);
+        assert!(standings(&b, None, &[], today).is_empty());
+        b.goal_standings = standings(&b, None, &[goal("g", "error_rate", "2026-12-01")], today);
         let of = |kpi| b.against_goal(kpi).map(|g| g.standing);
         assert_eq!(of("error_rate"), Some(Standing::Worse));
         assert_eq!(of("bounce_rate"), None);

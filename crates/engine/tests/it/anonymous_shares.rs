@@ -158,7 +158,7 @@ async fn the_visitors_of_the_board_are_those_of_an_average_day() {
         (&without, 31, 1.0 / 31.0, false),
     ] {
         let b = board(q, "p", &Filters::default(), None).await.unwrap();
-        let v = b.visitors.as_ref().unwrap();
+        let v = b.aside.visitors.as_ref().unwrap();
         assert_eq!(v.sessions, 40, "{v:?}");
         for rows in [&v.channels, &v.pages] {
             let [row] = rows.as_slice() else {

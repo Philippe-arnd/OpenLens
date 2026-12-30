@@ -9,8 +9,8 @@
 use chrono::NaiveDate;
 use openlens_engine::card_curves::{self, Drawn};
 use openlens_engine::{
-    Long, Window, board_detail, board_reusing, churn, filter_options, retention_cohorts, rhythm,
-    rollups::day_features, use_shape,
+    Long, Window, board_aside, board_detail, board_reusing, churn, filter_options,
+    retention_cohorts, rhythm, rollups::day_features, use_shape,
 };
 use openlens_featuremap::FeatureMap;
 use openlens_query::{QueryReads, Reads};
@@ -26,12 +26,26 @@ use super::*;
 /// Reads of a few named events are not concerned (`openlens_query::Reads`).
 const ALLOWED: &[(&str, &str)] = &[
     (
-        "SELECT DISTINCT distinct_id, date FROM raw_events",
-        "linked visits: held to the ids of `person_aliases`, sessions or not",
-    ),
-    (
         "is_user(distinct_id) LIMIT 3",
         "who uses the app: stops at the third user",
+    ),
+    ("'\"$sw\":'", "capture coverage: page views per route"),
+    (
+        "$lib_version",
+        "capture coverage: page views per SDK version",
+    ),
+];
+
+/// The same for the parts of a board that its home page does not show
+/// (#1198, #1318), computed when another page or the whole board asks.
+const ALLOWED_ON_DEMAND: &[(&str, &str)] = &[
+    (
+        "near AS (SELECT x.* FROM half JOIN",
+        "task times: the events of the half hour before a success, in no daily table",
+    ),
+    (
+        "SELECT DISTINCT distinct_id, date FROM raw_events",
+        "linked visits: held to the ids of `person_aliases`, sessions or not",
     ),
     ("string_to_array(flags", "flags: in no daily table"),
     (
@@ -42,19 +56,7 @@ const ALLOWED: &[(&str, &str)] = &[
         "SELECT plan, count(DISTINCT distinct_id)",
         "people per plan: in no daily table",
     ),
-    ("'\"$sw\":'", "capture coverage: page views per route"),
-    (
-        "$lib_version",
-        "capture coverage: page views per SDK version",
-    ),
 ];
-
-/// The same for the parts of a board that its home page does not show
-/// (#1198), computed when something asks for the whole board.
-const ALLOWED_ON_DEMAND: &[(&str, &str)] = &[(
-    "near AS (SELECT x.* FROM half JOIN",
-    "task times: the events of the half hour before a success, in no daily table",
-)];
 
 /// The queries that the home page and the parts both start with: which days
 /// have their tables, and whether anyone is identified.
@@ -218,7 +220,9 @@ async fn a_board_reads_closed_days_from_the_daily_tables() {
         let revenue = openlens_engine::revenue(&q, "p", Some(&map), &f).await;
         assert!(revenue.unwrap().is_some());
         home.extend(reads.take());
-        board_detail(&q, "p", &f, m, &b).await.unwrap();
+        let aside = board_aside(&q, "p", &f, m, &b, &long).await.unwrap();
+        aside.all_read().unwrap();
+        board_detail(&q, "p", &f, m, &b, &aside).await.unwrap();
         parts.extend(reads.take());
     }
     // Opening the home page runs no query of the parts it does not show.
