@@ -96,6 +96,12 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 - **The goals still show when the objectives cannot be read.**
 - **After a start, Home is computed before the reasons people left** (#1317), which read 90 days of events beside it.
 - **A page that has a board computed beside it leaves a query slot to the other pages** (#1317), whatever its filters.
+- ***Last 7 days* on the *Events* page reads the last 7 whole days** (#1294). The list and its count covered 28 days.
+- **A slow *Audience* or *Lifecycle* page still says whom it counts** (#1294), in an app that measures people anonymously. Past half a second, it named them as in any other app.
+- **The days and the account of every person listed under *Going quiet*** (#1294). They were missing from the 51st on.
+- **The best release of a measure on *Goals*, and what moved a goal, name the right release** (#1294) when two came on the same day, or when one came near midnight.
+- **Pages say what could not be read** (#1294): the goal on *Churn*, whether your app sends accounts, and on *Releases* the notes and the delivery. They were left out without a word.
+- **Replays by activity say that only the 200 latest recordings are in the list** (#1294), and *Pages* says that its Web Vitals are those of the last 7 days.
 - **The errors named on Home read the days of the period once** (#1313), instead of 90 days three times.
 - **Home counts the requests of the server without reading their times** (#1317), which it does not show: a board computed again is about a quarter shorter on a large app.
 - **A person's page no longer says that they stopped using a feature at a release** when they used it again after the period shown (#1404).
