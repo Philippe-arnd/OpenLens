@@ -287,6 +287,13 @@ pub fn agent_text(g: &ListedError, period: &PagePeriod, page: &str) -> String {
 mod tests {
     use super::*;
 
+    /// A query cuts its rows without an error: every group on every day of
+    /// the longest period fits, and one row more to see that there are more.
+    #[test]
+    fn a_query_returns_every_day_of_every_group() {
+        assert!(GROUP_DAYS < openlens_query::Limits::default().max_rows);
+    }
+
     #[test]
     fn a_long_fingerprint_is_cut_between_two_characters() {
         let long = "é".repeat(openlens_sqlgen::MAX_VALUE);

@@ -1,7 +1,12 @@
 //! People › Audience (#1349): the people of a period, new, back or gone, and
 //! the parts that fail without the others.
 
+use super::home_blocks::page_with;
 use super::*;
+
+/// The people of a project just made are known a moment after its first
+/// events: a page before that counts them as visitors.
+const KNOWN: &str = "active people, 2 before";
 
 /// A visit of `user`, `days` ago, two seconds before a whole day.
 fn visit(name: &str, user: &str, days: i64) -> serde_json::Value {
@@ -50,9 +55,8 @@ async fn the_audience_lists_the_people_of_a_state() {
     let h = harness();
     send(&h, three()).await;
     let cookie = login_cookie(&h).await;
-    let html = page(&h, "", &cookie).await;
+    let html = page_with(&h, "/p/default/audience", &cookie, KNOWN).await;
     assert!(lists(&html, "ann") && lists(&html, "bob") && !lists(&html, "cat"));
-    assert!(html.contains("active people, 2 before"), "{html}");
     assert!(html.contains("Who came and who left") && html.contains("How often they come"));
     assert!(!html.contains(" style="));
     // The address that the home uses.
@@ -85,7 +89,6 @@ async fn a_list_that_cannot_be_read_leaves_the_drawings() {
         .state
         .query
         .failing_for_tests(&["coalesce(bit_or(used), 0) AS used"]);
-    let html = page(&h, "", &cookie).await;
+    let html = page_with(&h, "/p/default/audience", &cookie, KNOWN).await;
     assert_eq!(html.matches("Could not be read now").count(), 1, "{html}");
-    assert!(html.contains("active people, 2 before"), "{html}");
 }

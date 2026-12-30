@@ -155,19 +155,18 @@ async fn the_text_for_an_agent_names_nobody() {
     }
 }
 
-/// On a long period with as many groups as a list holds, the oldest days are
-/// in the curve too: each point adds up to the sessions of the group.
+/// The oldest day of a long period is in the curve too: the points add up to
+/// the sessions of the group.
 #[tokio::test]
-async fn a_long_period_keeps_its_oldest_days() {
+async fn a_long_period_keeps_its_oldest_day() {
     const DAYS: i64 = 300;
-    // Letters only: the numbers of a message are masked in its group.
-    let names: Vec<String> = ('a'..='t').map(|c| format!("boom {c}{c}{c}")).collect();
-    let mut evs = Vec::new();
-    for day in 1..=DAYS {
-        for (n, name) in names.iter().enumerate() {
-            evs.push(error("ann", &format!("s{day}-{n}"), name, day * 24 * 60));
-        }
-    }
+    let evs: Vec<Event> = ["boom", "other"]
+        .into_iter()
+        .flat_map(|name| {
+            // A user each: the id of an event is made of its user and time.
+            [1, DAYS].map(|day| error(name, &format!("{name}-{day}"), name, day * 24 * 60))
+        })
+        .collect();
     let today = Utc::now().date_naive();
     let input = ListInput {
         project: "p".into(),
@@ -184,12 +183,11 @@ async fn a_long_period_keeps_its_oldest_days() {
         .await
         .unwrap();
     assert!(list.unread.is_empty(), "{:?}", list.unread);
-    assert_eq!(list.groups.len(), names.len());
+    assert_eq!(list.groups.len(), 2);
     for g in &list.groups {
         let days = g.days.as_ref().unwrap();
-        assert!(days.iter().all(|n| *n > 0), "{}: {days:?}", g.group.sample);
-        assert_eq!(days.iter().sum::<i64>(), DAYS, "{}", g.group.sample);
-        assert_eq!(g.group.sessions, DAYS);
+        assert_eq!((days.first(), days.last()), (Some(&1), Some(&1)));
+        assert_eq!(days.iter().sum::<i64>(), 2, "{}", g.group.sample);
     }
 }
 
