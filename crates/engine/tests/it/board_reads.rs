@@ -197,9 +197,14 @@ async fn a_board_reads_closed_days_from_the_daily_tables() {
     let reads = Reads::default();
     let q = QueryEngine::new(dir.path(), Limits::default()).noting(&reads);
     let (mut home, mut parts) = (Vec::new(), Vec::new());
-    // The board page as most readers open it, then the fixed windows of the
-    // alerts, the goals and the digest.
-    for (window, tz) in [(Window::Rolling, "Europe/Paris"), (Window::Fixed, "UTC")] {
+    // The board page as it opens, in UTC and off it, the rolling hours, then
+    // the fixed windows of the alerts, the goals and the digest.
+    for (window, tz) in [
+        (Window::DEFAULT_PAGE, "Europe/Paris"),
+        (Window::DEFAULT_PAGE, "UTC"),
+        (Window::Rolling, "Europe/Paris"),
+        (Window::Fixed, "UTC"),
+    ] {
         let f = Filters {
             tz: tz.into(),
             window,

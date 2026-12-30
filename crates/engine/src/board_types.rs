@@ -317,6 +317,12 @@ pub struct Board {
     /// Outcomes (#953, D-149). None: `sessions` already covers those 7 days.
     #[serde(skip)]
     pub sessions_7d: Option<Sessions>,
+    /// [`Self::mood`] over the last 7 days, read with [`Self::sessions_7d`].
+    #[serde(skip)]
+    pub mood_7d: Option<mood_score::MoodScore>,
+    /// Today so far, beside a window of whole days (D-373).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub today: Option<Today>,
     /// The lifecycle of the window (#708, D-111), the same numbers as the
     /// `lifecycle` command for these filters; none when the window has no
     /// account created, no anonymous visitor and no active existing user

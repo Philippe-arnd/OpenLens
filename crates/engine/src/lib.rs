@@ -127,8 +127,10 @@ pub mod mood_score;
 pub mod not_great;
 pub mod outcomes;
 pub mod owners;
+mod page_period;
 mod pages;
 mod people;
+mod period;
 mod person_days;
 pub mod person_story;
 pub mod plans;
@@ -213,8 +215,8 @@ pub use digest::{
     release_week,
 };
 pub use errors::{
-    ErrorGroup, FailedRequests, LINKED_MAX, LinkedSession, Origin, ReachSplit, error_groups,
-    error_groups_of, failed_requests, mark_replays,
+    ErrorGroup, ErrorsReport, FailedRequests, LINKED_MAX, LinkedSession, Origin, ReachSplit,
+    error_groups, error_groups_of, errors_report, failed_requests, mark_replays,
 };
 pub use event_source::*;
 pub use events::*;
@@ -228,12 +230,14 @@ pub use insights::{CohortStats, FlagCohort, Funnel, FunnelStep, Journey, Readine
 pub use long::{Long, new_release};
 pub use mapdays::feature_relations;
 pub use maphealth::{FeatureContext, MapHealth, feature_context, map_health, map_health_in};
+pub use page_period::PagePeriod;
 pub use pages::{
     ClickMap, DESKTOP_FROM, Hotspot, MAP_CELLS, MAP_COLUMNS, MAP_ROW, PageStats, SurveyResults,
     TABLET_FROM, Viewport, ViewportClicks, click_map, page_elements, pages, sessions_on_path,
     survey_results,
 };
 pub use people::*;
+pub use period::{Today, Window};
 pub use reads::MapLive;
 pub use relations::Relation;
 pub use replay_rate::{ReplayRate, replay_rate};

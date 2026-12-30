@@ -16,8 +16,8 @@ pub(super) async fn board(
             openlens_ui::message("Not found", "No such project."),
         );
     };
-    // The board page reads its period blocks over the last 7 days
-    // (D-161), or the date range or past release its picker asked for
+    // The board page reads its period blocks over the last 28 days
+    // (D-373), or the date range or past release its picker asked for
     // (D-060).
     let f = match q.filters(&auth::tz_for(&state, &headers)) {
         Ok(f) => f,
@@ -206,12 +206,12 @@ pub(crate) fn render_board(
             b.alerts.as_ref(),
         ));
         // Since your visit (#1060, D-168): recorded by the default board
-        // page only (the last 7 days, no role, release or team filter),
+        // page only (the last 28 days, no role, release or team filter),
         // never by a share link or the API. One row read and written.
         let default_page = f.role.is_none()
             && f.release.is_none()
             && !f.internal
-            && matches!(f.window, openlens_engine::Window::Rolling);
+            && f.window == openlens_engine::Window::DEFAULT_PAGE;
         if let Some(user) = user.filter(|_| default_page) {
             let who = (user, p.id.as_str(), f.environment.as_str());
             b.since_visit =

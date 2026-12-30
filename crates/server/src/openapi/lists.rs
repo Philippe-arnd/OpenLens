@@ -12,7 +12,7 @@ pub(super) const ROUTES: &[super::Route] = &[
         "GET",
         "/api/projects/{project}/errors",
         "read",
-        "Error groups, each with its origin (`server`: raised on a server) and, for a server group, the browser sessions linked to it (`linked`, with `replay` when a recording exists). `origin=browser` or `origin=server` keeps one origin.",
+        "Error groups over the last 28 whole days, the last one yesterday (`from` with today's date reads today), or another period with the board's parameters: `window` (`7d`, `rolling`, or `fixed` for the last 30 days until now), `since`, `from`/`to`. `period` says which days were read, `from` and `to` included, for the groups and for `failed_requests`. Each group with its origin (`server`: raised on a server) and, for a server group, the browser sessions linked to it (`linked`, with `replay` when a recording exists). `origin=browser` or `origin=server` keeps one origin.",
     ),
     (
         "GET",

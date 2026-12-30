@@ -65,7 +65,11 @@ pub(crate) fn kept_filters(f: &Filters, own: Ctx, page: &[(&str, &str)]) -> Vec<
                 v.push(("from".into(), from.to_string()));
                 v.push(("to".into(), to.to_string()));
             }
-            Window::Fixed | Window::Rolling => {}
+            w => {
+                if let Some(name) = w.in_query() {
+                    v.push(("window".into(), name.into()));
+                }
+            }
         }
     }
     v
@@ -235,7 +239,7 @@ pub(crate) fn context_bar_kept(
     }
 }
 
-/// The period chip (#513, D-060, #542): the last 7 days (D-161), since a
+/// The period chip (#513, D-060, #542): the last 28 days (D-373), since a
 /// release of the environment, as a segmented control, or a date range,
 /// in a GET form so the URL can be shared.
 fn period_chip(to: &str, b: &Board, f: &Filters, page: &[(&str, &str)]) -> Markup {
@@ -256,11 +260,13 @@ fn period_chip(to: &str, b: &Board, f: &Filters, page: &[(&str, &str)]) -> Marku
             None => (w.label.clone(), None),
         },
         (Window::Since { release }, None) => (format!("Since {release}"), None),
+        (Window::Whole { days }, None) => (format!("Last {days} days"), None),
         _ => ("Last 7 days".to_owned(), None),
     };
     let foot = b
         .window
         .as_ref()
+        .filter(|w| w.previous.is_some())
         .map(|w| format!("Compared with the {} before", days(w.days)))
         .unwrap_or_default();
     chip_pop(
@@ -292,13 +298,13 @@ fn period_fields(b: &Board, f: &Filters, hint: bool) -> Markup {
     let (since, from, to_day) = match &f.window {
         Window::Since { release } => (Some(release.as_str()), None, None),
         Window::Range { from, to } => (None, Some(from.to_string()), Some(to.to_string())),
-        Window::Fixed | Window::Rolling => (None, None, None),
+        _ => (None, None, None),
     };
     let releases = with_current(known.into_iter(), since);
     html! {
         fieldset.seg {
             legend.sr-only { "Period" }
-            label { input type="radio" name="since" value="" checked[since.is_none()]; "Last 7 days" }
+            label { input type="radio" name="since" value="" checked[since.is_none()]; "Last 28 days" }
             @for r in &releases {
                 label { input type="radio" name="since" value=(r) checked[since == Some(*r)]; "Since " (r) }
             }
@@ -354,7 +360,7 @@ fn filter_sheet(
         keep.extend(
             kept_filters(f, Ctx::Env, &[])
                 .into_iter()
-                .filter(|(k, _)| ["since", "from", "to"].contains(&k.as_str())),
+                .filter(|(k, _)| ["since", "from", "to", "window"].contains(&k.as_str())),
         );
     }
     html! {
