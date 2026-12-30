@@ -5,14 +5,16 @@
 use std::collections::HashSet;
 
 use openlens_flags::{Flag, Rule};
-use openlens_meta::Meta;
+use openlens_meta::{FlagDates, Meta};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::{Access, Caller, Command, Error, Host, short_hash};
 
+mod dates;
 mod effects;
 
+pub use dates::Dates;
 pub use effects::{Difference, Effect, Effects, EffectsInput, GetEffects, NoEffect, Side};
 
 /// The project's flags, by key; unreadable rows are left out.
@@ -73,21 +75,27 @@ pub fn same(seen: Option<&str>, now: Option<&Flag>) -> Result<(), Error> {
 
 /// Change the flag `key` as it is stored now, with no other change in
 /// between: `edit` gets it (none when there is no such flag that can be
-/// read) and gives the one to check and store. `seen`: as in [`same`].
+/// read) and gives the one to check and store. `seen`: as in [`same`]. Every
+/// change goes through here, which keeps the flag's dates (#1396).
 pub(crate) fn change(
     meta: &Meta,
     project: &str,
     key: &str,
     seen: Option<&str>,
     edit: impl FnOnce(Option<Flag>) -> Result<Flag, Error>,
-) -> Result<Flag, Error> {
-    let edited = |json: Option<String>| -> Result<(String, Flag), Error> {
-        let now: Option<Flag> = json.and_then(|j| serde_json::from_str(&j).ok());
+) -> Result<Saved, Error> {
+    let at = chrono::Utc::now().timestamp();
+    let edited = |stored: Option<(String, FlagDates)>| -> Result<_, Error> {
+        let kept = stored.as_ref().map(|(_, d)| *d);
+        let now: Option<Flag> = stored.and_then(|(j, _)| serde_json::from_str(&j).ok());
         same(seen, now.as_ref())?;
-        let f = edit(now)?;
+        let f = edit(now.clone())?;
         f.validate().map_err(Error::Invalid)?;
         let json = serde_json::to_string(&f).map_err(|e| Error::Storage(e.to_string()))?;
-        Ok((json, f))
+        let kept = dates::next(kept.map(|d| (now.as_ref(), d)), &f, at);
+        let said = dates::said(now.as_ref(), &f);
+        let flag = Listed::new(f, kept);
+        Ok((json, kept, Saved { flag, said }))
     };
     meta.edit_flag(project, key, edited)
         .map_err(|e| Error::Storage(e.to_string()))?
@@ -99,8 +107,8 @@ pub(crate) fn change(
 ///
 /// # Errors
 /// Why it was refused or not stored.
-pub fn save(meta: &Meta, project: &str, f: &Flag, seen: Option<&str>) -> Result<(), Error> {
-    change(meta, project, &f.key, seen, |_| Ok(f.clone())).map(drop)
+pub fn save(meta: &Meta, project: &str, f: &Flag, seen: Option<&str>) -> Result<Saved, Error> {
+    change(meta, project, &f.key, seen, |_| Ok(f.clone()))
 }
 
 /// What stands for a person who is erased where an empty list would be
@@ -127,13 +135,20 @@ pub struct Shortened {
 pub fn forget(meta: &Meta, project: &str, ids: &HashSet<String>) -> Result<Vec<Shortened>, Error> {
     let mut lost = Vec::new();
     let any_case: HashSet<String> = ids.iter().map(|id| id.to_ascii_lowercase()).collect();
-    meta.edit_flags(project, |key, json| {
-        let (json, emptied) = without(json, ids, &any_case)?;
+    let at = chrono::Utc::now().timestamp();
+    meta.edit_flags(project, |key, was, kept| {
+        let (json, emptied) = without(was, ids, &any_case)?;
+        // One this version cannot read keeps its dates.
+        let read = |j: &str| serde_json::from_str::<Flag>(j).ok();
+        let kept = match (read(was), read(&json)) {
+            (Some(was), Some(now)) => dates::next(Some((Some(&was), kept)), &now, at),
+            _ => kept,
+        };
         lost.push(Shortened {
             key: key.to_owned(),
             emptied,
         });
-        Some(json)
+        Some((json, kept))
     })
     .map_err(|e| Error::Storage(e.to_string()))?;
     Ok(lost)
@@ -217,18 +232,36 @@ pub struct Listed {
     pub flag: Flag,
     /// The mark of what it says: a change sends it back as `seen` (D-351).
     pub mark: String,
+    /// When it was first on, last switched, and since when everyone gets it.
+    #[serde(flatten)]
+    pub dates: Dates,
 }
 
-impl From<Flag> for Listed {
-    fn from(flag: Flag) -> Self {
+impl Listed {
+    /// The flag with its mark and the dates kept of it.
+    #[must_use]
+    pub fn new(flag: Flag, kept: FlagDates) -> Self {
         Self {
             mark: mark(&flag),
+            dates: Dates::of(&flag, kept),
             flag,
         }
     }
 }
 
-/// `flags.list`: the project's flags, each with its mark.
+/// A flag that was just stored.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Saved {
+    /// The flag, as it is listed.
+    #[serde(flatten)]
+    pub flag: Listed,
+    /// What changed, for the change history: its key, then its state and
+    /// its percentage when they are new.
+    #[serde(skip)]
+    pub said: String,
+}
+
+/// `flags.list`: the project's flags, each with its mark and its dates.
 pub struct List;
 
 impl Command for List {
@@ -238,8 +271,14 @@ impl Command for List {
     type Output = Vec<Listed>;
 
     async fn run<H: Host>(host: &H, _: &Caller, input: ListInput) -> Result<Vec<Listed>, Error> {
-        let all = read(host.meta(), &input.project)?;
-        Ok(all.into_iter().map(Listed::from).collect())
+        let rows = host
+            .meta()
+            .flags_dated(&input.project)
+            .map_err(|e| Error::Storage(e.to_string()))?;
+        Ok(rows
+            .into_iter()
+            .filter_map(|(json, kept)| Some(Listed::new(serde_json::from_str(&json).ok()?, kept)))
+            .collect())
     }
 }
 
@@ -285,9 +324,9 @@ impl Command for Update {
     const NAME: &'static str = "flags.update";
     const ACCESS: Access = Access::Write;
     type Input = UpdateInput;
-    type Output = Flag;
+    type Output = Saved;
 
-    async fn run<H: Host>(host: &H, _: &Caller, input: UpdateInput) -> Result<Flag, Error> {
+    async fn run<H: Host>(host: &H, _: &Caller, input: UpdateInput) -> Result<Saved, Error> {
         let seen = input.seen.as_deref();
         change(host.meta(), &input.project, &input.key, seen, |now| {
             let mut f = now.ok_or_else(|| Error::Invalid("The flag is gone.".into()))?;

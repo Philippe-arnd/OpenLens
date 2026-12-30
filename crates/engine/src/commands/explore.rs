@@ -682,6 +682,9 @@ fn free_key(taken: &[String], day: &str) -> String {
 pub struct MadeFlag {
     /// Its key.
     pub key: String,
+    /// What the change history says of it.
+    #[serde(skip)]
+    pub said: String,
 }
 
 /// `explore.make_audience`: a flag, off, listing the quiet users the
@@ -747,12 +750,13 @@ impl Command for MakeAudience {
             users: quiet.into_iter().map(|a| a.distinct_id).collect(),
             holdout: input.holdout.unwrap_or(20).min(50),
         };
-        flag.validate().map_err(Error::Storage)?;
-        let json = serde_json::to_string(&flag).map_err(|e| Error::Storage(e.to_string()))?;
-        host.meta()
-            .save_flag(&p.id, &flag.key, &json)
-            .map_err(|e| Error::Storage(e.to_string()))?;
-        Ok(MadeFlag { key })
+        // Never in the place of a flag made meanwhile.
+        let none = Some(crate::commands::flags::NO_FLAG);
+        let saved = crate::commands::flags::save(host.meta(), &p.id, &flag, none)?;
+        Ok(MadeFlag {
+            key,
+            said: saved.said,
+        })
     }
 }
 

@@ -61,7 +61,11 @@ pub(crate) fn collect(
     }
     for (at, actor, _, action, detail) in state.meta.project_audit_of(project, since, &CHANGES)? {
         let text = match action.as_str() {
-            "flag.save" => format!("Flag {detail} changed"),
+            // `beta: 50% to 100%` says what changed, `beta` nothing of it.
+            "flag.save" => match detail.split_once(": ") {
+                Some((flag, what)) => format!("Flag {flag} changed: {what}"),
+                None => format!("Flag {detail} changed"),
+            },
             "flag.delete" => "A flag was deleted".to_owned(),
             "survey.save" => format!("Survey {detail} changed"),
             "survey.delete" => "A survey was deleted".to_owned(),

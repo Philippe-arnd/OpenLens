@@ -426,7 +426,7 @@ async fn churn_flag_make(
     };
     match explore::MakeAudience::run(&state, &Caller::default(), input).await {
         Ok(made) => {
-            crate::privacy::audit(&state, &headers, Some(&p.id), "flag.save", &made.key);
+            crate::privacy::audit(&state, &headers, Some(&p.id), "flag.save", &made.said);
             Json(json!({ "flag": made.key, "enabled": false })).into_response()
         }
         Err(e) => failed(e),

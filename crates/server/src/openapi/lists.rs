@@ -66,7 +66,7 @@ pub(super) const ROUTES: &[super::Route] = &[
         "GET",
         "/api/projects/{project}/flags",
         "read",
-        "Feature flags, each with the `mark` of what it says now.",
+        "Feature flags, each with the `mark` of what it says now and its dates when they are known: `first_on_at` (or `never_on`), `switched_at` (made, or last switched on or off), `everyone_since` (on, at 100%, nobody left out). A flag from before 0.21 has no date until it changes.",
     ),
     (
         "GET",
