@@ -285,6 +285,16 @@ fn a_project_without_an_icon_gets_its_monogram_not_an_image() {
     }
 }
 
+/// The projects offered by the switch have their own icon, as the one of the
+/// page has.
+#[test]
+fn the_mark_of_a_project_is_its_icon_when_there_is_one() {
+    assert!(mark("zz-none", "demo").into_string().contains(">D<"));
+    set_icon_source(|id| id == "with-icon");
+    let html = mark("with-icon", "demo").into_string();
+    assert!(html.contains("src=\"/p/with-icon/icon\"") && !html.contains("monogram"));
+}
+
 #[test]
 fn the_current_section_is_marked_and_no_access_key_is_set() {
     let html = layout("Events", Some(&demo()), html! {}).into_string();
