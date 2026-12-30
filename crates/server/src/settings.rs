@@ -22,7 +22,7 @@ pub(crate) use alerts_form::{alerts, alerts_test};
 mod create;
 pub(crate) use create::create;
 mod data;
-pub(crate) use data::{delete, export};
+pub(crate) use data::{delete, erase_data, export, find_person};
 mod environments_form;
 pub(crate) use environments_form::environments;
 mod general;
@@ -366,6 +366,12 @@ async fn page_at(
                 .unwrap_or("Saved, and the events already sent moved too."),
         ),
         Some("allow") => Some("Allowed addresses saved."),
+        Some("erased") => Some(
+            "The collected data is erased. The project and what your team set up are still here.",
+        ),
+        Some("erased-s3") => Some(
+            "The collected data is erased on this server. Its copy on S3 goes with the next copy, within the hour.",
+        ),
         Some("status") => Some("Status page saved."),
         Some("test") => Some("The test was sent: check every channel."),
         Some("test-none") => {

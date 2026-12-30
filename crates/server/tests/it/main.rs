@@ -90,6 +90,7 @@ mod routes;
 mod searches;
 mod sessions;
 mod settings_alerts;
+mod settings_data;
 mod settings_environments;
 mod settings_forms;
 mod settings_general;

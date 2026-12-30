@@ -314,6 +314,14 @@ pub(crate) fn routes() -> Router<AppState> {
             "/p/{project}/settings/delete",
             post(crate::settings::delete),
         )
+        .route(
+            "/p/{project}/settings/erase-data",
+            post(crate::settings::erase_data),
+        )
+        .route(
+            "/p/{project}/settings/person",
+            get(crate::settings::find_person),
+        )
         .route("/p/{project}/export", get(crate::settings::export))
         .route("/p/{project}/digest", get(digest_page))
         .route("/p/{project}/heatmap.json", get(heatmap_json))

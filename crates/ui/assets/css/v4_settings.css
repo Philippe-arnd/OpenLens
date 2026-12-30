@@ -10,6 +10,7 @@
   .sw-btn::before { content: ""; width: 36px; height: 20px; border-radius: var(--r-pill); background: radial-gradient(circle 8px at 10px 50%, var(--surface) 95%, transparent) color-mix(in oklab, var(--muted) 45%, var(--line)); }
   .sw-btn[aria-checked=true]::before { background: radial-gradient(circle 8px at 26px 50%, var(--surface) 95%, transparent) var(--accent); }
   .srow-act { display: flex; align-items: center; gap: 8px; } .srow-act form { margin: 0; }
+  .form-line { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px; margin: 0 0 8px; } .form-line .field { flex: 0 1 320px; margin: 0; }
   .icon-value { display: inline-flex; align-items: center; gap: 10px; }
   /* A list in columns. */
   :is(.lcols-head, .lcols .lline > summary, .lcols a.lline, .lcols .lrow) { display: grid; grid-template-columns: var(--cols); align-items: center; gap: 4px 24px; }
@@ -27,6 +28,6 @@
   @media (max-width: 760px) { .lcols { --cols: minmax(0, 1fr) auto; } .lcols-head { display: none; } .env-label { display: inline; } }
   @media (max-width: 640px) {
     .srow.srow-open { grid-template-columns: minmax(0, 1fr); gap: 8px; }
-    :is(.srow-open, .ll-more) :is(input:not([type=checkbox], [type=radio]), select, .btn, summary) { min-height: 44px; font-size: 16px; }
+    :is(.srow-open, .ll-more, .form-line) :is(input:not([type=checkbox], [type=radio]), select, .btn, summary) { min-height: 44px; font-size: 16px; }
   }
 }

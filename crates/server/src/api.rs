@@ -30,6 +30,7 @@ mod uptime;
 mod users;
 pub(crate) use feature_map::save_churn_window;
 use feature_map::*;
+pub(crate) use projects::erase_collected;
 use projects::*;
 use reads::*;
 use tokens::*;

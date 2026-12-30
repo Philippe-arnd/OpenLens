@@ -434,7 +434,7 @@ fn the_export_form_shows_to_admins_only() {
     v.admin = false;
     let html = project_settings(&P, &v).into_string();
     assert!(!html.contains(export), "{html}");
-    assert!(html.contains("Admins explore and export the data."));
+    assert!(html.contains("Admins read, export and erase the data."));
 }
 
 /// Just before midnight UTC is the next day in Paris.

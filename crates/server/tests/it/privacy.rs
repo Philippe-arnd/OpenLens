@@ -469,6 +469,10 @@ async fn confirm_dialogs_post_the_same_forms_and_an_empty_confirmation_is_refuse
             "/p/default/settings/data?confirm=delete",
             "/p/default/settings/delete",
         ),
+        (
+            "/p/default/settings/data?confirm=erase-data",
+            "/p/default/settings/erase-data",
+        ),
     ] {
         let html = body_text(get(&h, uri, Some(&owner), false).await).await;
         assert_eq!(html.matches("<dialog").count(), 1, "{uri}");
@@ -505,6 +509,8 @@ async fn confirm_dialogs_post_the_same_forms_and_an_empty_confirmation_is_refuse
         ("/p/default/people/ana/forget", "confirm="),
         ("/p/default/flags/editor/delete", ""),
         ("/p/default/settings/delete", "confirm=+"),
+        ("/p/default/settings/erase-data", ""),
+        ("/p/default/settings/erase-data", "confirm=nope"),
     ] {
         assert_eq!(
             post_form(&h, uri, &owner, body).await,
