@@ -327,24 +327,24 @@ The same app when 90 % of the people are measured anonymously, each with an id t
 | Capture p99, board open | ≤ 50 ms | 3.4 ms | 39.4 ms |
 | Daily tables on disk | | 197 MB | 755 MB |
 
-**With 0.22** (#1519), one run of each size, beside 0.21 ([17 M](https://github.com/Philippe-arnd/OpenLens/actions/runs/52768875034), its last commit; [68 M](https://github.com/Philippe-arnd/OpenLens/actions/runs/52764687707), a few commits earlier). At 17 M, 0.22 was measured with D-480 to D-483 ([run 52835825059](https://github.com/Philippe-arnd/OpenLens/actions/runs/52835825059)). At 68 M it was measured before D-483 and before the last changes of the Releases page ([run 52821782023](https://github.com/Philippe-arnd/OpenLens/actions/runs/52821782023)), and not since.
+**With 0.22** (#1519), one run of each size, beside 0.21 ([17 M](https://github.com/Philippe-arnd/OpenLens/actions/runs/52768875034), its last commit; [68 M](https://github.com/Philippe-arnd/OpenLens/actions/runs/52764687707), a few commits earlier). 0.22 has D-480 to D-483 in both ([17 M](https://github.com/Philippe-arnd/OpenLens/actions/runs/52835825059), [68 M](https://github.com/Philippe-arnd/OpenLens/actions/runs/52843185199)).
 
-The machines differ. On the queries that both versions ran (median), the one of 0.22 took 0.81 times as long at 17 M, so it was faster, and 1.23 times as long at 68 M, so it was slower.
+The machines differ. On the queries that both versions ran (median), the one of 0.22 took 0.81 times as long at 17 M, so it was faster, and about 1.45 times as long at 68 M, so it was slower.
 
-| 90 days, 1 vCPU / 1 GB | Target | 17 M, 0.21 | 17 M, 0.22 | 68 M, 0.21 | 68 M, 0.22 before D-483 |
+| 90 days, 1 vCPU / 1 GB | Target | 17 M, 0.21 | 17 M, 0.22 | 68 M, 0.21 | 68 M, 0.22 |
 | --- | --- | --- | --- | --- | --- |
-| Open board, one computation (median) | none | 3.5 s | 0.99 s | 4.8 s | 2.1 s |
-| Processor, board open | ≤ 50 % | 23.8 % | 10.1 % | 22.0 % | 21.1 % |
-| Age of the live numbers | ≤ 60 s | p50 19 s, p95 31 s, oldest 59 s | p50 11 s, p95 17 s, oldest 44 s | p50 26 s, **p95 144 s**, oldest 189 s | p50 11 s, **p95 219 s**, oldest 264 s |
-| Board opened during the traffic (180 loads) | ≤ 1 s | p95 0.05 s | p95 0.03 s, slowest 0.23 s | p95 0.04 s, slowest 0.8 s | **p95 2.2 s**, slowest 3.9 s |
-| Board filtered on a role | ≤ 15 s | 10.2 s | 6.4 s | **27.4 s** | **32.9 s** |
-| Releases page, its list | none | with the comparison | 2.1 s | with the comparison | 12.9 s |
-| Releases page, compared | ≤ 8 s | **8.05 s** | 6.2 s | 6.1 s | **39.2 s** |
-| Peak memory | ≤ 900 MB | 365 MB | 374 MB | 735 MB | 737 MB |
+| Open board, one computation (median) | none | 3.5 s | 0.99 s | 4.8 s | 2.2 s |
+| Processor, board open | ≤ 50 % | 23.8 % | 10.1 % | 22.0 % | 20.9 % |
+| Age of the live numbers | ≤ 60 s | p50 19 s, p95 31 s, oldest 59 s | p50 11 s, p95 17 s, oldest 44 s | p50 26 s, **p95 144 s**, oldest 189 s | p50 12 s, **p95 230 s**, oldest 275 s |
+| Board opened during the traffic (180 loads) | ≤ 1 s | p95 0.05 s | p95 0.03 s, slowest 0.23 s | p95 0.04 s, slowest 0.8 s | p95 0.04 s, slowest 0.8 s |
+| Board filtered on a role | ≤ 15 s | 10.2 s | 6.4 s | **27.4 s** | **38.2 s** |
+| Releases page, its list | none | with the comparison | 2.1 s | with the comparison | 9.7 s |
+| Releases page, compared | ≤ 8 s | **8.05 s** | 6.2 s | 6.1 s | **34.8 s** |
+| Peak memory | ≤ 900 MB | 365 MB | 374 MB | 735 MB | 740 MB |
 
-- **The board opens at once again at 17 M.** Before D-483 it had become light enough to be served for ten seconds only, while new data lands every 10 to 12 s, so some pages waited for the next one: p95 1.4 s at 17 M in run 52821782023. The 2.2 s at 68 M have the same cause.
+- **The board opens at once, as with 0.21.** Before D-483 it had become light enough to be served for ten seconds only, while new data lands every 10 to 12 s, so some pages waited for the next one: p95 1.4 s at 17 M and 2.2 s at 68 M in [run 52821782023](https://github.com/Philippe-arnd/OpenLens/actions/runs/52821782023).
 - **The Releases page at 17 M** is compared in 6.2 s, for 8.05 s with 0.21. The faster machine alone would explain most of that: 8.05 s times 0.81 is 6.5 s. So the comparison is not shown to be faster; its list comes first, after 2.1 s. Before the last changes, on a machine about a third slower, it took 10.2 s.
-- **The Releases page at 68 M** was much slower than with 0.21. About 5 s of the 12.9 s of its list went to the roles and the releases of a filter bar that shows the environments only; it no longer reads them. The time of the comparison includes the page that the test loaded again and again while it waited.
+- **The Releases page at 68 M** is slower than with 0.21, more than the machine explains: 34.8 s would be about 24 s on the machine of 0.21, for 6.1 s. A part of it is the test, which loads the page again and again while it waits and so takes the only processor from the comparison. The rest is not explained yet.
 - **The age at 68 M comes from the start.** The first board of that reader took 65 s, so it rested for four minutes. After that the age stayed near its median.
 - **Memory over every page**, at 4 M events under 1 GiB with 4 vCPU: 855 MB, for 929 MB with 0.21 ([run 52768889165](https://github.com/Philippe-arnd/OpenLens/actions/runs/52768889165)) and 912 MB on the first scheduled night ([run 52725348952](https://github.com/Philippe-arnd/OpenLens/actions/runs/52725348952)). The first two had the same processor. One run each.
 
