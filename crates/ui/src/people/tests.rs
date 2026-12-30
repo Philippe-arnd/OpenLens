@@ -431,19 +431,19 @@ fn people_pages_carry_no_style_attribute_and_no_script() {
 #[test]
 fn revenue_says_when_its_amounts_were_counted() {
     let at = chrono::DateTime::parse_from_rfc3339("2026-12-28T13:05:00Z").unwrap();
-    let paid = openlens_engine::Revenue::default();
+    let amounts = openlens_engine::Revenue::default();
     let dated = |b: &Board, r| {
         let html = render(revenue(&project(), b, &Filters::default(), &paid(r)));
         html.contains("Numbers from") && html.contains(">13:05<")
     };
     let mut b = Board::default();
-    assert!(!dated(&b, Some(&paid)) && !dated(&b, None));
+    assert!(!dated(&b, Some(&amounts)) && !dated(&b, None));
     b.long_computed_at = Some(at.with_timezone(&chrono::Utc));
-    assert!(dated(&b, Some(&paid)) && dated(&b, None));
+    assert!(dated(&b, Some(&amounts)) && dated(&b, None));
     // A board kept from before new data: its own hour, for the same reason.
     b.long_computed_at = None;
     b.computed_at = Some(at.with_timezone(&chrono::Utc));
-    assert!(dated(&b, Some(&paid)) && dated(&b, None));
+    assert!(dated(&b, Some(&amounts)) && dated(&b, None));
 }
 
 /// Without payments, Revenue explains which event to send, with the
