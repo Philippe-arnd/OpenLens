@@ -214,6 +214,7 @@ fn block_name(block: BoardBlock) -> &'static str {
         BoardBlock::Curves => "daily curves",
         BoardBlock::Movement => "who is new, back or gone",
         BoardBlock::FeatureMoves => "what changed in the features",
+        BoardBlock::TopErrors => "the most frequent errors",
         BoardBlock::Lifecycle => "lifecycle",
         BoardBlock::Visitors => "visitors",
         BoardBlock::Mood => "how people feel",

@@ -25,6 +25,7 @@ mod anonymous_users;
 mod approvals;
 mod board_cohorts;
 mod board_curves;
+mod board_errors;
 mod board_features;
 mod board_movement;
 mod board_people;

@@ -218,6 +218,10 @@ pub struct Board {
     /// without a window, or without a period before to compare with.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub movement: Option<Movement>,
+    /// The errors that hit the most sessions of the period, and all its
+    /// sessions with one (#1313); none without a window.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub top_errors: Option<TopErrors>,
     /// Web Vitals at p75, last 7 days.
     pub vitals: Vec<Vital>,
     /// The features used in the last 30 days, the most used first, then the

@@ -461,6 +461,17 @@ pub(crate) async fn board_of(
             _ => Ok(None),
         }
     };
+    // The most frequent errors (#1313): the text of an error is in no daily
+    // table, so they are kept as the long numbers are.
+    let top_errors = async {
+        match &win {
+            Some(w) => {
+                let read = board_errors::read(q, project, f, &src, w, now);
+                long.read_window("top errors", read).await.map(Some)
+            }
+            None => Ok(None),
+        }
+    };
     // A period block that is kept, or that nobody asked for.
     let skip = |block| reuse || !blocks.has(block);
     let (
@@ -483,6 +494,7 @@ pub(crate) async fn board_of(
         today,
         movement,
         features_before,
+        top_errors,
     ) = futures::join!(
         board_kept::unless_kept(q, project, &users_sql, !blocks.has(Block::Users)),
         board_kept::unless_kept(q, project, &sessions_sql, skip(Block::Sessions)),
@@ -503,6 +515,7 @@ pub(crate) async fn board_of(
         only(every, today),
         only(every, movement),
         features_before,
+        only(every, top_errors),
     );
 
     let mut unread = Unread::default();
@@ -720,6 +733,10 @@ pub(crate) async fn board_of(
         k.put_into(&mut b);
     }
     b.name_moves();
+    b.top_errors = unread
+        .take(BoardBlock::TopErrors, top_errors)?
+        .flatten()
+        .map(|groups| TopErrors::of(groups, &b.sessions));
     let stored = stored?;
     b.environments = stored.environments;
     let agents_seen = b

@@ -35,6 +35,7 @@ mod board_blocks;
 pub mod board_cost;
 pub mod board_curves;
 mod board_detail;
+mod board_errors;
 mod board_features;
 mod board_filters;
 /// Friction cards and account numbers on the board (#1060).
@@ -205,6 +206,7 @@ pub use board_curves::{CurveDay, Curves, FeatureCurve};
 pub use board_detail::{
     Detail, FullBoard, ReadAt, board_detail, paths_to_success, retention_cohorts,
 };
+pub use board_errors::{ErrorFact, TopError, TopErrors};
 pub use board_features::{FeatureBefore, FeatureMoves, ShareChange};
 pub use board_filters::filter_options;
 pub use board_kept::PeriodBlocks;
