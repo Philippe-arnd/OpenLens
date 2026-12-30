@@ -56,7 +56,7 @@ fn past(pid: &str, p: &Past) -> Markup {
             @if let Some(u) = &p.issue { " " (issue(u)) }
             @if let Some(m) = p.measure.as_ref().filter(|_| p.state == Outcome::Shipped) {
                 div.nc-past { (measure(m)) }
-                @if let Some(d) = &m.days { span.muted.small { "Read from " (day_in_words(&d.from)) " to " (day_in_words(&d.to)) "." } }
+                @if let Some(d) = &m.days { span.muted.small { "Read from " (day_in_words(&d.from.to_string())) " to " (day_in_words(&d.to.to_string())) "." } }
             }
             @if let Some(c) = &p.conclusion {
                 br; "Your agent: " (openlens_engine::findings::words(&c.conclusion)) "."

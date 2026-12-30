@@ -99,14 +99,13 @@ async fn people(
     Ok(span.mean(q.daily(project).await?, n))
 }
 
+/// A value now, and the points before it: (day or release, value).
+type Read = (Option<f64>, Vec<(String, f64)>);
+
 /// The value and the series of a KPI of this file; none for another one.
 /// Without a value there is none: an older one of the series is not the one
 /// of now.
-pub(super) fn values(
-    b: &FullBoard,
-    w: &Weekly,
-    kpi: &str,
-) -> Option<(Option<f64>, Vec<(String, f64)>)> {
+pub(super) fn values(b: &FullBoard, w: &Weekly, kpi: &str) -> Option<Read> {
     Some(match kpi {
         "churn" => (standing::home_value(b, kpi), churn_weeks(b)),
         "performance" => (w.home.performance.share, w.home.releases.clone()),
