@@ -245,10 +245,9 @@ pub(crate) fn wherever(f: &Filters) -> Filters {
 /// who come back are not users ([`crate::USER`], #1166). `rows` is a table
 /// of the last [`days_for_returns`] days for the filters [`wherever`] gives,
 /// with `distinct_id`, `role`, `release`, `first_ts` and `last_ts`, one row
-/// per person and UTC day at least (the board's people rows, D-040, or
-/// [`event_rows`]): a UTC day spans at most two days of the reader's zone,
-/// so a person's active days there are the days of its rows' first and last
-/// events (#452, D-059).
+/// per person and UTC day at least (the board's people rows, D-040): a UTC
+/// day spans at most two days of the reader's zone, so a person's active
+/// days there are the days of its rows' first and last events (#452, D-059).
 ///
 /// Someone without an earlier day in `rows` came back too when they were
 /// first seen before them, in any environment (D-275).
@@ -285,16 +284,6 @@ pub(crate) async fn resurrected(
         .rows
         .first()
         .map_or(0, |r| int(r, "n")))
-}
-
-/// The events [`resurrected`] reads as its rows, one per event, for a page
-/// that does not read the rollups.
-pub(crate) fn event_rows(src: &str, f: &Filters, churn: i64) -> Result<String> {
-    Ok(format!(
-        "(SELECT distinct_id, role, release, timestamp AS first_ts, timestamp AS last_ts \
-          FROM {src} WHERE {}) AS r",
-        wherever(f).clause(days_for_returns(churn))?
-    ))
 }
 
 /// One weekly retention cohort: users first seen that week, and the share

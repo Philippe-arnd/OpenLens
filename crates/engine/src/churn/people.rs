@@ -1,21 +1,21 @@
-//! The churn report, every count of people made in SQL (#1184): the rows
-//! read follow the days, features, releases and roles, not the people, so
-//! no report is made on the part of them one read returns.
+//! What people did before they left, next to those who stayed (D-390): the
+//! part of the churn report that reads the events of 90 days. It covers the
+//! days that are over, so one count is good for a day. Every count of people
+//! is made in SQL (#1184): the rows read follow the features, releases and
+//! places, not the people, so no report is made on the part of them one read
+//! returns.
 
-use std::collections::HashMap;
-
-use chrono::{Datelike, Utc};
+use chrono::{DateTime, Utc};
 use openlens_featuremap::FeatureMap;
 use openlens_query::QueryEngine;
 
+use super::light::{self, At};
 use super::*;
 use crate::errors::INTERRUPTED;
 use crate::population::FOLLOWED;
-use crate::whole::ASK;
 use crate::{Filters, Result, int, source};
 
-/// Roles, releases and places listed at most, each the most users first.
-const ROLES: usize = 12;
+/// Releases and places listed at most, each the most users first.
 const RELEASES: usize = 12;
 const PLACES: usize = 10;
 /// Releases and features listed for those who came back.
@@ -36,26 +36,29 @@ struct Scope {
     cancel: Option<String>,
     /// What tells who came back ([`crate::tasks::resurrected`]): any role and
     /// release over these days, and whether the filters keep a row.
-    away: i64,
+    /// The time `away` days before the end of these days, in SQL.
+    away: String,
     wherever: String,
     kept: &'static str,
 }
 
 impl Scope {
-    fn of(map: Option<&FeatureMap>, f: &Filters) -> Result<Self> {
+    /// The days that are over at `now`.
+    fn of(map: Option<&FeatureMap>, f: &Filters, now: DateTime<Utc>) -> Result<Self> {
         let c = map.map_or(14, |m| i64::from(m.churn_days()));
-        let away = crate::tasks::days_for_returns(c);
+        let at = At::midnight(now);
+        let away = at.span(crate::tasks::days_for_returns(c));
         Ok(Self {
             src: source(map),
-            w: f.clause(90)?,
-            today: Utc::now().date_naive(),
+            w: f.clause_span(at.span(90), now)?,
+            today: at.date(),
             c,
             cancel: map
                 .and_then(|m| m.churn_event.as_deref())
                 .map(|ev| crate::lit(ev).map(|ev| format!("event = {ev}")))
                 .transpose()?,
-            away,
-            wherever: crate::tasks::wherever(f).clause(away)?,
+            away: crate::before(now, away.start),
+            wherever: crate::tasks::wherever(f).clause_span(away, now)?,
             kept: crate::tasks::kept_by(f),
         })
     }
@@ -99,63 +102,14 @@ impl Scope {
         )
     }
 
-    /// One row per user: `role`, `seen` and `ld` (first and last active
-    /// days in the window), `recent` and `before`.
-    fn active(&self) -> String {
-        format!(
-            "SELECT distinct_id, role, substr(first, 1, 10) AS seen, substr(last, 1, 10) AS ld, \
-             recent, before FROM ({}) u",
-            users_sql(&self.src, &self.w, FOLLOWED, self.c)
-        )
-    }
-
-    /// [`Self::active`] with `fd`, `cancelled` and `gone`.
+    /// One row per user: `ld`, `fd`, `cancelled` and `gone`.
     fn users(&self) -> String {
-        self.gone(&self.dated(&self.active()))
-    }
-
-    /// The users per day of their first visit and last active day (without
-    /// `rk`: 90 days at most, and none, so 8,372 rows), then per role, the
-    /// most users first, and lifetime. `at_start`: those of them active in
-    /// the window before the last one, who are counted at the start of it.
-    fn lives(&self) -> String {
-        format!(
-            "SELECT *, sum(n) OVER (PARTITION BY rk) AS size FROM \
-             (SELECT rk, fd, ld, cancelled, life, gone, count(*) AS n, \
-              sum(CASE WHEN seen < '{start}' AND ld >= '{back}' THEN 1 ELSE 0 END) AS at_start FROM \
-              (SELECT p.*, '=' || coalesce(role, '(none)') AS rk, \
-               CAST(ld AS DATE) - CAST(fd AS DATE) AS life FROM ({users}) p) q \
-              GROUP BY GROUPING SETS ((fd, ld, cancelled, life, gone), (rk, life, gone))) g \
-             ORDER BY rk IS NOT NULL, size DESC, rk LIMIT {ASK}",
-            users = self.users(),
-            start = self.ago(self.c),
-            back = self.ago(2 * self.c),
-        )
-    }
-
-    /// The users who have not churned and pass `quiet`, the longest
-    /// without activity first; `matched` counts them all.
-    fn quiet(&self, quiet: Quiet) -> String {
-        format!(
-            "SELECT distinct_id, role, ld, recent, before, count(*) OVER () AS matched \
-             FROM ({users}) p WHERE gone = 0{passes} ORDER BY ld, distinct_id LIMIT {MAX_QUIET}",
-            users = self.gone(&self.active()),
-            passes = quiet.sql(self.today),
-        )
-    }
-
-    /// The days between two active days of a user, and how often.
-    fn gaps(&self) -> String {
-        format!(
-            "SELECT gap, count(*) AS n FROM \
-             (SELECT CAST(date AS DATE) - CAST(lag(date) OVER \
-              (PARTITION BY distinct_id ORDER BY date) AS DATE) AS gap FROM \
-              (SELECT distinct_id, date FROM {src} \
-               WHERE {w} AND {FOLLOWED} AND {INTERACTION} GROUP BY distinct_id, date) d) g \
-             WHERE gap IS NOT NULL GROUP BY gap ORDER BY gap",
+        self.gone(&self.dated(&format!(
+            "SELECT distinct_id, min(date) AS seen, max(date) AS ld FROM {src} \
+             WHERE {w} AND {FOLLOWED} AND {INTERACTION} GROUP BY distinct_id",
             src = self.src,
             w = self.w,
-        )
+        )))
     }
 
     /// The users whose last return after a gap longer than the churn
@@ -171,7 +125,7 @@ impl Scope {
              g AS (SELECT d.*, lag(date) OVER (PARTITION BY distinct_id ORDER BY date) AS prev FROM d), \
              h AS (SELECT g.*, max(CASE WHEN kept = 1 AND date >= '{since}' \
                  AND (CAST(date AS DATE) - CAST(prev AS DATE) > {c} \
-                      OR (prev IS NULL AND p.first_seen < now() - INTERVAL '{away} days')) \
+                      OR (prev IS NULL AND p.first_seen < {away})) \
                  THEN date END) OVER (PARTITION BY distinct_id) AS back \
                FROM persons p RIGHT JOIN g ON p.person = g.distinct_id), \
              b AS (SELECT distinct_id, count(*) AS days, \
@@ -292,11 +246,6 @@ impl Scope {
     }
 }
 
-/// `n` users who lived `life` days, for [`survival`].
-fn alike(life: i64, gone: bool, n: i64) -> impl Iterator<Item = (i64, bool)> {
-    std::iter::repeat_n((life, gone), usize::try_from(n).unwrap_or(0))
-}
-
 /// The sessions in which the churned users of [`churn`] were last active at
 /// `place` (a feature or a page, as [`ChurnReport::last_place`] names it),
 /// newest first, with the time of their last interaction: what to watch to
@@ -314,78 +263,42 @@ pub async fn churned_sessions(
         "SELECT sid, CAST(last_ts AS VARCHAR) AS ts FROM ({}) p \
          WHERE gone = 1 AND place = {place} AND sid IS NOT NULL \
          ORDER BY last_ts DESC LIMIT 200",
-        Scope::of(map, f)?.last_seen()
+        Scope::of(map, f, Utc::now())?.last_seen()
     );
     let found = q.with_params(&params).sql(project, &sql).await?;
     let session = |r: &Map<String, Value>| Some((text(r, "sid")?, text(r, "ts")?));
     Ok(found.rows.iter().filter_map(session).collect())
 }
 
-/// The churn report of a project.
-pub async fn churn(
+/// The part of the report about what people did before they left, for the
+/// days that are over at `now`: only its fields are filled ([`with`]).
+///
+/// One query after the other: each may hold a row per person, and together
+/// they took the most memory of any page.
+pub(super) async fn reasons(
     q: &QueryEngine,
     project: &str,
     map: Option<&FeatureMap>,
     f: &Filters,
-    quiet: Quiet,
+    now: DateTime<Utc>,
 ) -> Result<ChurnReport> {
+    let eligible = light::people(q, project, map, f, (now, At::midnight(now)), Quiet::default())
+        .await?
+        .eligible();
     let q = &q.with_params(&f.params()?);
-    let s = Scope::of(map, f)?;
-    let (c, today) = (s.c, s.today);
-    let active_rows = crate::tasks::event_rows(&s.src, f, c)?;
+    let s = Scope::of(map, f, now)?;
     let run = |sql: String| async move { q.sql(project, &sql).await };
-    let (lives, listed, gaps, back, resurrected) = futures::join!(
-        run(s.lives()),
-        run(s.quiet(quiet)),
-        run(s.gaps()),
-        run(s.back()),
-        crate::tasks::resurrected(q, project, &active_rows, f, c),
-    );
-    let (early, friction, arrivals, places) = futures::join!(
-        run(s.early()),
-        run(s.friction()),
-        run(s.arrivals()),
-        run(s.places()),
-    );
+    let back = run(s.back()).await?;
+    let early = run(s.early()).await?;
+    let friction = run(s.friction()).await?;
+    let arrivals = run(s.arrivals()).await?;
+    let places = run(s.places()).await?;
     let mut out = ChurnReport {
-        window: c,
-        resurrected: resurrected.unwrap_or(0),
-        quiet_filter: quiet,
+        counted_to: Some(s.today.to_string()),
         ..ChurnReport::default()
     };
-    // How many leave, when, and after how long.
-    let eligible = lifetimes(&mut out, &lives?.rows, today);
-    let listed = listed?.rows;
-    out.quiet_matched = listed.first().map_or(0, |r| int(r, "matched"));
-    out.quiet = listed
-        .iter()
-        .filter_map(|r| {
-            let last_day = text(r, "ld")?;
-            Some(QuietUser {
-                distinct_id: text(r, "distinct_id")?,
-                role: text(r, "role"),
-                idle_days: (today - day(&last_day)?).num_days(),
-                last_day,
-                recent_days: int(r, "recent"),
-                before_days: int(r, "before"),
-            })
-        })
-        .collect();
-    // Gaps between active days → a suggested window.
-    let gaps: Vec<(i64, i64)> = gaps?
-        .rows
-        .iter()
-        .map(|r| (int(r, "gap"), int(r, "n")))
-        .collect();
-    out.suggested_from = gaps.iter().map(|g| g.1).sum();
-    out.suggested = p90(&gaps).map(|p90| {
-        [7, 14, 21, 30, 45, 60]
-            .into_iter()
-            .find(|&s| s >= p90)
-            .unwrap_or(60)
-    });
     // Returns after a gap longer than the window → win-back.
-    for r in &back?.rows {
+    for r in &back.rows {
         let n = int(r, "n");
         match (text(r, "rel"), text(r, "feat")) {
             (Some(rel), _) => out.winback.by_release.push((rel, n)),
@@ -397,13 +310,13 @@ pub async fn churn(
         }
     }
     // Why: early adoption, friction, arrival release, last place.
-    let adopters: Vec<(String, i64, i64)> = early?
+    let adopters: Vec<(String, i64, i64)> = early
         .rows
         .iter()
         .filter_map(|r| Some((text(r, "feature")?, int(r, "adopters"), int(r, "gone"))))
         .collect();
     out.lift = lift(&adopters, eligible);
-    let friction = friction?.rows;
+    let friction = friction.rows;
     let side = |gone: i64| friction.iter().find(|r| int(r, "gone") == gone);
     let mut met = (0, 0);
     if let (Some(left), Some(stayed)) = (side(1), side(0)) {
@@ -421,7 +334,7 @@ pub async fn churn(
             ));
         }
     }
-    let arrivals = arrivals?.rows;
+    let arrivals = arrivals.rows;
     let arrived = arrivals
         .first()
         .map_or((0, 0), |r| (int(r, "all_n"), int(r, "all_gone")));
@@ -432,7 +345,7 @@ pub async fn churn(
             Some((text(r, "rel")?, n, int(r, "gone") as f64 / n.max(1) as f64))
         })
         .collect();
-    let places = places?.rows;
+    let places = places.rows;
     let total = |k: &str| places.first().map_or(0, |r| int(r, k));
     let (left, stayed) = (total("all_c"), total("all_k"));
     let share = |n: i64, of: i64| n as f64 / of.max(1) as f64;
@@ -457,101 +370,29 @@ pub async fn churn(
     Ok(out)
 }
 
-/// Fill the counts, the weeks, the survival and the roles from the rows of
-/// [`Scope::lives`]; returns the users who arrived in the window
-/// [`EARLY_DAYS`] ago or more, and of them the churned.
-fn lifetimes(out: &mut ChurnReport, rows: &[Map<String, Value>], today: NaiveDate) -> (i64, i64) {
-    let start = today - Duration::days(out.window);
-    let old = today - Duration::days(EARLY_DAYS);
-    let mut eligible = (0, 0);
-    let mut lives: Vec<(i64, bool)> = Vec::new();
-    let mut roles: HashMap<String, Vec<(i64, bool)>> = HashMap::new();
-    let mut weeks: HashMap<String, i64> = HashMap::new();
-    let mut leave: HashMap<i64, i64> = HashMap::new();
-    for r in rows {
-        let (n, gone) = (int(r, "n"), int(r, "gone") > 0);
-        // None for those who were there before the window.
-        let life = r.get("life").and_then(Value::as_i64);
-        if let Some(role) = text(r, "rk") {
-            let role = role.strip_prefix('=').unwrap_or(&role).to_owned();
-            if let Some(life) = life {
-                roles.entry(role).or_default().extend(alike(life, gone, n));
-            }
-            continue;
-        }
-        let date = |k: &str| text(r, k).as_deref().and_then(day);
-        let Some(last) = date("ld") else {
-            continue;
-        };
-        out.users += n;
-        out.cancelled += n * int(r, "cancelled");
-        let at_start = int(r, "at_start");
-        out.active_at_start += at_start;
-        if gone {
-            out.churned_recent += at_start;
-            let monday = last - Duration::days(i64::from(last.weekday().num_days_from_monday()));
-            *weeks
-                .entry(monday.format("%Y-%m-%d").to_string())
-                .or_default() += n;
-        }
-        let (Some(first), Some(life)) = (date("fd"), life) else {
-            continue;
-        };
-        out.arrived += n;
-        lives.extend(alike(life, gone, n));
-        if first >= start {
-            out.new_recent += n;
-        }
-        if first <= old {
-            eligible.0 += n;
-            eligible.1 += if gone { n } else { 0 };
-        }
-        if gone {
-            *leave.entry((life / 7).min(12)).or_default() += n;
-        }
+/// The report of now, `light`, with the part that [`reasons`] made.
+pub(super) fn with(light: ChurnReport, reasons: &ChurnReport) -> ChurnReport {
+    let r = reasons.clone();
+    ChurnReport {
+        counted_to: r.counted_to,
+        last_place: r.last_place,
+        errors_at_end: r.errors_at_end,
+        lift: r.lift,
+        friction: r.friction,
+        by_release: r.by_release,
+        comparisons: r.comparisons,
+        compared: r.compared,
+        winback: r.winback,
+        ..light
     }
-    out.by_week = weeks.into_iter().collect();
-    out.by_week.sort();
-    out.leave_week = leave.into_iter().collect();
-    out.leave_week.sort_unstable();
-    out.survival = survival(&lives, &SURVIVAL_AT);
-    out.median_days = median_days(&lives);
-    out.by_role = roles
-        .into_iter()
-        .map(|(k, v)| {
-            let s30 = survival(&v, &[30]).first().map_or(1.0, |x| x.1);
-            (k, v.len() as i64, s30)
-        })
-        .collect();
-    out.by_role
-        .sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
-    out.by_role.truncate(ROLES);
-    eligible
-}
-
-/// The 90th percentile of `(value, how many)`, values ascending.
-fn p90(counts: &[(i64, i64)]) -> Option<i64> {
-    let n: i64 = counts.iter().map(|c| c.1).sum();
-    let mut before = (n - 1) * 9 / 10;
-    counts.iter().find_map(|(v, k)| {
-        before -= k;
-        (before < 0).then_some(*v)
-    })
 }
 
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used)]
     use super::*;
+    use crate::churn::churn;
     use crate::whole::tests::{engine, event};
-
-    #[test]
-    fn the_percentile_counts_every_value() {
-        // 1 nine times, then 5: the ninth of ten is still 1.
-        assert_eq!(p90(&[(1, 9), (5, 1)]), Some(1));
-        assert_eq!(p90(&[(1, 8), (5, 2)]), Some(5));
-        assert_eq!(p90(&[]), None);
-    }
 
     /// The report counts everyone, however few rows a read returns: 30
     /// people here, 20 rows (#1184).
