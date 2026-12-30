@@ -194,7 +194,7 @@ fn cohort_sql(
         "at_risk" => {
             if target.idle_days.is_none() && target.min_drop.is_none() {
                 return Ok(Err(
-                    "It does not say what makes an account at risk: edit the question and choose the days without activity, the points of active users lost, or both.".into(),
+                    "It does not say what makes an account at risk: edit the question and choose the days without activity, the points of active people lost, or both.".into(),
                 ));
             }
             // An account name a query cannot carry is left out.

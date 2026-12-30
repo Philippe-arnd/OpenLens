@@ -18,7 +18,7 @@ Last updated: 2026-11-28, against v0.7.0 (latest stable) and the closed issues o
 | Agents | ★ MCP server: insights, KPI report, user timeline, errors, read-only SQL, flags, export | M2–M3 | ● (every engine command an agent may run, #525) |
 | Agents | ★ Ask OpenLens: a chat on every project that answers from the board and SQL and only proposes changes | M11 | ● (#244; off until an admin sets a model) |
 | Insights | KPIs by role (DAU/MAU, churn, resurrection, sessions, tasks, errors, vitals, feature use) | M3 | ● |
-| Insights | ★ Focus board: stick drivers, value moment, churn points, blind spots, value journeys | M3 | ● |
+| Insights | ★ Home: stick drivers, value moment, churn points, blind spots, value journeys | M3 | ● |
 | Insights | ★ Release vs release comparison on every KPI | M3 | ● |
 | Insights | Funnels (declared steps), retention cohorts, paths | M4 | ● (ad hoc funnels through SQL) |
 | Flags | Rollout by percentage, role or account; flag cohorts | M4 | ● |

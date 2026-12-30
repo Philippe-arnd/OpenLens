@@ -275,6 +275,11 @@ pub(crate) async fn tick(state: &AppState, minute: u64) {
         }
         if due(60, 4) {
             Box::pin(openlens_engine::commands::tickets::hourly(state, &p)).await;
+            // What each shipped change did, a closed day at a time (D-386).
+            let read = Box::pin(openlens_engine::commands::tickets::results(state, &p)).await;
+            if let Err(err) = read {
+                tracing::warn!(project = %p.id, %err, "the measures of shipped changes not all read; will retry");
+            }
         }
         // Whether anybody is still measured anonymously (D-323).
         if due(60, 7) {

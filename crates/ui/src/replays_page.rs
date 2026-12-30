@@ -128,16 +128,16 @@ fn rate_reason(r: &openlens_engine::ReplayRate) -> String {
     if r.rate < 1.0 {
         let share = pct(r.rate);
         format!(
-            "{budget} recordings a day budget: {share} of yesterday's {} active users, {triggers}.",
+            "{budget} recordings a day budget: {share} of yesterday's {} active people, {triggers}.",
             crate::compact(r.active_users)
         )
     } else if r.day.is_empty() {
         format!(
-            "Every session is recorded until a day of activity is counted. Above {budget} active users a day, a share is recorded, {triggers}."
+            "Every session is recorded until a day of activity is counted. Above {budget} active people a day, a share is recorded, {triggers}."
         )
     } else {
         format!(
-            "Every session is recorded: yesterday's {} active users fit the {budget} recordings a day budget. Above it, a share is recorded, {triggers}.",
+            "Every session is recorded: yesterday's {} active people fit the {budget} recordings a day budget. Above it, a share is recorded, {triggers}.",
             crate::compact(r.active_users)
         )
     }

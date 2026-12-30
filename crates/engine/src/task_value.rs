@@ -49,7 +49,7 @@ impl TaskValue {
     #[must_use]
     pub fn label(&self) -> &'static str {
         if self.completion {
-            "Task completion"
+            "Finished"
         } else {
             "Sessions with a completed task"
         }

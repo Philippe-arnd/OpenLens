@@ -208,6 +208,26 @@ impl Meta {
         })
     }
 
+    /// The person each of `ids` is linked to by `identify`, by anonymous id;
+    /// an id linked to nobody is left out.
+    pub fn people_of(&self, project: &str, ids: &[&str]) -> Result<HashMap<String, String>> {
+        self.read(|c| {
+            let mut st = c.prepare_cached(
+                "SELECT person FROM person_aliases WHERE project = ?1 AND anon = ?2",
+            )?;
+            let mut out = HashMap::new();
+            for id in ids {
+                if let Some(person) = st
+                    .query_row(params![project, id], |r| r.get(0))
+                    .optional()?
+                {
+                    out.insert((*id).to_owned(), person);
+                }
+            }
+            Ok(out)
+        })
+    }
+
     /// The anonymous ids recorded as `person` (for erasure and export).
     pub fn aliases_of(&self, project: &str, person: &str) -> Result<Vec<String>> {
         self.read(|c| {

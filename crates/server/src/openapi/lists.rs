@@ -18,7 +18,7 @@ pub(super) const ROUTES: &[super::Route] = &[
         "GET",
         "/api/projects/{project}/flows",
         "read",
-        "Feature flows over 30 days. `partial`: measured on part of the sessions, each of them whole, when there are more of them than one read returns.",
+        "Feature flows over the last 28 whole days, or another period with the board's `window`, `since` or `from`/`to` (30 days at most, `period` says which were read). `from` with a feature key instead of a day starts at its first use, and `to=success` keeps the sessions that reached a success event; beside a period of days, `after` and `only=success` say the same. A session ends in `✓ success`, in `exit`, or in `goes on` when it used more than the 5 features shown. `paths`: how the sessions start, 2 or 3 features long, with their sessions and people; `paths_left_out` counts those that fewer than 3 people took. `first_success`: over 90 days whatever the period, the people who finished a feature for the first time, the features they started in the day before and the paths they took most; null with `first_success_note` when there is none. `partial`: measured on part of the sessions, each of them whole, when there are more of them than one read returns.",
     ),
     (
         "GET",
@@ -42,7 +42,7 @@ pub(super) const ROUTES: &[super::Route] = &[
         "GET",
         "/api/projects/{project}/feedback",
         "read",
-        "What users said (`$feedback`, and the mood check's texts after Not great) over `days` (1 to 90, default 30) in one environment (`env`, production by default), for one `feature` key or all: the count, feedbacks per rating 1 to 5, without a rating, the mean rating, per feature, `not_great`, the latest texts (newest first, `limit` 1 to 200, default 20) with their rating, date, feature, how it was found (`found`: `named`, `page` or `words`), `source` and who sent them, `recorded` (what agents recorded, second-hand: in no other count or mean), and `groups`: every feature's counts and latest texts, the texts without a feature last, with its `themes` while a project admin has them on (#1127; `themes_unread` is true when they could not be read), each with its people's `behaviour` against the feature's other users (#1128: both counts, the `difference`, its 95% `interval` and its `p`; `behaviour_tests` counts the comparisons). Texts are removed after 90 days; the ratings stay.",
+        "What users said (`$feedback`, and the mood check's texts after Not great) over `days` (1 to 90, default 30) in one environment (`env`, production by default), for one `feature` key or all: the count, feedbacks per rating 1 to 5, without a rating, the mean rating, per feature, `not_great`, the latest texts (newest first, `limit` 1 to 200, default 20) with their rating, date, feature, how it was found (`found`: `named`, `page` or `words`), `source` and who sent them, `recorded` (what agents recorded, second-hand: in no other count or mean), and `groups`: every feature's counts and latest texts, the texts without a feature last, with its `themes` while a project admin has them on (#1127; `themes_unread` is true when they could not be read), each with its people's `behaviour` against the feature's other users (#1128: both counts, the `difference`, its 95% `interval` and its `p`; `behaviour_tests` counts the comparisons). `theme` (an id, with its `feature`) keeps the texts of one theme, `cursor` takes `next` for the texts after. `release`: the latest release that came in the period, and `since_release` on each group and theme, what came since; absent without one. Texts are removed after 90 days; the ratings stay.",
     ),
     (
         "GET",
@@ -66,7 +66,13 @@ pub(super) const ROUTES: &[super::Route] = &[
         "GET",
         "/api/projects/{project}/flags",
         "read",
-        "Feature flags, each with the `mark` of what it says now.",
+        "Feature flags, each with the `mark` of what it says now and its dates when they are known: `first_on_at` (or `never_on`), `switched_at` (made, or last switched on or off), `everyone_since` (on, at 100%, nobody left out). A flag from before 0.21 has no date until it changes.",
+    ),
+    (
+        "GET",
+        "/api/projects/{project}/flag-effects",
+        "read",
+        "Each feature flag against the sessions without it, over the last `days` (1 to 90, default 30) in `env`: `finished`, the difference in finished tasks (`by`, with its 95% range `low`..`high`, -1 to 1), and `errors`, the same for sessions with an error. `why_none` when there is no difference to give: `variants`, `nobody_with`, `nobody_without`, `nothing_to_compare`, `unread`. `random_split` false: the flag names roles, accounts, people or rules, so the two sides may differ for another reason. Sessions are compared, not people.",
     ),
     (
         "PUT",
@@ -102,7 +108,7 @@ pub(super) const ROUTES: &[super::Route] = &[
         "GET",
         "/api/projects/{project}/pages/map",
         "read",
-        "One page's click map (`path`, required) over the last 30 days: cells of 1/50 of the viewport width by 20 page pixels as `[column, row, clicks, rage]`, busiest first (`cells` 1 to 3000, default 3000), the clicks with a position and their median viewport width, clicks per viewport class, and the 20 most clicked elements (label, feature, clicks, rage). `viewport` keeps one class.",
+        "One page's click map (`path`, required) over the last 28 whole days, or another period of at most 30 days with the board's `window`, `since` or `from`/`to` (`period` says which days were read): cells of 1/50 of the viewport width by 20 page pixels as `[column, row, clicks, rage]`, busiest first (`cells` 1 to 3000, default 3000), the clicks with a position and their median viewport width, clicks per viewport class, and the 20 most clicked elements (label, feature, clicks, rage, `people`, `tag`, and `at`: the middle of their clicks, `x` as a share of the width and `y` in page pixels). `scroll` gives the `people` who viewed the page, the `visits` whose scroll was measured and the share of them that reached each tenth of the page; `dead` the clicks that did nothing, per element, from the sessions recorded in the last 14 days: without a recording, `elements` is null and `note` says why. `viewport` keeps one class.",
     ),
     (
         "GET",
@@ -127,6 +133,12 @@ pub(super) const ROUTES: &[super::Route] = &[
         "/api/projects/{project}/replays",
         "read",
         "Recordings. `distinct_id` keeps one person's, those of a visit that began before their sign-in included.",
+    ),
+    (
+        "GET",
+        "/api/projects/{project}/recordings",
+        "read",
+        "The recorded sessions of the last `days` (1 to 30, default 28), newest first, 50 at most. Each has `person`, `started`, `secs`, `browser`, `read` (false: its moments are not read yet, so nothing is known of them), `tally` (frictions, errors), `moments` (`ms`, `kind`, `error`; 100 at most, never a pause) and `used`: the features it used with, for those with a success event, `end` (`finished`, `finished_after_error`, `not_finished`; absent while it is not known). `counts` gives how many there are for each `show` (`all`, `troubled`, `errors`), `unread` how many are not read yet. `search` keeps a person or a page, `env` an environment, `cursor` takes `next`.",
     ),
     (
         "GET",

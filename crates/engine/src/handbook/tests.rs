@@ -71,6 +71,14 @@ fn ticket(title: &str, subject: &str, metric: Option<&str>, closed: bool) -> Tic
     .unwrap()
 }
 
+fn goal(kpi: &str) -> crate::goals::Goal {
+    serde_json::from_value(serde_json::json!({
+        "id": kpi, "kpi": kpi, "target": 0.8, "up": true, "deadline": "2027-02-01",
+        "baseline": 0.5, "created": "2026-12-01",
+    }))
+    .unwrap()
+}
+
 fn brief() -> HealthBrief {
     HealthBrief {
         summary: "Most people use it.".to_owned(),
@@ -91,6 +99,7 @@ fn every_feature_is_listed_by_area_and_the_markdown_says_the_same() {
     area: Buying
     owner: ana@example.com
     success: paid
+    entry: { routes: ['/pay', '/pay/:id'] }
     purpose: Pay for the cart
     targets: { completion: 0.8 }
   - key: settings
@@ -118,6 +127,28 @@ fn every_feature_is_listed_by_area_and_the_markdown_says_the_same() {
         at: Utc::now(),
         version: 3,
         features: BTreeMap::new(),
+        uses: Some(Uses {
+            period: Some("Last 28 days".to_owned()),
+            features: BTreeMap::from([
+                (
+                    "checkout".to_owned(),
+                    Used {
+                        users: 12,
+                        share: Some(0.4),
+                        finished_users: Some(6),
+                        finished: Some(0.5),
+                    },
+                ),
+                (
+                    "settings".to_owned(),
+                    Used {
+                        users: 3,
+                        share: Some(0.1),
+                        ..Used::default()
+                    },
+                ),
+            ]),
+        }),
     };
     read.features.insert("checkout".to_owned(), brief());
     let findings = Ok(BTreeMap::from([(
@@ -131,12 +162,16 @@ fn every_feature_is_listed_by_area_and_the_markdown_says_the_same() {
             by: "by agent, 27 Dec 2026".to_owned(),
         },
     )]));
+    let goals = [goal("success:checkout"), goal("wau")];
+    let waiting = BTreeMap::from([("checkout".to_owned(), 1)]);
     let sources = |health| Sources {
         project: "default",
         environment: "production",
         map: &map,
         version: 3,
         health,
+        goals: Some(&goals),
+        waiting: Some(&waiting),
         tickets: &tickets,
         findings: &findings,
         history: &history,
@@ -163,6 +198,10 @@ fn every_feature_is_listed_by_area_and_the_markdown_says_the_same() {
         h.markdown
     );
     assert_eq!((h.owners_routed, h.owners_not_routed), (1, 1));
+    // An owner who is no team member is an owner: only one feature has none.
+    let nobody: Vec<&str> = h.without_owner.iter().map(|x| x.key.as_str()).collect();
+    assert_eq!(nobody, ["cart"]);
+    assert!(h.markdown.contains("- **Used by:** Being read."));
     assert!(
         h.notes
             .iter()
@@ -197,11 +236,19 @@ fn every_feature_is_listed_by_area_and_the_markdown_says_the_same() {
     );
     let md = &h.markdown;
     for line in [
+        "Without an owner: Cart.",
+        "- **Used by:** 40% of the active people (12), 50% of them finish it (6)",
+        "- **Used by:** 10% of the active people (3)\n",
+        "- **Used by:** Could not be read right now.",
+        "(Last 28 days)",
+        "- **To decide:** 1 recommendation waits for a decision",
+        "at least 80% by 2027-02-01",
+        "- **Pages:** `/pay`, `/pay/:id`",
         "## Buying",
         "### Checkout (`checkout`)",
         "Pay for the cart",
         "- **Health:** Most people use it.",
-        "- **Numbers:** used by 40 of 50 active users · task completion 60% (60 of 100 sessions) · 12 feedbacks, 4.2 / 5",
+        "- **Numbers:** used by 40 of 50 active people · finished 60% (60 of 100 sessions) · 12 feedbacks, 4.2 / 5",
         "- **Owner:** ana@example.com (Ana Lima)",
         "- **Targets:** completion 80% (not read yet)",
         "- **Tickets:** “Make paying faster” (closed, improved)",
@@ -211,6 +258,26 @@ fn every_feature_is_listed_by_area_and_the_markdown_says_the_same() {
         "- **Health:** Could not be read right now: see its page.",
     ] {
         assert!(md.contains(line), "{line} missing:\n{md}");
+    }
+    // A goal on the whole app is not one of a feature.
+    let of = |i: usize| h.areas[0].features[i].goals.as_ref().map(Vec::len);
+    assert_eq!((of(0), of(1)), (Some(1), Some(0)));
+
+    // Unread is not none.
+    let unread = build(&Sources {
+        goals: None,
+        waiting: None,
+        ..sources(Some(&read))
+    });
+    let cart = &unread.areas[0].features[1];
+    assert!(cart.goals.is_none() && cart.waiting.is_none());
+    for line in [
+        "> The goals could not be read now.",
+        "> What waits for a decision could not be read now.",
+        "- **Goals:** Could not be read right now.",
+        "- **Pages:** `/pay`, `/pay/:id`",
+    ] {
+        assert!(unread.markdown.contains(line), "{line}");
     }
     // Never a team member's email beyond what the map wrote.
     assert!(!md.contains("bo@"), "{md}");

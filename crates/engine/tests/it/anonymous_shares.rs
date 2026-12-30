@@ -59,7 +59,7 @@ async fn a_change_is_made_before_the_averages_are_rounded() {
         }
         let md = digest_markdown("Shop", "https://x", &d);
         let a_day = if daily { " a day" } else { "" };
-        for label in ["Active users", "All visitors"] {
+        for label in ["Active people", "All visitors"] {
             let line = format!("- **{label}{a_day}:** {now} ↗ +10% vs last week ({before})\n");
             assert!(md.contains(&line), "{line}{md}");
         }

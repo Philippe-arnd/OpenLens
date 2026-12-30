@@ -18,7 +18,9 @@ mod evidence;
 mod feature_map;
 mod feature_trend;
 pub(crate) mod limits;
+mod lists;
 mod mood;
+mod pages;
 mod projects;
 mod reads;
 pub(crate) mod signals;
@@ -117,6 +119,14 @@ pub(crate) fn routes() -> Router<AppState> {
             get(crate::next_actions::api_list),
         )
         .route(
+            "/api/projects/{project}/next-actions/history",
+            get(crate::next_actions::api_history),
+        )
+        .route(
+            "/api/projects/{project}/next-actions/{action}/curve",
+            get(crate::next_actions::api_curve),
+        )
+        .route(
             "/api/projects/{project}/next-actions/{action}/propose",
             post(crate::next_actions::api_propose),
         )
@@ -169,11 +179,13 @@ pub(crate) fn routes() -> Router<AppState> {
             axum::routing::delete(delete_user).patch(update_user),
         )
         .merge(actions::routes())
+        .merge(lists::routes())
         .merge(board::routes())
         .merge(signals::routes())
         .merge(uptime::routes())
         .merge(evidence::routes())
         .merge(feature_trend::routes())
+        .merge(pages::routes())
         .merge(mood::routes())
 }
 

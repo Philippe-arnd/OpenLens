@@ -33,7 +33,7 @@ pub(crate) const NAV: &[NavGroup] = &[
     NavGroup {
         label: HOME,
         icon: "board",
-        tabs: &[("", HOME, &[HOME, "Focus board"])],
+        tabs: &[("", HOME, &[HOME])],
     },
     NavGroup {
         label: ACTIONS,
@@ -275,7 +275,7 @@ pub(crate) fn switch_links(p: &ProjectInfo<'_>, title: &str) -> Markup {
 static WAITING: std::sync::OnceLock<fn(&str) -> Option<usize>> = std::sync::OnceLock::new();
 
 /// Where the menu reads how many decisions wait for a person in a project:
-/// the last count known, never one made for the menu. Set once.
+/// counted from what is stored, without analytics. Set once.
 pub fn set_waiting_source(source: fn(&str) -> Option<usize>) {
     let _ = WAITING.set(source);
 }

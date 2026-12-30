@@ -6,7 +6,7 @@
 use openlens_featuremap::FeatureMap;
 use openlens_meta::Meta;
 
-use super::Finding;
+use super::{Fact, Finding};
 use crate::app_text::{code, inert, one_line};
 use crate::commands::tickets::Parts;
 use crate::findings::{self, Kind};
@@ -38,6 +38,15 @@ fn said(f: &findings::Finding) -> (String, Vec<String>) {
         .chain(std::iter::once(by))
         .collect();
     (f.headline(), evidence)
+}
+
+/// Its numbers, to draw. None for an account: a label can name it.
+fn numbers(f: &findings::Finding) -> Vec<Fact> {
+    if f.kind == Kind::Account {
+        return Vec::new();
+    }
+    let kept = f.latest.said.numbers.iter().take(NUMBERS);
+    kept.cloned().map(Fact::of).collect()
 }
 
 /// The page a finding is best read next to, as a path of the app.
@@ -73,6 +82,7 @@ pub(super) fn all(
                 subject: f.id.to_string(),
                 title,
                 evidence,
+                numbers: numbers(f),
                 links: vec![page(pid, f)],
                 priority: f.latest.said.priority,
                 written: Some(f.latest.at.clone()),
@@ -115,7 +125,7 @@ pub(crate) fn regressed(
         evidence.iter().map(|e| inert(e)).collect(),
         vec![
             format!("Releases: {base}/releases?env={}", segment(env)),
-            format!("Focus board: {base}"),
+            format!("Home: {base}"),
         ],
         None,
         format!(

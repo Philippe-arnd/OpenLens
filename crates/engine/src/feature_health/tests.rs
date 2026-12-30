@@ -88,7 +88,7 @@ fn the_summary_and_facts_are_numbers_with_what_was_not_read() {
     let h = health(fine());
     assert_eq!(
         h.summary,
-        "40 of 50 active users used it in the last 30 days (80%)."
+        "40 of 50 active people used it in the last 30 days (80%)."
     );
     assert!(h.missed.is_empty(), "{:?}", h.missed);
     assert!(h.unchecked.is_empty(), "{:?}", h.unchecked);
@@ -162,7 +162,7 @@ fn errors_a_stopped_event_or_one_person_are_measures_not_a_state() {
     };
     let h = health(m);
     assert!(
-        h.summary.starts_with("1 of 1 active user "),
+        h.summary.starts_with("1 of 1 active person "),
         "{}",
         h.summary
     );

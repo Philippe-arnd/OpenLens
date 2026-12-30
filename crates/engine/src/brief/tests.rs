@@ -120,10 +120,7 @@ fn what_to_watch_names_the_verdicts_measures_and_the_goals() {
     let kpis: Vec<&str> = goals.iter().map(|g| g.kpi.as_str()).collect();
     assert_eq!(kpis, ["success:pdf", "not_great:export"]);
     let w = watch(export, None, &goals);
-    assert!(
-        w[0].starts_with("Task completion: no session started"),
-        "{w:?}"
-    );
+    assert!(w[0].starts_with("Finished: no session started"), "{w:?}");
     assert!(w.iter().any(|x| x.contains("`POST /api/export`")), "{w:?}");
     assert!(
         w.iter()

@@ -262,11 +262,11 @@ pub fn watch(f: &Feature, h: Option<&Health>, goals: &[GoalLine]) -> Vec<String>
     let mut out = Vec::new();
     match (&f.success, h.and_then(|h| h.completion)) {
         (Some(ok), Some((done, n))) if n > 0 => out.push(format!(
-            "Task completion: {} of {n} sessions reached `{ok}` over 30 days. The release report compares it first on the release that ships the change.",
+            "Finished: {} of {n} sessions reached `{ok}` over 30 days. The release report compares it first on the release that ships the change.",
             shares::words(done as f64 / n as f64)
         )),
         (Some(ok), _) => out.push(format!(
-            "Task completion: no session started its task in 30 days, so the release report compares `{ok}` once sessions use it."
+            "Finished: no session started its task in 30 days, so the release report compares `{ok}` once sessions use it."
         )),
         (None, _) => out.push(
             "No success event: the release report cannot compare this feature's task completion. Add its `success:` to the map."

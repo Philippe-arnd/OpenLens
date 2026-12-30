@@ -172,8 +172,8 @@ async fn the_replay_rate_follows_yesterdays_active_users() {
     let owner = login_cookie(&h).await;
     let page = body_text(get(&h, "/p/default/replays", Some(&owner), false).await).await;
     assert!(
-        page.contains(&format!("yesterday&#39;s {active} active users"))
-            || page.contains(&format!("yesterday's {active} active users")),
+        page.contains(&format!("yesterday&#39;s {active} active people"))
+            || page.contains(&format!("yesterday's {active} active people")),
         "the reason is shown"
     );
     assert!(page.contains("error or a rage click"));
