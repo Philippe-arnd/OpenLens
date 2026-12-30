@@ -739,7 +739,7 @@ pub fn digest_markdown(project_name: &str, board_url: &str, d: &Digest) -> Strin
         }
     }
     if !d.frictions.is_empty() {
-        s.push_str("\n## Frictions in the recorded sessions\n\n");
+        s.push_str("\n## Struggles in the recorded sessions\n\n");
         for f in &d.frictions {
             let page = f
                 .page
@@ -807,7 +807,7 @@ pub fn digest_markdown(project_name: &str, board_url: &str, d: &Digest) -> Strin
             s.push_str(&format!("- {line} — **{st}**\n"));
         }
     }
-    s.push_str(&format!("\nOpen the board: {board_url}\n"));
+    s.push_str(&format!("\nOpen Home: {board_url}\n"));
     s
 }
 
@@ -839,7 +839,7 @@ pub fn digests_markdown(portfolio_url: &str, sections: &[DigestSection<'_>]) -> 
                 }
             }
             Err(why) => s.push_str(&format!(
-                "## {}: your week\n\nNot available now: {why}\n\nOpen the board: {}\n",
+                "## {}: your week\n\nNot available now: {why}\n\nOpen Home: {}\n",
                 sec.name, sec.board_url
             )),
         }
