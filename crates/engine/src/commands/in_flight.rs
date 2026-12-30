@@ -289,6 +289,7 @@ mod tests {
             flag: None,
             method: None,
             recorded: false,
+            after: None,
         }
     }
 

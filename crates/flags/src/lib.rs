@@ -369,6 +369,19 @@ impl Flag {
         account.is_some_and(|a| self.accounts.iter().any(|x| x == a))
     }
 
+    /// Whether everyone gets the flag: it is on, at 100%, and no role, rule,
+    /// list of users or control group leaves somebody out. The accounts that
+    /// always have it take nothing from the others.
+    #[must_use]
+    pub fn for_everyone(&self) -> bool {
+        self.enabled
+            && self.rollout >= 100
+            && self.roles.is_empty()
+            && self.rules.is_empty()
+            && self.users.is_empty()
+            && self.holdout == 0
+    }
+
     /// Whether the rollout gives the flag to this user, of `account` when it
     /// is known. The other targeting ([`Flag::is_on`]) is not looked at.
     pub fn reaches(&self, distinct_id: &str, account: Option<&str>) -> bool {

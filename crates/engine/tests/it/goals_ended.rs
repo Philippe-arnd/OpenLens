@@ -144,6 +144,13 @@ async fn a_missed_goal_is_a_next_action_until_it_is_decided() {
     let me = Caller::default();
     let a = waiting(&h, &p).await.expect("missed, and nobody decided");
     assert!(a.finding.evidence[0].contains("on its last day"), "{a:?}");
+    // Its value beside the one it started from, then its target (#1321).
+    let [value, target] = a.finding.numbers.as_slice() else {
+        panic!("a value and a target: {a:?}");
+    };
+    assert_eq!(value.number.value, 0.6);
+    assert!(value.number.before.is_some() && value.tag.is_some());
+    assert!(target.number.label.starts_with("Target by "), "{target:?}");
     let input = DismissInput {
         project: p.id.clone(),
         id: a.id.clone(),

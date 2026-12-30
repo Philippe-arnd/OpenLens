@@ -338,6 +338,7 @@ mod tests {
             name: "Saving loses work".into(),
             count: 3,
             halves: (1, 2),
+            since_release: None,
             examples: vec![item(Source::MoodCheck, None, "Saving lost my day")],
             behaviour: Some(Behaviour {
                 people: 12,

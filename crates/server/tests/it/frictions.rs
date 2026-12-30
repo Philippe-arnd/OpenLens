@@ -16,7 +16,7 @@ const DEAD: usize = 6;
 
 #[tokio::test(flavor = "multi_thread")]
 async fn frictions_group_recorded_sessions_without_masked_text() {
-    let h = harness();
+    let mut h = harness();
     let t0 = chrono::Utc::now() - chrono::Duration::seconds(300);
     let ms0 = t0.timestamp_millis();
     let at = |ms: i64| {
@@ -202,6 +202,37 @@ async fn frictions_group_recorded_sessions_without_masked_text() {
     let most = serde_json::json!({"min_sessions": DEAD + 1});
     let most = over_mcp(&h, &token, "frictions", most).await;
     assert!(most["groups"].as_array().unwrap().is_empty(), "{most}");
+    // The same clicks on the page's map (#1438): no click that was counted
+    // names this link, so it has no place, and is there all the same.
+    let map = "/api/projects/default/pages/map?path=/notes&window=rolling";
+    let read = async |h: &Harness| -> serde_json::Value {
+        let r = get(h, map, None, true).await;
+        assert_eq!(r.status(), StatusCode::OK);
+        serde_json::from_str(&body_text(r).await).unwrap()
+    };
+    let page = read(&h).await;
+    let on_page = &page["dead"]["elements"][0];
+    assert_eq!(on_page["label"], dead["element"], "{page}");
+    assert_eq!(on_page["sessions"], dead["sessions"]);
+    assert!(on_page["at"].is_null(), "{page}");
+    let sessions = on_page["examples"].as_array().unwrap();
+    assert_eq!(sessions.len(), examples.len());
+    assert!(page["dead"]["recordings"].as_u64() >= dead["sessions"].as_u64());
+    // The recordings cannot be matched to the environment: the clicks are
+    // there, and nothing says that no click failed.
+    let works = h.state.query.clone();
+    h.state.query = works.failing_for_tests(&["SELECT DISTINCT session_id AS s"]);
+    let page = read(&h).await;
+    assert_eq!(page["elements"][0]["label"], "notes.save", "{page}");
+    assert!(
+        page["scroll"]["people"].as_u64() >= Some(DEAD as u64),
+        "{page}"
+    );
+    assert!(page["dead"]["elements"].is_null(), "{page}");
+    let note = page["dead"]["note"].as_str().unwrap();
+    assert!(note.contains("could not be read"), "{note}");
+    h.state.query = works;
+
     let text = mcp.to_string();
     for masked in ["Masked", "SECRET", "*****"] {
         assert!(!text.contains(masked), "{masked} leaked: {text}");

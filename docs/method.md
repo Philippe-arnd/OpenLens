@@ -46,7 +46,7 @@ The agent reads what is known (`findings`, `learnings`, `goals`), compares (`ins
 
 ### 4. Improve: what do we change?
 
-The finding enters **Next actions**, the inbox of decisions, shown five at a time. With `propose_action` the agent adds options with their cost, its advice, and a **prediction**. The person approves, asks for more evidence, or dismisses with a reason.
+The finding enters **Next actions**, the inbox of decisions, shown five at a time. With `propose_action` the agent adds options with their cost, its advice, and a **prediction**. The person approves, asks for more evidence, or dismisses with a reason. They can undo an approval until its issue is recorded, and a dismissal while it lasts.
 
 `evidence_budget` says beforehand whether the traffic can show the change. The agent reads `change_brief` before it codes, and `change_impact` before the merge: who the change touches, and what to read first afterwards. It files the ticket with its own tools and records the link (`record_ticket`). OpenLens files nothing.
 

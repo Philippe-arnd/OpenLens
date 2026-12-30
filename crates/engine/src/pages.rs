@@ -4,10 +4,16 @@
 //! `pages.list` and `pages.click_map` (#961), which the Pages and Heatmap
 //! tabs, the REST API, the CLI and the MCP `pages` tool share.
 
+mod elements;
+
+pub use elements::{
+    At, Element, PAGE_ELEMENTS, Reached, ViewportClicks, page_elements, page_reached,
+};
+
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
-use crate::{Filters, Result, float, int, text, unescaped};
+use crate::{Filters, PagePeriod, Result, float, int, text, unescaped};
 use openlens_event::daily_id;
 use openlens_query::QueryEngine;
 
@@ -227,7 +233,7 @@ fn hotspot(x: &Map<String, Value>) -> Hotspot {
 }
 
 /// Click positions on one page, bucketed for a heatmap: 50 columns (2% of
-/// the viewport width each) by 20-pixel rows, last 30 days.
+/// the viewport width each) by 20-pixel rows, over a period.
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct ClickMap {
     /// Page path.
@@ -254,13 +260,13 @@ pub async fn click_map(
     q: &QueryEngine,
     project: &str,
     src: &str,
-    f: &Filters,
+    (f, period): (&Filters, &PagePeriod),
     path: &str,
     viewport: Option<Viewport>,
     cells: usize,
 ) -> Result<ClickMap> {
     let mut params = f.params()?;
-    let w = f.clause(30)?;
+    let w = period.clause(f)?;
     let p = crate::bind(&mut params, path)?;
     let q = &q.with_params(&params);
     let limit = cells.min(MAP_CELLS);
@@ -292,70 +298,6 @@ pub async fn click_map(
         clicks: t.first().map_or(0, |r| int(r, "n")),
         viewport: t.first().map_or(0, |r| float(r, "vw") as i64),
     })
-}
-
-/// Clicks of one viewport class on a page.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct ViewportClicks {
-    /// `mobile`, `tablet`, `desktop`, or `unknown` for clicks without a
-    /// viewport width (from the keyboard, or an older SDK).
-    pub viewport: String,
-    /// Clicks.
-    pub clicks: i64,
-}
-
-/// The most clicked elements [`page_elements`] lists.
-pub const PAGE_ELEMENTS: usize = 20;
-
-/// What is clicked on `path`: the 20 most clicked elements (by the feature
-/// their element names, else author label, text or tag; with `viewport`,
-/// only the clicks of that class), and every click of the page per viewport class.
-pub async fn page_elements(
-    q: &QueryEngine,
-    project: &str,
-    src: &str,
-    f: &Filters,
-    path: &str,
-    viewport: Option<Viewport>,
-) -> Result<(Vec<Hotspot>, Vec<ViewportClicks>)> {
-    let mut params = f.params()?;
-    let w = f.clause(30)?;
-    let p = crate::bind(&mut params, path)?;
-    let q = &q.with_params(&params);
-    let vf = only(viewport, "vw");
-    let label = label(src);
-    let base = format!(
-        "SELECT {label} AS label, feature AS feat, {RAGE} AS rage, {VW} AS vw \
-         FROM {src} WHERE {w} AND event = '$click' AND path = {p}"
-    );
-    let elements_sql = format!(
-        "SELECT label, feat, count(*) AS clicks, sum(rage) AS rage FROM ({base}) c \
-         WHERE true{vf} GROUP BY label, feat ORDER BY clicks DESC LIMIT {PAGE_ELEMENTS}"
-    );
-    let classes_sql = format!(
-        "SELECT CASE WHEN vw IS NULL THEN 'unknown' WHEN vw < {TABLET_FROM} THEN 'mobile' \
-                WHEN vw < {DESKTOP_FROM} THEN 'tablet' ELSE 'desktop' END AS v, count(*) AS n \
-         FROM ({base}) c GROUP BY 1"
-    );
-    let (elements, classes) =
-        futures::join!(q.sql(project, &elements_sql), q.sql(project, &classes_sql));
-    let elements = elements?.rows.iter().map(hotspot).collect();
-    let classes = classes?.rows;
-    // Every class in a fixed order, the empty ones too: an agent reads
-    // "no mobile click" rather than a missing line.
-    let per_class = Viewport::ALL
-        .iter()
-        .map(|v| v.as_str())
-        .chain(["unknown"])
-        .map(|name| ViewportClicks {
-            viewport: name.to_owned(),
-            clicks: classes
-                .iter()
-                .find(|r| text(r, "v").as_deref() == Some(name))
-                .map_or(0, |r| int(r, "n")),
-        })
-        .collect();
-    Ok((elements, per_class))
 }
 
 /// An element of a page with the people who clicked it, for who may not see

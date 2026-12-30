@@ -21,6 +21,10 @@ pub(crate) struct PagesArgs {
     /// With --path: click map cells, busiest first, 1 to 3000.
     #[arg(long)]
     cells: Option<u32>,
+    /// With --path: 7d (whole days) or rolling (the last 7 x 24 hours)
+    /// instead of the last 28 whole days.
+    #[arg(long, requires = "path")]
+    window: Option<String>,
     /// Environment (default production).
     #[arg(long)]
     env: Option<String>,
@@ -39,6 +43,7 @@ pub(crate) fn run(c: &Client, a: &PagesArgs) -> Result<bool, String> {
         ("path", a.path.as_deref()),
         ("viewport", a.viewport.as_deref()),
         ("cells", cells.as_deref()),
+        ("window", a.window.as_deref()),
         ("env", a.env.as_deref()),
         ("role", a.role.as_deref()),
         ("release", a.release.as_deref()),

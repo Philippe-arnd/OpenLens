@@ -265,6 +265,19 @@ pub(super) fn fallback(fp: &str, tickets: &[Ticket], proposals: &[Tracked]) -> O
         })
 }
 
+/// The stored draft `d`, behind `flag` when the agent names one.
+pub(super) fn flagged(mut d: Draft, flag: Option<&str>) -> Result<Draft, Error> {
+    if let Some(f) = flag {
+        if !crate::insights::valid_flag(f) {
+            return Err(Error::Invalid(
+                "A flag key is lowercase letters, digits, - and _.".into(),
+            ));
+        }
+        d.ticket.flag = Some(f.to_owned());
+    }
+    Ok(d)
+}
+
 /// The input of `tickets.record`: a finding and the issue filed for it.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RecordInput {
@@ -337,28 +350,23 @@ impl Command for Record {
             .as_deref()
             .map(str::trim)
             .filter(|f| !f.is_empty());
-        let d = match draft(host, &p, &input.kind, &input.subject, &input.host, flag).await {
-            Ok(d) => d,
-            // The finding has left the findings: the ticket recorded for
-            // it, or the draft of its proposal (as approving did, D-114).
-            Err(e) => {
-                let fp = short_hash(&format!("{}|{}|{}", p.id, input.kind, input.subject));
-                let mut d = fallback(
-                    &fp,
-                    &load(host.meta(), &p.id),
-                    &actions::read(host.meta(), &p.id)?,
-                )
-                .ok_or(Error::Invalid(e))?;
-                if let Some(f) = flag {
-                    if !crate::insights::valid_flag(f) {
-                        return Err(Error::Invalid(
-                            "A flag key is lowercase letters, digits, - and _.".into(),
-                        ));
-                    }
-                    d.ticket.flag = Some(f.to_owned());
+        let (kind, subject) = (input.kind.as_str(), input.subject.as_str());
+        let tracked = actions::read(host.meta(), &p.id)?;
+        let d = match actions::removal::approved(&tracked, &p.id, kind, subject) {
+            // What the person approved: the finding alone says to fix the
+            // feature, not to remove it (D-385).
+            Some(d) => flagged(d, flag)?,
+            None => match draft(host, &p, kind, subject, &input.host, flag).await {
+                Ok(d) => d,
+                // The finding has left the findings: the ticket recorded for
+                // it, or the draft of its proposal (as approving did, D-114).
+                Err(e) => {
+                    let fp = short_hash(&format!("{}|{kind}|{subject}", p.id));
+                    let d = fallback(&fp, &load(host.meta(), &p.id), &tracked)
+                        .ok_or(Error::Invalid(e))?;
+                    flagged(d, flag)?
                 }
-                d
-            }
+            },
         };
         if input.prediction.is_some() && closed.is_some() {
             return Err(Error::Invalid(

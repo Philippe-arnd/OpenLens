@@ -317,6 +317,8 @@ impl Command for GetFeedback {
             days: Some(DAYS),
             environment: None,
             limit: Some(1),
+            theme: None,
+            cursor: None,
         };
         // As somebody who may read no text: the report then holds none.
         let r = feedback::List::run(host, &Caller::default(), list).await?;

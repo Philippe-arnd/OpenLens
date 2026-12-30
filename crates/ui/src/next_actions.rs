@@ -268,6 +268,10 @@ mod tests {
                 finding: t.finding,
                 current: true,
                 proposed: None,
+                proposed_title: None,
+                work: None,
+                expected: None,
+                removes: None,
                 case: openlens_engine::commands::actions::Case {
                     recommendation: Some("<b>Ship</b> it".into()),
                     ..Default::default()
@@ -276,6 +280,7 @@ mod tests {
                 draft: None,
                 ticket: None,
                 dismissed: None,
+                last_decision: None,
                 unkept: None,
             },
             predictions: Vec::new(),

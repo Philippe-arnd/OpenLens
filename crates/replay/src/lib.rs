@@ -350,7 +350,7 @@ fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
 /// chunk came with, before the sign-in.
 pub fn list(root: &Path, project: &str, who: Option<&[String]>) -> Result<Vec<Summary>> {
     let dir = project_dir(root, project)?;
-    let mut out = summaries(&dir, who)?;
+    let mut out = summaries(&dir, who, None)?;
     out.truncate(LIST_LIMIT);
     // Active time, computed once per new chunk count and kept in
     // info.json (#404), so old recordings get it on their first listing.
@@ -374,15 +374,26 @@ pub fn list(root: &Path, project: &str, who: Option<&[String]>) -> Result<Vec<Su
 /// scans across sessions (#961, `frictions`), which picks and caps its
 /// own sample.
 pub fn list_all(root: &Path, project: &str) -> Result<Vec<Summary>> {
-    summaries(&project_dir(root, project)?, None)
+    summaries(&project_dir(root, project)?, None, None)
 }
 
-/// The recordings in `dir`, optionally of one person, most recently
-/// updated first.
-fn summaries(dir: &Path, who: Option<&[String]>) -> Result<Vec<Summary>> {
+/// The recordings that started at `since` or later, most recently updated
+/// first (#1388). It reads `info.json` and the sizes of the chunks, never
+/// what is in one, and stops at `info.json` for an older recording.
+pub fn list_since(root: &Path, project: &str, since: DateTime<Utc>) -> Result<Vec<Summary>> {
+    summaries(&project_dir(root, project)?, None, Some(since))
+}
+
+/// The recordings in `dir`, optionally of one person or started at `since`
+/// or later, most recently updated first.
+fn summaries(
+    dir: &Path,
+    who: Option<&[String]>,
+    since: Option<DateTime<Utc>>,
+) -> Result<Vec<Summary>> {
     let mut out = Vec::new();
     for (session, path) in sessions(dir)? {
-        out.extend(summary(session, &path, who)?);
+        out.extend(summary(session, &path, who, since)?);
     }
     out.sort_by_key(|s| std::cmp::Reverse(s.updated));
     Ok(out)
@@ -392,19 +403,26 @@ fn summaries(dir: &Path, who: Option<&[String]>) -> Result<Vec<Summary>> {
 /// cap; none when there is none.
 pub fn one(root: &Path, project: &str, session: &str) -> Result<Option<Summary>> {
     let path = session_dir(root, project, session)?;
-    summary(session.to_owned(), &path, None)
+    summary(session.to_owned(), &path, None, None)
 }
 
-/// The recording at `path`; none when it is gone, unfinished, or of
-/// nobody in `who`.
-fn summary(session: String, path: &Path, who: Option<&[String]>) -> Result<Option<Summary>> {
+/// The recording at `path`; none when it is gone, unfinished, of nobody
+/// in `who`, or started before `since`.
+fn summary(
+    session: String,
+    path: &Path,
+    who: Option<&[String]>,
+    since: Option<DateTime<Utc>>,
+) -> Result<Option<Summary>> {
     let Ok(raw) = fs::read(path.join("info.json")) else {
         return Ok(None);
     };
     let Ok(info) = serde_json::from_slice::<Info>(&raw) else {
         return Ok(None);
     };
-    if who.is_some_and(|ids| !ids.contains(&info.distinct_id)) {
+    if who.is_some_and(|ids| !ids.contains(&info.distinct_id))
+        || since.is_some_and(|t| info.started < t)
+    {
         return Ok(None);
     }
     let chunks = match chunk_files(path) {

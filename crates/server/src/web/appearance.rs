@@ -83,27 +83,40 @@ pub(crate) fn current_projects() -> Vec<openlens_ui::MenuProject> {
     PROJECTS.try_with(Clone::clone).unwrap_or_default()
 }
 
+/// The server that answers this request.
+struct Here {
+    state: AppState,
+    /// The project whose decisions were counted, and how many wait: the menu
+    /// and the drawer of a page say the same number, read once.
+    waiting: std::cell::RefCell<Option<(String, Option<usize>)>>,
+}
+
 tokio::task_local! {
-    /// The caches of the server that answers this request.
-    static CACHES: std::sync::Arc<crate::cache::Caches>;
+    static HERE: Here;
 }
 
 /// For `openlens_ui`: the newest production release of a project, as the last
 /// board computed knew it (#1306).
 pub(crate) fn current_latest_release(project: &str) -> Option<String> {
-    CACHES
-        .try_with(|c| c.latest_release.get(&project.to_owned()))
+    HERE.try_with(|h| h.state.caches.latest_release.get(&project.to_owned()))
         .ok()
         .flatten()
 }
 
-/// For `openlens_ui`: how many decisions wait in a project, as last counted
-/// (#1305). Nothing is counted here.
+/// For `openlens_ui`: how many decisions wait in a project (#1305), counted
+/// from what is stored, without analytics. None when it cannot be read.
 pub(crate) fn current_waiting(project: &str) -> Option<usize> {
-    CACHES
-        .try_with(|c| c.waiting.get(&project.to_owned()))
-        .ok()
-        .flatten()
+    HERE.try_with(|h| {
+        let mut last = h.waiting.borrow_mut();
+        if let Some((_, n)) = last.as_ref().filter(|(p, _)| p == project) {
+            return *n;
+        }
+        let n = openlens_engine::commands::actions::waiting(&h.state.meta, project).ok();
+        *last = Some((project.to_owned(), n));
+        n
+    })
+    .ok()
+    .flatten()
 }
 
 tokio::task_local! {
@@ -160,15 +173,16 @@ pub(crate) async fn display_layer(
                 .filter(|n| !n.trim().is_empty())
                 .unwrap_or_else(|| u.email.split('@').next().unwrap_or_default().to_owned())
         });
+    let here = Here {
+        state: state.clone(),
+        waiting: std::cell::RefCell::default(),
+    };
     let mut r = ADMIN
         .scope(
             admin,
             SIGNED.scope(
                 signed,
-                PROJECTS.scope(
-                    projects,
-                    CACHES.scope(state.caches.clone(), NAME.scope(name, next.run(req))),
-                ),
+                PROJECTS.scope(projects, HERE.scope(here, NAME.scope(name, next.run(req)))),
             ),
         )
         .await;

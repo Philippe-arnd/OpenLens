@@ -13,7 +13,8 @@ use axum::extract::{Form, Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Redirect, Response};
 use openlens_engine::commands::actions::{
-    self as cmd, ApproveInput, AskInput, DismissInput, NextInput, Offer, ProposeInput,
+    self as cmd, ApproveInput, AskInput, CurveInput, DismissInput, Expected, HistoryInput,
+    NextInput, Offer, PredictInput, ProposeInput, UndoInput,
 };
 use openlens_engine::commands::learnings::predictions::Prediction;
 use openlens_engine::commands::{Caller, Command, Error, Host};
@@ -199,6 +200,67 @@ pub(crate) async fn dismiss(
     }
 }
 
+#[derive(Deserialize)]
+pub(crate) struct UndoForm {
+    /// The decision they saw; empty for one taken before 0.21.
+    #[serde(default)]
+    decision: String,
+}
+
+/// `POST /p/{id}/actions/{action}/undo` (admins): take back the last
+/// approval or dismissal (D-382).
+pub(crate) async fn undo(
+    _: crate::access::ProjectWrite,
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path((id, action)): Path<(String, String)>,
+    Form(f): Form<UndoForm>,
+) -> Response {
+    let input = UndoInput {
+        project: id.clone(),
+        id: action,
+        decision: f.decision,
+    };
+    match cmd::Undo::run(&state, &Caller::default(), input).await {
+        Ok(a) => {
+            crate::privacy::audit(&state, &headers, Some(&id), "action.undo", &a.finding.title);
+            decided(&id, &a)
+        }
+        Err(e) => undecided(&id, "Can't undo it", &e),
+    }
+}
+
+/// `POST /p/{id}/actions/{action}/predict` (admins): what a person expects of
+/// a change they approved (#1325).
+pub(crate) async fn predict(
+    _: crate::access::ProjectWrite,
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path((id, action)): Path<(String, String)>,
+    Form(f): Form<crate::learnings::ExpectForm>,
+) -> Response {
+    let said = f.prediction().and_then(|p| {
+        p.ok_or_else(|| Error::Invalid("Say what you expect of this change.".into()))
+    });
+    let title = "Can't keep what you expect";
+    let input = match said {
+        Ok(prediction) => PredictInput {
+            project: id.clone(),
+            id: action,
+            prediction,
+        },
+        Err(e) => return undecided(&id, title, &e),
+    };
+    let caller = crate::commands::caller(&state, &headers);
+    match cmd::Predict::run(&state, &caller, input).await {
+        Ok(a) => {
+            crate::privacy::audit(&state, &headers, Some(&id), "action.predict", &a.title);
+            Redirect::to(&format!("/p/{id}/actions")).into_response()
+        }
+        Err(e) => undecided(&id, title, &e),
+    }
+}
+
 /// A command's error as an API answer.
 fn failed(e: Error) -> Response {
     let status = match e {
@@ -236,10 +298,67 @@ pub(crate) async fn api_list(
     }
 }
 
+#[derive(Deserialize)]
+pub(crate) struct HistoryQuery {
+    #[serde(default)]
+    state: Option<String>,
+    #[serde(default)]
+    page: Option<usize>,
+}
+
+/// `GET /api/projects/{id}/next-actions/history?state=&page=`:
+/// `actions.history`.
+pub(crate) async fn api_history(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Query(q): Query<HistoryQuery>,
+) -> Response {
+    if let Some(r) = crate::api::guard(&state, &headers) {
+        return r;
+    }
+    let input = HistoryInput {
+        project: id,
+        state: q.state,
+        page: q.page,
+    };
+    match cmd::PastDecisions::run(&state, &Caller::default(), input).await {
+        Ok(out) => axum::Json(out).into_response(),
+        Err(e) => failed(e),
+    }
+}
+
+/// `GET /api/projects/{id}/next-actions/{action}/curve`: `actions.curve`.
+pub(crate) async fn api_curve(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path((id, action)): Path<(String, String)>,
+) -> Response {
+    if let Some(r) = crate::api::guard(&state, &headers) {
+        return r;
+    }
+    let input = CurveInput {
+        project: id,
+        id: action,
+    };
+    match cmd::Curve::run(&state, &Caller::default(), input).await {
+        Ok(out) => axum::Json(out).into_response(),
+        Err(e) => failed(e),
+    }
+}
+
 #[derive(Default, Deserialize)]
 pub(crate) struct ProposeBody {
     #[serde(default)]
     note: Option<String>,
+    #[serde(default)]
+    title: Option<String>,
+    #[serde(default)]
+    work: Option<String>,
+    #[serde(default)]
+    expected: Option<Expected>,
+    #[serde(default)]
+    retire: bool,
     #[serde(default)]
     prediction: Option<Prediction>,
     #[serde(default)]
@@ -273,6 +392,10 @@ pub(crate) async fn api_propose(
         project: id.clone(),
         id: action,
         note: body.note,
+        title: body.title,
+        work: body.work,
+        expected: body.expected,
+        retire: body.retire,
         prediction: body.prediction,
         options: body.options,
         recommendation: body.recommendation,
