@@ -127,3 +127,23 @@ async fn a_planted_hole_shows_as_coverage_and_moves_no_kpi() {
     let kpis = |b: &Board| serde_json::json!({ "users": b.users, "sessions": b.sessions, "dau": b.dau_series, "features": b.features });
     assert_eq!(kpis(&with), kpis(&without));
 }
+
+/// The requests and the errors of Home, against the 7 days before: read
+/// without the times, which it does not show.
+#[tokio::test]
+async fn home_counts_the_requests_without_reading_their_times() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut w, _) = Writer::open(dir.path(), FlushPolicy::default()).unwrap();
+    w.append(&served(1)).unwrap();
+    w.flush().unwrap();
+    let reads = openlens_query::Reads::default();
+    let q = QueryEngine::new(dir.path(), Limits::default()).noting(&reads);
+    let b = board(&q, "p", &Filters::default(), None).await.unwrap();
+    let server = b.home.server.unwrap();
+    assert_eq!((server.requests, server.errors), (1_080, 40));
+    let previous = (server.previous_requests, server.previous_errors);
+    assert_eq!(previous, (100, 0));
+    let read = reads.take();
+    assert!(read.iter().any(|r| r.sql.contains("AS requests")));
+    assert!(read.iter().all(|r| !r.sql.contains("bucket_counts")));
+}

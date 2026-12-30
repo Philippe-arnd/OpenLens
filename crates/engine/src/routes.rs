@@ -431,7 +431,7 @@ pub(crate) fn bucket_sql(i: usize) -> String {
 /// selected as `part`) where `w` holds, `limit` rows at most; each
 /// histogram bucket is its own column.
 pub(crate) fn stats_sql(w: &str, extra: Option<&str>, limit: usize) -> String {
-    build_stats_sql(w, extra, limit, false)
+    build_stats_sql(w, extra, limit, Columns::Times)
 }
 
 /// The start of the last statistics of the route `name` (`METHOD /route`, a
@@ -450,10 +450,28 @@ pub(crate) fn last_stats_sql(w: &str, name: &str) -> String {
 /// `<kind>_calls`, `<kind>_calls_max`, `<kind>_time_s`, `<kind>_wait_s`.
 /// Only the reads that show them pay for the extra columns.
 pub(crate) fn stats_sql_stores(w: &str, extra: Option<&str>, limit: usize) -> String {
-    build_stats_sql(w, extra, limit, true)
+    build_stats_sql(w, extra, limit, Columns::Stores)
 }
 
-fn build_stats_sql(w: &str, extra: Option<&str>, limit: usize, with_stores: bool) -> String {
+/// [`stats_sql`] with the requests and the errors alone. Each time is read
+/// out of the event's text, the histogram one bucket after the other: a
+/// board that shows none does not pay for them.
+pub(crate) fn counts_sql(w: &str, extra: Option<&str>, limit: usize) -> String {
+    build_stats_sql(w, extra, limit, Columns::Counts)
+}
+
+/// What a read of the stats sums, each with the ones before.
+#[derive(Clone, Copy, PartialEq)]
+enum Columns {
+    /// The requests and the errors.
+    Counts,
+    /// Their times and the histogram.
+    Times,
+    /// The data stores.
+    Stores,
+}
+
+fn build_stats_sql(w: &str, extra: Option<&str>, limit: usize, columns: Columns) -> String {
     // One data point of `http.server.request.duration` (#601): OpenTelemetry
     // semantic-convention attributes, durations in seconds.
     let attr = attr_sql;
@@ -469,20 +487,27 @@ fn build_stats_sql(w: &str, extra: Option<&str>, limit: usize, with_stores: bool
     let (sel, group) = extra.map_or((String::new(), String::new()), |e| {
         (format!("{e} AS part, "), format!("{e}, "))
     });
-    let store_cols = if with_stores {
+    let time_cols = if columns == Columns::Counts {
+        String::new()
+    } else {
+        format!(
+            ", {sum} AS sum_ms, {max} AS max_ms, {buckets}",
+            sum = whole_ms_sql(&format!("sum({})", secs_of("sum"))),
+            max = whole_ms_sql(&format!("max({})", secs_of("max"))),
+            buckets = buckets.join(", "),
+        )
+    };
+    let store_cols = if columns == Columns::Stores {
         stores::sql_columns(int_of, secs_of)
     } else {
         String::new()
     };
     format!(
         "SELECT {sel}{method} AS method, {route} AS route, sum({count}) AS requests, \
-         sum(CASE WHEN {status} >= 500 THEN {count} ELSE 0 END) AS errors, \
-         {sum} AS sum_ms, {max} AS max_ms, {buckets}{store_cols} \
+         sum(CASE WHEN {status} >= 500 THEN {count} ELSE 0 END) AS errors\
+         {time_cols}{store_cols} \
          FROM raw_events WHERE event = '{event}' AND {w} \
          GROUP BY {group}{method}, {route} ORDER BY requests DESC LIMIT {limit}",
-        sum = whole_ms_sql(&format!("sum({})", secs_of("sum"))),
-        max = whole_ms_sql(&format!("max({})", secs_of("max"))),
-        buckets = buckets.join(", "),
         event = openlens_event::names::REQUEST_STATS,
     )
 }

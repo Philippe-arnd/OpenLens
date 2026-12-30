@@ -204,7 +204,7 @@ pub(crate) async fn read(
         "CASE WHEN timestamp >= {} THEN 'now' ELSE 'before' END",
         before(now, current.start)
     );
-    let sql = routes::stats_sql(&w, Some(&part), routes::MAX_ROUTES * 2);
+    let sql = routes::counts_sql(&w, Some(&part), routes::MAX_ROUTES * 2);
     let (keys, r) = futures::join!(
         routes::ranked_key_actions(q, project, map),
         q.sql(project, &sql)
