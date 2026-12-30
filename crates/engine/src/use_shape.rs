@@ -180,11 +180,11 @@ impl Short {
     }
 }
 
-/// Periods whose change is given: two months of weeks, five times four
-/// weeks, or twice twelve. One more is read before them.
-fn periods(c: Cadence) -> i64 {
+/// Periods whose change is given: twelve weeks, five times four weeks, or
+/// twice twelve. One more is read before them.
+pub(crate) fn periods(c: Cadence) -> i64 {
     match c {
-        Cadence::Daily => 8,
+        Cadence::Daily => 12,
         Cadence::Weekly => 5,
         Cadence::Monthly => 2,
     }
@@ -582,7 +582,7 @@ fn changes_of(rows: &[Map<String, Value>], period: Cadence) -> Vec<Change> {
 /// The growth accounting of the periods `changes`, the last one first, on
 /// the day `today`: the oldest first, from the first period with someone in
 /// it or in the one before.
-fn growth(changes: &[Change], today: i64, period: Cadence) -> Vec<Growth> {
+pub(crate) fn growth(changes: &[Change], today: i64, period: Cadence) -> Vec<Growth> {
     let n = period.period_days();
     let at = |p: i64| {
         let change = usize::try_from(p).ok().and_then(|p| changes.get(p));

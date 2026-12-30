@@ -108,3 +108,45 @@ pub(super) async fn validate_map(
     let parsed = openlens_featuremap::parse(&body);
     Json(json!({ "valid": parsed.map.is_some(), "issues": parsed.issues })).into_response()
 }
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct ChurnWindowBody {
+    days: u32,
+    #[serde(default)]
+    seen: Option<i64>,
+}
+
+/// `PUT /api/projects/{id}/feature-map/churn-window`:
+/// `features.set_churn_window` (D-420).
+pub(super) async fn put_churn_window(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(project): Path<String>,
+    Json(b): Json<ChurnWindowBody>,
+) -> Response {
+    use openlens_engine::commands::{Command, features};
+    if let Some(r) = guard(&state, &headers) {
+        return r;
+    }
+    let input = features::ChurnWindowInput {
+        project: project.clone(),
+        days: b.days,
+        seen: b.seen,
+        by: crate::privacy::actor(&state, &headers),
+    };
+    let caller = crate::commands::caller(&state, &headers);
+    let done = features::SetChurnWindow::run(&state, &caller, input).await;
+    if let Ok(w) = &done
+        && w.changed
+    {
+        crate::privacy::audit(
+            &state,
+            &headers,
+            Some(&project),
+            "feature_map.save",
+            &format!("version {}: {}", w.version, w.said()),
+        );
+    }
+    crate::alert_rules::answer(done)
+}

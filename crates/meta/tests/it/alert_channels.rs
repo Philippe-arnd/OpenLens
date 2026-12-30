@@ -127,3 +127,32 @@ fn an_upgrade_leaves_only_the_server_of_a_channel_in_the_audit_log() {
     ];
     assert_eq!(details, want);
 }
+
+#[test]
+fn the_alert_emails_are_kept_per_project_and_go_with_it() {
+    let m = Meta::in_memory().unwrap();
+    let a = m.create_project("Journal", None).unwrap().id;
+    let b = m.create_project("Kanban", None).unwrap().id;
+    let email = |project: &str, at: i64| AlertDelivery {
+        at,
+        project: project.into(),
+        rule: "down".into(),
+        attempt: 1,
+        status: None,
+        error: None,
+        excerpt: None,
+    };
+    m.record_alert_email(&email(&b, 1)).unwrap();
+    for at in 0..KEEP_DELIVERIES + 5 {
+        m.record_alert_email(&email(&a, at)).unwrap();
+    }
+    let kept = m.alert_emails(&a).unwrap();
+    assert_eq!(kept.len(), usize::try_from(KEEP_DELIVERIES).unwrap());
+    assert_eq!(kept[0].at, KEEP_DELIVERIES + 4, "the newest first");
+    assert_eq!(m.alert_emails(&b).unwrap().len(), 1, "its own log");
+    assert!(m.delete_project(&a).unwrap());
+    // An email that was on its way when the project went leaves nothing.
+    m.record_alert_email(&email(&a, 99)).unwrap();
+    assert!(m.alert_emails(&a).unwrap().is_empty());
+    assert_eq!(m.alert_emails(&b).unwrap().len(), 1);
+}
