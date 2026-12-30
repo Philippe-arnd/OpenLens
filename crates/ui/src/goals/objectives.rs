@@ -1,6 +1,8 @@
 //! Objectives (#272): a few goals under one sentence, until a date.
 
+use super::list::Against;
 use super::*;
+use crate::rows::line_title;
 
 /// The objectives that run.
 pub(super) fn open(pid: &str, ev: &Evaluated, admin: bool) -> Markup {
@@ -17,25 +19,42 @@ pub(super) fn open(pid: &str, ev: &Evaluated, admin: bool) -> Markup {
                 p.muted { "The objectives could not be read now. The goals do not depend on them." }
             }
         } @else if !open.is_empty() {
-            section.card.pad.stack aria-labelledby="obj-h" {
+            section.card.pad.goal-list aria-labelledby="obj-h" {
                 h2 id="obj-h" { "Objectives" }
                 @for o in &open {
                     div.objective {
-                        p {
-                            strong { (o.objective.title) } " "
-                            span class=(goal_tone(o.good, o.bad)) { (o.status) }
-                            span.muted.small { " · until " (o.objective.end) }
+                        div.obj-head {
+                            (line_title(&o.objective.title, &format!("Until {}", day_in_words(&o.objective.end))))
+                            span class=(goal_tone(o.good, o.bad)) { (list::capital(&o.status)) }
+                            @if admin { a.btn.ghost href=(crate::detail::confirm_item_href(&page, Confirm::Remove, &o.objective.id)) { "Remove…" span.sr-only { " " (o.objective.title) } } }
                         }
-                        ul.plain-list.small { @for r in &o.results {
-                            li { (r.name) ": " strong { (r.current.map_or_else(|| "—".into(), |c| kpi_beside(c, r.target, r.share))) } " → " (kpi_limit(r.target, r.share)) " · " (r.status) }
-                        } }
-                        @if admin { a.btn.ghost href=(crate::detail::confirm_item_href(&page, Confirm::Remove, &o.objective.id)) { "Remove…" } }
+                        @for r in &o.results { (key_result(r, ev.unread.is_some())) }
                     }
                 }
                 p.muted.small { "An objective is missed when one of its key results is, reached when all are, and is archived with the final values when its period ends." }
             }
         }
     }
+}
+
+/// A key result, as the line of its goal. One whose time is over keeps the
+/// value of its last day.
+fn key_result(r: &KeyResult, unread: bool) -> Markup {
+    let note = match &r.ended {
+        Some(day) => format!("Ended on {}", day_in_words(day)),
+        None => String::new(),
+    };
+    let against = Against {
+        name: &r.name,
+        current: r.current,
+        behind: r.behind,
+        standing: r.standing,
+        target: r.target,
+        up: r.up,
+        share: r.share,
+        unread,
+    };
+    html! { div.goal-kr { (line_title(&r.name, &note)) (against.cells()) } }
 }
 
 /// The form that sets one, from the goals that run.
@@ -80,18 +99,20 @@ pub(super) fn past(ev: &Evaluated) -> Markup {
         .iter()
         .filter_map(|o| Some((o, o.objective.archived.as_ref()?)))
         .collect();
+    let achieved = past.iter().filter(|(_, a)| a.achieved).count();
     html! {
         @if !past.is_empty() {
-            section.card.pad.stack aria-labelledby="past-h" {
-                h2 id="past-h" { "Past objectives" }
-                ul.plain-list.small { @for (o, a) in &past {
-                    li {
-                        strong { (o.objective.title) } " "
-                        span class=(goal_tone(a.achieved, !a.achieved)) { (if a.achieved { "achieved" } else { "missed" }) }
-                        span.muted { " · " (o.objective.start) " – " (o.objective.end) }
-                        @for r in &a.results { br; (final_value(r)) }
+            details.card.pad.goal-list.goals-over {
+                summary { h2 { "Past objectives " (past.len()) ", " (achieved) " achieved" } (icon("chev")) }
+                @for (o, a) in &past {
+                    div.objective {
+                        div.obj-head {
+                            (line_title(&o.objective.title, &format!("{} – {}", day_in_words(&o.objective.start), day_in_words(&o.objective.end))))
+                            span class=(goal_tone(a.achieved, !a.achieved)) { (if a.achieved { "Achieved" } else { "Missed" }) }
+                        }
+                        ul.plain-list.small { @for r in &a.results { li { (final_value(r)) } } }
                     }
-                } }
+                }
             }
         }
     }

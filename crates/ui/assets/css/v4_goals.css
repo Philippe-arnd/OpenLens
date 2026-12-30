@@ -17,6 +17,11 @@
   .goals-over > summary::-webkit-details-marker { display: none; }
   .goals-over[open] > summary > .icon { rotate: 180deg; }
   .goal-list > .goals-over { border-top: 1px solid var(--line-2); }
+  /* An objective, then its key results as small goal lines (#1339). */
+  .objective { padding: 8px 0 12px; border-top: 1px solid var(--line-2); } :is(h2, summary) + .objective { border-top: 0; }
+  .obj-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; min-height: 44px; }
+  .goal-kr { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 24px; min-height: 40px; padding: 4px 0 4px 16px; }
+  .goal-kr .ll-title { flex: 0 1 204px; } .goal-kr .ll-title strong { font-weight: 500; }
   /* The dialog that sets or changes one (#1338). */
   .goal-two { display: grid; grid-template-columns: 1fr 1fr; align-items: start; gap: 16px; }
   .goal-step { display: flex; } .goal-step input { flex: 1; min-width: 0; text-align: center; font-weight: 600; }
@@ -28,10 +33,10 @@
   @media (max-width: 640px) {
     .goal-two { grid-template-columns: 1fr; }
     #set-goal :is(.btn, input, select) { min-height: 44px; font-size: 16px; } .goal-step .btn { min-width: 44px; }
-    :is(.goal-line, .goal-free) .ll-title { flex: 1 1 calc(100% - 110px); }
+    :is(.goal-line, .goal-free, .goal-kr) .ll-title { flex: 1 1 calc(100% - 110px); }
     :is(.gl-range, .gl-read) { flex: 1 1 100%; } .gl-goal { flex: 1 1 100%; color: var(--muted); } .gl-goal::before { content: "Goal: "; }
     .gl-read { order: 1; } .gl-range { order: 2; } .gl-goal { order: 3; }
     .goal-line .ll-facts div:has(.mchart) { display: block; }
-    .goal-free .btn { min-height: 44px; }
+    .goal-kr { padding-left: 0; } :is(.goal-free, .obj-head) .btn { min-height: 44px; }
   }
 }

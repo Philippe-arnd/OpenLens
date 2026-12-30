@@ -288,6 +288,66 @@ fn the_goals_show_when_the_objectives_cannot_be_read() {
     assert!(html.contains("id=\"goal-g1\""), "{html}");
 }
 
+fn objective(id: &str, archived: Option<Archived>, results: Vec<KeyResult>) -> ObjectiveRow {
+    ObjectiveRow {
+        objective: Objective {
+            id: id.into(),
+            title: "Calmer pages".into(),
+            goals: Vec::new(),
+            start: "2026-01-01".into(),
+            end: "2026-03-31".into(),
+            archived,
+        },
+        status: "open".into(),
+        good: false,
+        bad: false,
+        results,
+    }
+}
+
+/// Each key result is a goal line of its own; an ended one says so and
+/// keeps its last value.
+#[test]
+fn an_objective_shows_its_key_results_as_goal_lines() {
+    let result = |name: &str, current: f64, ended: Option<&str>| KeyResult {
+        name: name.into(),
+        share: true,
+        up: false,
+        current: Some(current),
+        target: 0.08,
+        behind: Behind {
+            spread: range(current - 0.01, current + 0.01),
+            n: None,
+        },
+        standing: openlens_engine::goals::standing(
+            Some(current),
+            range(current - 0.01, current + 0.01),
+            0.08,
+            false,
+        ),
+        status: "open".into(),
+        ended: ended.map(str::to_owned),
+    };
+    let mut ev = with(vec![row(Some(0.05), Spread::Unknown)]);
+    ev.objectives = vec![objective(
+        "o1",
+        None,
+        vec![
+            result("Churn", 0.05, None),
+            result("Checkout, left", 0.12, Some("2026-02-28")),
+        ],
+    )];
+    let html = page(&ev, true);
+    let o = &html[html.find("class=\"objective\"").unwrap()..];
+    let o = &o[..o.find("</section>").unwrap()];
+    assert_eq!(o.matches("goal-kr").count(), 2, "{o}");
+    assert!(o.contains("Until 31 March 2026"), "{o}");
+    let ended = &o[o.find("Checkout, left").unwrap()..];
+    assert!(ended.contains("Ended on 28 February 2026"), "{ended}");
+    assert!(ended.contains("12%") && ended.contains("Worse than the goal"));
+    assert!(o.contains("confirm=remove&amp;item=o1"), "{o}");
+}
+
 /// A past objective keeps its final values as numbers: a share is written
 /// as one, a duration is not.
 #[test]
@@ -297,25 +357,14 @@ fn a_past_objective_writes_its_shares_in_percent() {
         (kpi.to_owned(), label, Some(0.25), 0.5, true)
     });
     let mut ev = Evaluated::default();
-    ev.objectives = vec![ObjectiveRow {
-        objective: Objective {
-            id: "o1".into(),
-            title: "Calmer pages".into(),
-            goals: Vec::new(),
-            start: "2026-01-01".into(),
-            end: "2026-03-31".into(),
-            archived: Some(Archived {
-                at: "2026-04-01".into(),
-                achieved: true,
-                results: results.to_vec(),
-            }),
-        },
-        status: "reached".into(),
-        good: true,
-        bad: false,
-        results: Vec::new(),
-    }];
+    let archived = Archived {
+        at: "2026-04-01".into(),
+        achieved: true,
+        results: results.to_vec(),
+    };
+    ev.objectives = vec![objective("o1", Some(archived), Vec::new())];
     let html = page(&ev, false);
+    assert!(html.contains("Past objectives 1, 1 achieved"), "{html}");
     let line = |kpi: &str| {
         let label = openlens_engine::goals::kpi_info(kpi).0;
         let rest = &html[html.find(&format!("{label}: ")).unwrap()..];
