@@ -105,6 +105,7 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 - **Replays by activity say that only the 200 latest recordings are in the list** (#1294), and *Pages* says that its Web Vitals are those of the last 7 days.
 - **The errors named on Home read the days of the period once** (#1313), instead of 90 days three times.
 - **Home counts the requests of the server without reading their times** (#1317), which it does not show: a board computed again is about a quarter shorter on a large app.
+- **The *Releases* page shows at once and says that it compares the releases** (#1368), instead of leaving the previous page for several seconds on a large app.
 - **A person's page no longer says that they stopped using a feature at a release** when they used it again after the period shown (#1404).
 - **The Web Vitals behind an answer of Ask link to the *Pages* page**, which shows them (#1317).
 - **The digest, the project list, the setup and the sign-in link say *Struggle* and *Home*, like the pages** (#1294).
