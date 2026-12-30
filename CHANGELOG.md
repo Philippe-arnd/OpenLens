@@ -907,6 +907,8 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 - Single sign-on gives up on an identity provider that does not answer within 10 seconds and refuses a discovery document that names another issuer. The icon fetcher, uptime probe and alert webhooks also refuse benchmarking (198.18.0.0/15), IETF protocol (192.0.0.0/24), Teredo (2001::/32) and IPv6 documentation (2001:db8::/32) addresses, and never go through a proxy from `HTTP_PROXY`, `HTTPS_PROXY` or `ALL_PROXY` (GHSA-cw55-f4wj-33cv, low).
 - The replay player loads nothing from another host, so a forged recording cannot reveal the analyst's address or viewing time; recorded pages now show without their remote images and web fonts (D-143). The stdio MCP tools open a file under the read root once, never through a final symlink, and refuse files over 4 MiB (GHSA-cw55-f4wj-33cv, low).
 - MCP tool errors now come inside the `<untrusted-data>` envelope too, as `{"error": "…"}` JSON: an error that echoed a value a visitor sent reached the agent outside it (follow-up to GHSA-r2hp-g88h-4pf2). A client that read error text raw strips the envelope first (`openlens_mcp::unwrap_envelope`).
+- **An API token with the `write` scope no longer erases people** (GHSA-r2fr-fj2c-5phw, medium, fixed in 0.20.0): from 0.3.0 to 0.19.1 it could, in the projects it reaches. Each erasure is in the audit log as `person.forget`.
+- **The alert emails of a project no longer reach admins limited to other projects** (GHSA-v68c-q4fq-h2h9, low, fixed in 0.20.0), when no list of addresses is set.
 
 ### Removed
 
