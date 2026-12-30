@@ -41,11 +41,11 @@
     a.card:hover, .card:has(a.stretch):hover { translate: 0 -2px; box-shadow: var(--shadow), 0 6px 18px -8px color-mix(in oklab, var(--ink) 18%, transparent); }
 
     /* Content arrives in order: the page, the board's parts, the focus grid, the numbers */
-    main > *, .board > *, .focus-grid > *, .kpis > * { animation: rise 420ms var(--ease-out) both; }
-    :is(main, .board) > :nth-child(2) { animation-delay: 40ms; }
-    :is(main, .board) > :nth-child(3) { animation-delay: 80ms; }
-    :is(main, .board) > :nth-child(4) { animation-delay: 120ms; }
-    :is(main, .board) > :nth-child(n+5) { animation-delay: 160ms; }
+    main > :not(.page-tools, .subnav, .page-body), .page-body > *, .board > *, .focus-grid > *, .kpis > * { animation: rise 420ms var(--ease-out) both; }
+    :is(.page-body, .board) > :nth-child(2) { animation-delay: 40ms; }
+    :is(.page-body, .board) > :nth-child(3) { animation-delay: 80ms; }
+    :is(.page-body, .board) > :nth-child(4) { animation-delay: 120ms; }
+    :is(.page-body, .board) > :nth-child(n+5) { animation-delay: 160ms; }
     .focus-grid > :nth-child(2) { animation-delay: 90ms; }
     .kpis > :nth-child(2) { animation-delay: 40ms; } .kpis > :nth-child(3) { animation-delay: 80ms; }
     .kpis > :nth-child(4) { animation-delay: 120ms; } .kpis > :nth-child(n+5) { animation-delay: 160ms; }

@@ -232,6 +232,32 @@ pub(crate) fn context_bar_kept(
     }
 }
 
+/// The environment alone, for a page that loads again by itself every few
+/// seconds (Live) and so reads no list of roles or releases. The filters in
+/// use still show, each with its way out. Nothing on a share link.
+pub(crate) fn environment_bar(
+    project: &str,
+    b: &Board,
+    f: &Filters,
+    path: &str,
+    page: &[(&str, &str)],
+) -> Markup {
+    if shared() {
+        return html! {};
+    }
+    let bar = Bar {
+        project,
+        b,
+        f,
+        to: &format!("/p/{project}{path}"),
+        page,
+        accepts: Accepts::Nothing,
+    };
+    html! {
+        div.context.env-only role="group" aria-label="Filters" { (bar.environment()) (bar.words()) }
+    }
+}
+
 /// What the parts of one bar read.
 struct Bar<'a> {
     project: &'a str,

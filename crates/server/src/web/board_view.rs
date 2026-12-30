@@ -85,15 +85,6 @@ pub(super) async fn board(
         return board_page(state, p, f, map, host, (admin, everywhere), measure).await;
     };
     let (open, close) = (shell[..cut].to_owned(), shell[cut..].to_owned());
-    // What the shell's `<main>` has before the panel (breadcrumbs, tabs):
-    // the board page repeats it, so it is left out of the board sent after.
-    let before = match (
-        main_content_start(&shell),
-        shell.find("<div class=\"board-waiting\""),
-    ) {
-        (Some(a), Some(b)) if a <= b => shell[a..b].to_owned(),
-        _ => String::new(),
-    };
     let rest = async move {
         let page = board_page(state, p, f, map, host, (admin, everywhere), measure).await;
         let bytes = axum::body::to_bytes(page.into_body(), 64 * 1024 * 1024)
@@ -101,18 +92,10 @@ pub(super) async fn board(
             .unwrap_or_default();
         let full = String::from_utf8_lossy(&bytes);
         let filters = crate::streamed::full_filters(&full);
-        let inner = match (main_content_start(&full), full.rfind("</main>")) {
-            (Some(a), Some(b)) if a <= b => {
-                let inner = &full[a..b];
-                inner
-                    .strip_prefix(before.as_str())
-                    .unwrap_or(inner)
-                    .to_owned()
-            }
-            _ => "<p class=\"alert\" role=\"alert\">Couldn't finish this page. Reload it.</p>"
-                .to_owned(),
-        };
-        Ok::<_, std::convert::Infallible>(axum::body::Bytes::from(filters + &inner + &close))
+        let inner = crate::streamed::main_content(&full).unwrap_or(
+            "<p class=\"alert\" role=\"alert\">Couldn't finish this page. Reload it.</p>",
+        );
+        Ok::<_, std::convert::Infallible>(axum::body::Bytes::from(filters + inner + &close))
     };
     use futures::StreamExt;
     let stream = futures::stream::iter([Ok::<_, std::convert::Infallible>(
@@ -123,14 +106,6 @@ pub(super) async fn board(
     r.headers_mut().remove(header::CONTENT_LENGTH);
     *r.body_mut() = axum::body::Body::from_stream(stream);
     r
-}
-
-/// Where the content of the page's `<main>` starts: just past its opening
-/// tag, whatever attributes it carries (`id="main"`, the skip link's target, #680).
-fn main_content_start(page: &str) -> Option<usize> {
-    let open = page.find("<main")?;
-    let end = page[open..].find('>')?;
-    Some(open + end + 1)
 }
 
 /// The whole board page, computed now (or read from the cache).

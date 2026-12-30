@@ -60,8 +60,7 @@
   .toast-x { padding: 0 6px; background: none; border: 0; color: inherit; font-size: 18px; line-height: 1; }
   @media (max-width: 640px) { .toast { left: 16px; width: fit-content; margin: auto; } }
 
-  /* Live: the refresh pill; the dot is grey when nothing is happening. */
-  .topbar .signal.refresh { margin-left: auto; gap: 8px; }
+  /* Live: the dot is grey when nothing is happening. */
   .live-dot { display: inline-block; width: 8px; height: 8px; flex: none; border-radius: 50%; background: var(--good);
     box-shadow: 0 0 0 3px color-mix(in oklab, var(--good) 18%, transparent); }
   .live-dot.off { background: var(--muted); box-shadow: none; }

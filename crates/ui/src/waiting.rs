@@ -87,7 +87,7 @@ mod tests {
         let cut = s.rfind("</main>").unwrap();
         assert!(s[..cut].trim_end().ends_with("</div></div>"), "{s}");
         // Its filters are there from the start, and work (D-371).
-        let head = &s[..s.find("<main").unwrap()];
+        let head = &s[..s.find("board-waiting").unwrap()];
         for has in [
             r#"<option value="staging" selected>"#,
             r#"<option value="1.4.2" selected>"#,

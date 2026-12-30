@@ -203,9 +203,9 @@ pub use rules_page::{AlwaysOn, RulesPage, rules_page};
 pub use s3_holdings::S3Holdings;
 pub(crate) use shell::{Crumbs, NAV, layout, layout_in, layout_with, population_note};
 pub use shell::{
-    FILTERS_END, FILTERS_START, MenuProject, NavProject, set_admin_source, set_icon_source,
-    set_name_source, set_nav_project_source, set_population_source, set_portfolio_source,
-    set_projects_source, set_signed_source, set_waiting_source,
+    FILTERS_END, FILTERS_START, MenuProject, NavProject, PAGE_START, set_admin_source,
+    set_icon_source, set_name_source, set_nav_project_source, set_population_source,
+    set_portfolio_source, set_projects_source, set_signed_source, set_waiting_source,
 };
 pub use slo::{AvailabilityView, availability_card};
 pub use status_page::{

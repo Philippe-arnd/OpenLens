@@ -48,7 +48,7 @@
   /* Page heading (the v2 page head): title, one muted line, actions at the end. */
   .heading { margin: 8px 0 24px; display: flex; align-items: end; justify-content: space-between; gap: 12px 24px; flex-wrap: wrap; }
   .heading p { margin: 6px 0 0; }
-  .heading p.muted { font-size: var(--step-1); max-width: 72ch; }
+  .heading p.muted { font-size: var(--step-0); max-width: 72ch; }
   .filters { display: flex; flex-wrap: wrap; gap: 10px; align-items: end; margin: 0 0 22px; padding: 12px;
     border: 1px solid var(--line); border-radius: var(--r-l); background: var(--surface); box-shadow: var(--shadow); }
   .filters label { display: flex; flex-direction: column; font-size: 12.5px; color: var(--muted); gap: 4px; }
@@ -312,9 +312,9 @@
   .ai-form:has(select[name="preset"] option[value="mistral"]:checked) .key-help .for-mistral { display: inline; }
   .ai-form:has(select[name="preset"] option[value="openrouter"]:checked) .key-help .for-openrouter { display: inline; }
   .ai-form:has(select[name="preset"] option[value="ollama"]:checked) .key-help .for-ollama { display: inline; }
-  .crumbs ol { display: flex; flex-wrap: wrap; gap: 6px; list-style: none; margin: 0 0 10px; padding: 0; font-size: 12.5px; color: var(--muted); }
-  .crumbs li + li::before { content: "›"; margin-right: 6px; color: var(--muted); }
-  .crumbs a { color: var(--ink-2); }
+  .crumbs ol { display: flex; flex-wrap: wrap; gap: 6px; list-style: none; margin: 0 0 6px; padding: 0; font-size: 12.5px; color: var(--muted); }
+  .crumbs li + li::before { content: "/"; margin-right: 6px; color: var(--muted); }
+  .crumbs a { color: var(--ink-2); text-decoration: underline; }
   .crumbs [aria-current="page"] { color: var(--ink); }
 
   .card h3 { font-size: var(--step-0); font-weight: 600; color: var(--ink-2); margin: 18px 0 8px; }

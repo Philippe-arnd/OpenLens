@@ -41,14 +41,29 @@
   .me-menu a[aria-current="page"] { color: var(--accent); }
   .me-menu form { margin: 2px 0 0; padding-top: 2px; border-top: 1px solid var(--line-2); }
 
-  /* Top bar: the breadcrumb, then the page's context; sticky, translucent. */
+  /* A page (UI v4): the way back, the title and the filters beside it, the tabs, then the page itself. The filters and the tabs come first
+     in the markup: a slow page is sent with them, and its title follows. */
+  #main { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 8px; align-content: start; width: min(1080px, 100% - 40px); padding-top: 22px; }
+  #main > * { grid-column: 1 / -1; grid-row: 6; min-width: 0; }
+  #main > .crumbs { grid-row: 1; }
+  #main > .heading { grid-row: 2; margin: 0 0 20px; }
+  #main:has(> .page-tools) > .heading { grid-column: 1; }
+  #main > .page-tools { grid-area: 2 / 2; align-self: end; margin-bottom: 20px; }
+  #main > .subnav { grid-row: 4; margin-bottom: 20px; }
+  #main > .population { grid-row: 5; margin: 0 0 12px; }
+  @media (max-width: 640px) {
+    #main { width: calc(100% - 20px); }
+    #main { padding-top: 14px; }
+    #main:has(> .page-tools) > .heading { grid-column: 1 / -1; margin-bottom: 12px; }
+    #main > .page-tools { grid-area: 3 / 1 / auto / -1; display: flex; align-items: center; gap: 8px; margin-bottom: 14px; }
+  }
+
+  /* Top bar of a phone: sticky, translucent. */
   .topbar { position: sticky; top: 0; z-index: 3; border-bottom: 1px solid var(--line);
     background: color-mix(in oklab, var(--bg) 88%, transparent); -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px); }
-  .topbar .bar, .subnav .section-tabs { width: min(1200px, 100% - 40px); margin-inline: auto; }
-  .topbar .bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 20px; min-height: 52px; padding-block: 8px; font-size: var(--step-0); }
-  .topbar .crumbs ol { margin: 0; font-size: 13px; }
+  .topbar .bar { display: flex; align-items: center; gap: 4px; width: calc(100% - 20px); min-height: 55px; margin-inline: auto; font-size: var(--step-0); }
 
-  /* Section tabs, under the top bar: an underline on the current one. */
+  /* Section tabs, under the title: an underline on the current one. */
   .subnav { border-bottom: 1px solid var(--line); }
   .subnav .section-tabs { margin-block: 0; border-bottom: 0; }
   /* Overflowing tabs fade at the scrolling edge (#684). */
@@ -62,26 +77,18 @@
     }
   }
   .subnav .section-tabs a { margin-bottom: 0; }
-  .subnav + main { padding-top: 14px; }
-
-  /* A pill in the top bar (Live's refresh). */
-  .signal { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-height: 32px; padding: 4px 12px; border: 1px solid var(--line);
-    border-radius: var(--r-pill); background: var(--surface); color: var(--ink-2); font-size: 13px; }
 
   /* Phones (#801, B3): a 56 px bar with its border; the menu is a drawer, Filters a sheet. */
   .logo-btn, .bar-btn { display: grid; place-items: center; flex: none; width: 44px; height: 44px; padding: 0; border: 0; background: none; color: var(--ink); }
   .bar-btn .icon { width: 20px; height: 20px; }
   .logo-btn .blob { width: 26px; height: 26px; }
   .short-title, .env-badge { display: block; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
-  .env-badge { flex: none; margin-right: auto; padding: 2px 8px; border-radius: var(--r-pill); background: var(--line-2); font: 12px var(--mono); }
+  .env-badge { flex: none; padding: 2px 8px; border-radius: var(--r-pill); background: var(--line-2); font: 12px var(--mono); }
   :is(.drawer, .sheet, .palette)::backdrop { background: #0005; }
-  @media (min-width: 641px) { .topbar .bar > :is(.logo-btn, .short-title, .env-badge, .filters-btn, .bar-btn), .topbar.is-empty { display: none; } }
+  @media (min-width: 641px) { .topbar, .page-tools > :is(.env-badge, .filters-btn) { display: none; } }
   @media (max-width: 640px) {
     .side { display: none; }
-    .topbar .bar { flex-wrap: nowrap; gap: 4px; min-height: 55px; padding-block: 0; }
-    .topbar .crumbs, .topbar .context { display: none; }
-    .topbar .signal { flex: none; white-space: nowrap; }
-    .topbar .bar, .subnav .section-tabs { width: calc(100% - 20px); }
+    .page-tools > .context:not(.env-only) { display: none; }
     /* Table rows stack (B3): the name, one number, one signal. */
     table.stacked thead, .stacked [data-more] { display: none; }
     table.stacked, .stacked tbody { display: block; }

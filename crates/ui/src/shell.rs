@@ -440,6 +440,26 @@ impl Crumbs {
         Self(c)
     }
 
+    /// What a page shows above its title: nothing for one that the menu and
+    /// its tabs name already, else the way back to the page it is under.
+    fn above(&self, title: &str) -> Self {
+        let in_menu = group_of(title).is_some() || scope_of(title).is_some();
+        if self.0.len() < 5 && in_menu {
+            return Self::default();
+        }
+        // `Projects` and the project are in the sidebar; the section too.
+        let section = |label: &str| NAV.iter().any(|g| g.tabs.len() > 1 && g.label == label);
+        let from = self.0.len().saturating_sub(2).min(2);
+        Self(
+            self.0
+                .iter()
+                .skip(from)
+                .filter(|(label, href)| href.is_none() || !section(label))
+                .cloned()
+                .collect(),
+        )
+    }
+
     fn render(&self) -> Markup {
         if self.0.len() < 2 {
             return html! {};
@@ -579,7 +599,7 @@ pub(crate) fn layout(title: &str, project: Option<&ProjectInfo<'_>>, body: Marku
 }
 
 /// [`layout`] with the page's context controls (the period, environment,
-/// role and release chips, #542) in the top bar, after the breadcrumb.
+/// role and release chips, #542) beside its title.
 pub(crate) fn layout_in(
     title: &str,
     project: Option<&ProjectInfo<'_>>,
@@ -621,6 +641,57 @@ pub(crate) fn layout_with(
 pub const FILTERS_START: &str = "<!--filters-->";
 /// The end of what [`FILTERS_START`] opens.
 pub const FILTERS_END: &str = "<!--/filters-->";
+/// Where the page itself starts in `<main>`, after its filters and tabs: a
+/// page sent in two times has those already.
+pub const PAGE_START: &str = "<!--page-->";
+
+/// The head of a page (`div.heading`) and the rest of its body, so that the
+/// filters stand beside the title and the tabs under it. None for a page
+/// without one, or with one inside another part.
+fn split_head(body: &str) -> Option<(&str, String)> {
+    const OPEN: &str = "<div";
+    const CLOSE: &str = "</div>";
+    let start = body.find("<div class=\"heading\"")?;
+    let (before, rest) = body.split_at(start);
+    let whole = |tag: &str| {
+        before.matches(&format!("<{tag}")).count() == before.matches(&format!("</{tag}>")).count()
+    };
+    if !["div", "section", "form"].iter().all(|t| whole(t)) {
+        return None;
+    }
+    let (mut depth, mut at) = (0_usize, 0_usize);
+    loop {
+        let tail = rest.get(at..)?;
+        let close = tail.find(CLOSE)?;
+        match tail.find(OPEN).filter(|open| *open < close) {
+            Some(open) => {
+                depth += 1;
+                at += open + OPEN.len();
+            }
+            None => {
+                depth = depth.checked_sub(1)?;
+                at += close + CLOSE.len();
+                if depth == 0 {
+                    let (head, after) = rest.split_at(at);
+                    return Some((head, format!("{before}{after}")));
+                }
+            }
+        }
+    }
+}
+
+/// The body of a page as `<main>` holds it: its head, then the rest in one
+/// part. The waiting panel stays alone: what follows it hides it.
+fn page_body(body: &Markup) -> Markup {
+    if body.0.starts_with("<div class=\"board-waiting\"") {
+        return body.clone();
+    }
+    let (head, rest) = split_head(&body.0).unwrap_or_else(|| ("", body.0.clone()));
+    html! {
+        (PreEscaped(head))
+        div.page-body { (PreEscaped(rest)) }
+    }
+}
 
 fn page(
     title: &str,
@@ -630,10 +701,13 @@ fn page(
     body: Markup,
 ) -> Markup {
     let prefs = prefs();
-    let trail = crumbs.render();
+    let trail = crumbs.above(title).render();
+    // A page under a tab has the way back to it instead of the tabs.
     let tabs = html! {
-        @if let Some(p) = project { (section_tabs(title, p)) }
-        (instance_tabs(title))
+        @if trail.0.is_empty() {
+            @if let Some(p) = project { (section_tabs(title, p)) }
+            (instance_tabs(title))
+        }
     };
     let current = project.and_then(|_| group_of(title)).map(|g| g.label);
     // A project page is always read by someone signed in; the others ask
@@ -708,27 +782,31 @@ fn page(
                         }
                     }
                     div.content {
-                        // On a phone (#801, #1028 B3) the bar is the only chrome, so
-                        // it shows even with nothing else in it: the logo, the
-                        // page's title, its filters, Search and Menu.
-                        header.topbar.is-empty[trail.0.is_empty() && context.0.is_empty()] {
+                        // A phone's only chrome (#801, #1028 B3): the logo, the
+                        // project (or the page's title outside of one), Search and
+                        // Menu. Wider screens have the sidebar, and hide it.
+                        header.topbar {
                             div.bar {
                                 a.logo-btn href="/" aria-label="OpenLens home" title="OpenLens home" { span.blob aria-hidden="true" {} }
-                                span.short-title { (title) }
-                                (trail)
-                                @if !context.0.is_empty() {
-                                    (PreEscaped(FILTERS_START)) (context) (PreEscaped(FILTERS_END))
-                                }
+                                span.short-title { (project.map_or(title, |p| p.name)) }
                                 @if palette.is_some() {
                                     button.bar-btn type="button" popovertarget="palette" aria-label="Search" title="Search" { (icon("search")) }
                                 }
                                 (crate::nav_drawer::drawer(title, project, current))
                             }
                         }
-                        @if !tabs.0.is_empty() { div.subnav { (tabs) } }
-                        // Outside `main`, which a page read in two times replaces.
-                        @if let Some(w) = POPULATION.get().and_then(|f| f()) { (population_note(&w)) }
-                        main #main tabindex="-1" { (body) }
+                        // The stylesheet puts the title first, the filters beside
+                        // it and the tabs under it (UI v4).
+                        main #main tabindex="-1" {
+                            (trail)
+                            @if !context.0.is_empty() {
+                                div.page-tools { (PreEscaped(FILTERS_START)) (context) (PreEscaped(FILTERS_END)) }
+                            }
+                            @if !tabs.0.is_empty() { div.subnav { (tabs) } }
+                            @if let Some(w) = POPULATION.get().and_then(|f| f()) { (population_note(&w)) }
+                            (PreEscaped(PAGE_START))
+                            (page_body(&body))
+                        }
                         // Only when there is something to do (#1305): About
                         // says the version at any time.
                         @if let Some(u) = update_available() {

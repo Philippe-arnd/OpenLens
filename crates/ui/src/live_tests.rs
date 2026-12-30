@@ -64,6 +64,7 @@ fn page(l: &Live, u: &Uptime, more: bool) -> String {
     let view = LiveView {
         live: l,
         uptime: u,
+        bar: &Board::default(),
         more,
     };
     render(live(&p(), &f(), &view))
