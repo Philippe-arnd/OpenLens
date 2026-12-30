@@ -305,27 +305,48 @@ fn no_map() -> Error {
     Error::Invalid("no feature map: declare the features first".to_owned())
 }
 
-/// `features.subtraction`: the subtraction review (#1082, D-176). Takes
-/// the handbook's input.
+/// The input of `features.subtraction`.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct SubtractionInput {
+    /// Project id.
+    pub project: String,
+    /// The environment to review (production when absent).
+    #[serde(default)]
+    pub environment: Option<String>,
+    /// Days of releases the effort is read over, 1 to
+    /// [`crate::subtraction::MAX_EFFORT_DAYS`]
+    /// ([`crate::subtraction::EFFORT_DAYS`] when absent).
+    #[serde(default)]
+    pub days: Option<i64>,
+}
+
+/// `features.subtraction`: the subtraction review (#1082, D-176).
 pub struct Subtraction;
 
 impl Command for Subtraction {
     const NAME: &'static str = "features.subtraction";
     const ACCESS: Access = Access::Read;
-    type Input = HandbookInput;
+    type Input = SubtractionInput;
     type Output = crate::subtraction::Subtraction;
 
     async fn run<H: Host>(
         host: &H,
         _: &Caller,
-        input: HandbookInput,
+        input: SubtractionInput,
     ) -> Result<crate::subtraction::Subtraction, Error> {
+        use crate::subtraction::{EFFORT_DAYS, MAX_EFFORT_DAYS};
         let env = environment(input.environment.as_deref())?;
+        let days = input.days.unwrap_or(EFFORT_DAYS);
+        if !(1..=MAX_EFFORT_DAYS).contains(&days) {
+            return Err(Error::Invalid(format!(
+                "days must be between 1 and {MAX_EFFORT_DAYS}"
+            )));
+        }
         let p = host.project(&input.project).await.ok_or(Error::NotFound)?;
         let Some((map, version)) = host.feature_map(&p.id).await else {
             return Err(no_map());
         };
-        crate::subtraction::read(host, &p.id, &env, &map, version)
+        crate::subtraction::read(host, &p.id, &env, &map, version, days)
             .await
             .map_err(|e| match e {
                 crate::EngineError::InvalidFilter(_) => Error::Invalid(e.to_string()),

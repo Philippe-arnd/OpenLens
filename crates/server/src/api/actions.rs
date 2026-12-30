@@ -784,21 +784,29 @@ async fn handbook(
     answer(features::Handbook::run(&state, &caller, input).await)
 }
 
-/// `GET /api/projects/{id}/subtraction[?env=]`: `features.subtraction`
-/// (#1082, D-176), what each feature costs against what it gives.
+#[derive(Deserialize)]
+struct SubtractionQuery {
+    env: Option<String>,
+    days: Option<i64>,
+}
+
+/// `GET /api/projects/{id}/subtraction[?env=&days=]`:
+/// `features.subtraction` (#1082, D-176), what each feature costs against
+/// what it gives.
 async fn subtraction(
     State(state): State<AppState>,
     headers: HeaderMap,
     Path(id): Path<String>,
-    Query(q): Query<HealthQuery>,
+    Query(q): Query<SubtractionQuery>,
 ) -> Response {
     let p = match open(&state, &headers, &id).await {
         Ok(p) => p,
         Err(r) => return *r,
     };
-    let input = features::HandbookInput {
+    let input = features::SubtractionInput {
         project: p.id,
         environment: q.env,
+        days: q.days,
     };
     let caller = crate::commands::caller(&state, &headers);
     answer(features::Subtraction::run(&state, &caller, input).await)
