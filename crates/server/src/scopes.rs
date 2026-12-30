@@ -245,8 +245,16 @@ pub(crate) fn required(method: &Method, path: &str) -> Scope {
             .strip_prefix("/api/projects/")
             .and_then(|rest| rest.split_once('/'))
             .is_some_and(|(_, tail)| tail == "impact");
+    // The digest by email is the caller's own choice, a viewer's too
+    // (#1446, D-436): it changes nothing for anybody else.
+    let digest_email = matches!(*method, Method::PUT | Method::DELETE)
+        && path
+            .strip_prefix("/api/projects/")
+            .and_then(|rest| rest.split_once('/'))
+            .is_some_and(|(_, tail)| tail == "digest/email");
     let reads = matches!(*method, Method::GET | Method::HEAD)
         || impact
+        || digest_email
         || (*method == Method::POST
             && (path.ends_with("/sql") || path == "/api/feature-map/validate"))
         || board_job

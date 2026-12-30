@@ -33,6 +33,7 @@ mod days;
 pub mod delivery;
 pub mod dependencies;
 pub mod deploys;
+pub mod digest;
 pub mod documents;
 pub mod errors;
 pub mod events;
@@ -309,6 +310,9 @@ pub const REGISTRY: &[Spec] = &[
     spec::<ai_outcomes::Outcomes>(),
     // Account health (#719).
     spec::<accounts::List>(),
+    // The weekly digest by email, for the caller (#1446, D-436).
+    spec::<digest::Subscribe>(),
+    spec::<digest::Unsubscribe>(),
     // Recurring revenue (#1102, D-251).
     spec::<subscriptions::Record>(),
     spec::<subscriptions::Report>(),
@@ -595,10 +599,14 @@ pub trait Host: Sync {
         let _ = project;
         async { Err(Error::Invalid("this host stores no events".to_owned())) }
     }
-    /// Who receives the weekly digest by email (#1113): the handbook says
-    /// which owners do. Nobody by default.
+    /// The addresses that the server's settings send the weekly digest to
+    /// (#1113), for every project. Nobody by default.
     fn digest_to(&self) -> Vec<String> {
         Vec::new()
+    }
+    /// Whether the weekly digest can be emailed (#1446). Not by default.
+    fn digest_mail(&self) -> digest::Mail {
+        digest::Mail::NoServer
     }
     /// Every feature's health for the handbook (#1081, D-174), as the host
     /// keeps it for map `version`; none while it is being read, and the

@@ -43,9 +43,14 @@ async fn an_owner_reads_their_features_first_and_nobody_is_added() {
     let (h, p) = setup();
     store(&h, &sessions(Utc::now() - Duration::days(1), true));
     let (map, v) = h.feature_map(&p.id).await.unwrap();
-    let mut d = openlens_engine::digest(h.query(), &p.id, Some((&map, v)))
-        .await
-        .unwrap();
+    let mut d = openlens_engine::digest(
+        h.query(),
+        &p.id,
+        Some((&map, v)),
+        &openlens_engine::Week::default(),
+    )
+    .await
+    .unwrap();
     add_week(&h, &p.id, &mut d).await;
     let md = openlens_engine::digest_markdown("Shop", "https://x/p/shop", &d);
 

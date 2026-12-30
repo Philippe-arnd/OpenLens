@@ -49,6 +49,7 @@ pub(crate) const PRODUCT_TOOLS: &[&str] = &[
     "delivery",
     "rotate_deploy_hook",
     "digest",
+    "set_digest_email",
     "manage_environments",
     "errors",
     "evidence_compare",

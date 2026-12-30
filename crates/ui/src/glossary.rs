@@ -339,9 +339,12 @@ pub(crate) const COLUMNS: &[(&str, &str)] = &[
         "Held out",
         "Users kept without the nudge (flag off), to compare with.",
     ),
-    ("This week", "The last 7 days."),
-    ("Last week", "The 7 days before."),
-    ("Change", "This week compared with last week, in percent."),
+    ("This week", "The week shown, Monday to Sunday in UTC."),
+    ("Week before", "The 7 days before the week shown."),
+    (
+        "Change",
+        "This week compared with the week before, in percent.",
+    ),
     (
         "Sessions with errors",
         "Share of these sessions with at least one captured error.",

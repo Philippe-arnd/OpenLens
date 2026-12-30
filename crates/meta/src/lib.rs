@@ -91,6 +91,7 @@ pub use identity::{Identified, IdentityTables, PersonIdentity};
 pub use projects::{Seen, plan_at};
 /// Deploys reported by the deploy hook, and its secret (#504).
 pub mod deploys;
+mod digest_readers;
 /// Job check-ins: cron and background jobs and their last runs (#609).
 pub mod jobs;
 /// Planned maintenance windows (#563, D-076).

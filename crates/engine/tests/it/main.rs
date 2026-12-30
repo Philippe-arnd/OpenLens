@@ -53,6 +53,7 @@ mod decisions_inbox;
 mod default_period;
 mod dependencies;
 mod digest_map_change;
+mod digest_weeks;
 mod environment_list;
 mod errors_context;
 mod errors_list;
