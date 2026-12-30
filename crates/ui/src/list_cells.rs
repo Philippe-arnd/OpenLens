@@ -97,19 +97,10 @@ impl From<&PagePeriod> for Days {
     }
 }
 
-/// The days a page reads and, when they end yesterday, the way to today.
-/// `href` is the address of the page with other filters.
-pub(crate) fn days_line(href: impl Fn(&Filters) -> String, f: &Filters, days: &Days) -> Markup {
-    let today = days.today.map(|d| {
-        href(&Filters {
-            window: openlens_engine::Window::Range { from: d, to: d },
-            ..f.clone()
-        })
-    });
-    html! {
-        (crate::days_read(&days.from, &days.to)) "."
-        @if let Some(href) = today { " " a href=(href) { "See today" } }
-    }
+/// The days a page reads. Today, when they end just before it, is one tap
+/// away in the menu of the period.
+pub(crate) fn days_line(days: &Days) -> Markup {
+    html! { (crate::days_read(&days.from, &days.to)) "." }
 }
 
 /// A part of a page folded under its list.

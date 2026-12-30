@@ -129,14 +129,14 @@ pub fn churn(
             (page_head(&PageHead {
                 title: "Churn",
                 about: Some(html! {
-                    "A person has left after " (c.window) " days without activity. The feature map sets this delay (" code { "churn_after_days" } "). Only people who are logged in count."
+                    "A person has left after " (c.window) " days without activity. The feature map sets this delay (" code { "churn_after_days" } "): " a href={ "/p/" (pid) "/map" } { "open the map" } ". Only people who are logged in count."
                     @if let Some(s) = c.suggested.filter(|s| *s != c.window) {
                         " 9 gaps out of 10 between your users' active days last " strong { (s) " days" } " at most, over " (compact(c.suggested_from)) (if c.suggested_from == 1 { " gap" } else { " gaps" }) ". To follow them, set " code { "churn_after_days: " (s) } "."
                     }
                 }),
                 line: html! {
                     strong { (compact(left)) } " of " (compact(of)) (if of == 1 { " person" } else { " people" }) " left: "
-                    (c.window) " days without activity. " a href={ "/p/" (pid) "/map" } { "Where this delay is set" }
+                    (c.window) " days without activity."
                 },
                 actions: html! {},
             }))

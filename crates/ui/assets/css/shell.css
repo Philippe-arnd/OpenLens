@@ -52,7 +52,7 @@
   #main > .subnav { grid-row: 4; margin-bottom: 20px; }
   #main > .population { grid-row: 5; margin: 0 0 12px; }
   @media (max-width: 640px) {
-    #main { width: calc(100% - 20px); }
+    #main { width: calc(100% - 32px); }
     #main { padding-top: 14px; }
     #main:has(> .page-tools) > .heading { grid-column: 1 / -1; margin-bottom: 12px; }
     #main > .page-tools { grid-area: 3 / 1 / auto / -1; display: flex; align-items: center; gap: 8px; margin-bottom: 14px; }
@@ -62,7 +62,7 @@
   /* Top bar of a phone: sticky, translucent. */
   .topbar { position: sticky; top: 0; z-index: 3; border-bottom: 1px solid var(--line);
     background: color-mix(in oklab, var(--bg) 88%, transparent); -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px); }
-  .topbar .bar { display: flex; align-items: center; gap: 4px; width: calc(100% - 20px); min-height: 55px; margin-inline: auto; font-size: var(--step-0); }
+  .topbar .bar { display: flex; align-items: center; gap: 4px; width: calc(100% - 14px); min-height: 55px; margin-inline: auto; font-size: var(--step-0); }
 
   /* Section tabs, under the title: an underline on the current one. */
   .subnav { border-bottom: 1px solid var(--line); }
@@ -84,11 +84,12 @@
   .bar-btn .icon { width: 20px; height: 20px; }
   .logo-btn .blob { width: 26px; height: 26px; }
   .short-title, .env-badge { display: block; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
-  .env-badge { flex: none; padding: 2px 8px; border-radius: var(--r-pill); background: var(--line-2); font: 12px var(--mono); }
+  .env-badge { flex: 0 1 auto; display: inline-flex; align-items: center; gap: 6px; min-height: 44px; padding: 0 12px; border: 1px solid var(--line); border-radius: var(--r-s); background: var(--surface); color: var(--ink); font-size: var(--step-0); font-weight: 500; }
+  .env-badge > span:not(.sr-only) { overflow: hidden; text-overflow: ellipsis; } .env-badge .icon { color: var(--muted); }
   :is(.drawer, .sheet, .palette)::backdrop { background: #0005; }
   @media (min-width: 641px) { .topbar, #main > .page-tools > :is(.env-badge, .filters-btn) { display: none; } }
   @media (max-width: 640px) {
-    .side { display: none; }
+    .side { display: none; } #main > .page-tools > .filters-btn { min-height: 44px; }
     .page-tools > .context:not(.env-only) { display: none; }
     /* Table rows stack (B3): the name, one number, one signal. */
     table.stacked thead, .stacked [data-more] { display: none; }

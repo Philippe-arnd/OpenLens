@@ -6,7 +6,8 @@
   .table-card .table-head h2 { margin: 0; }
   .table-card .table-head a { font-size: 13px; }
   .table-card .scroll { overflow-x: auto; }
-  .table-card thead th { position: sticky; top: 0; z-index: 1; background: var(--surface); padding-top: 14px; }
+  .table-card thead th { position: sticky; top: 0; z-index: 1; background: var(--raised); padding-block: 10px; border-bottom: 1px solid var(--line); }
+  .table-card tbody tr:first-child :is(td, th) { border-top: 0; }
   .table-card td, .table-card tbody th { padding-block: 10px; border-bottom: 0; border-top: 1px solid var(--line-2); vertical-align: top; }
   .table-card td:first-child, .table-card th:first-child { padding-left: 20px; }
   .table-card td:last-child, .table-card th:last-child { padding-right: 20px; }
@@ -24,6 +25,8 @@
      readable width. */
   td.path { min-width: 12ch; }
   .ev-view { --tone: var(--info); } .ev-click { --tone: var(--accent); } .ev-error { --tone: var(--bad); }
+  .ev-custom { --tone: light-dark(oklch(48% .09 195), oklch(78% .1 195)); } .ev-feature { --tone: light-dark(oklch(50% .13 310), oklch(78% .11 310)); }
+  .ev-form { --tone: light-dark(oklch(48% .1 75), oklch(80% .11 85)); } .ev-survey { --tone: light-dark(oklch(50% .15 350), oklch(78% .11 350)); }
   .ev-vital { --tone: var(--good); } .ev-identify { --tone: var(--warn); } .ev-other { --tone: var(--ink-2); }
   .path { font-family: var(--mono); font-size: 12.5px; color: var(--ink-2); overflow-wrap: anywhere; }
   .pager { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 14px 20px;

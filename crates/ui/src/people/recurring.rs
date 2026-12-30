@@ -126,7 +126,10 @@ fn what_moved(c: &InCurrency) -> Markup {
     let mut low = x.start.min(x.end);
     let mut moves: Vec<(&str, f64, f64, String)> = Vec::new();
     for (name, by) in changes.into_iter().filter(|c| c.1 != 0.0) {
-        moves.push((name, at, at + by, signed(by, "?")));
+        // A whole amount without its cents: the texts are side by side.
+        let text = signed(by, "?");
+        let text = text.strip_suffix(".00").map_or(text.clone(), str::to_owned);
+        moves.push((name, at, at + by, text));
         at += by;
         low = low.min(at);
     }

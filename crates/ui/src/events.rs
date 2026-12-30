@@ -8,7 +8,7 @@ use crate::list_cells::{Column, Days, count_of, days_line, fold, names, said_cel
 use crate::measure::day_words;
 use crate::page_head::{PageHead, days_read, page_head};
 use crate::rows::{ListLine, filter_pill, list_line, show_more};
-use crate::tables::{day_and_time, feature_cell, user_cell};
+use crate::tables::{day_and_time, ev_pill, feature_cell, user_cell};
 use openlens_engine::events_summary::{EventDay, EventsSummary};
 use openlens_engine::tracking::Declared;
 use openlens_engine::{EventQuery, LatestRelease};
@@ -256,7 +256,7 @@ fn event_line(pid: &str, r: &EventRow, tz: &str, today: Option<chrono::NaiveDate
         id: None,
         cells: html! {
             span.ll-title { time datetime=(day) { (when) } }
-            (said_cell(EVENT, html! { code { (r.event) } }))
+            (said_cell(EVENT, ev_pill(&r.event)))
             (said_cell(PERSON, html! { strong { (r.distinct_id) } }))
             (said_cell(PAGE, html! { @match &r.path { Some(p) => code { (p) }, None => span.muted { "None" } } }))
             (said_cell(BROWSER, html! { @match &r.browser { Some(b) => span.muted { (b) }, None => span.muted { "Not known" } } }))
@@ -360,7 +360,7 @@ pub fn events(p: &ProjectInfo<'_>, b: &Board, f: &Filters, v: &EventsView<'_>) -
             }),
             line: html! {
                 @if let Curve::Read(s) = &v.curve {
-                    (days_line(|f| crate::explore::filtered_href(p.id, "/events", f, &kept), f, &s.read)) " "
+                    (days_line(&s.read)) " "
                 }
                 "Times in " (f.tz) "."
             },
@@ -390,7 +390,7 @@ fn declared_table(pid: &str, declared: &[Declared], tz: &str) -> Markup {
                 tbody {
                     @for d in declared {
                         tr {
-                            td { a href={ "/p/" (pid) "/events?event=" (url_enc(&d.name)) } { code { (d.name) } } }
+                            td { a href={ "/p/" (pid) "/events?event=" (url_enc(&d.name)) } { (ev_pill(&d.name)) } }
                             td { a href={ "/p/" (pid) "/features/" (url_enc(&d.feature)) } { (d.feature) } }
                             td {
                                 @for (i, prop) in d.props.iter().enumerate() {
@@ -550,6 +550,8 @@ mod tests {
         let rows = [row("2025-11-26 08:00:00")];
         let html = page(&q, &rows, Some("/p/d/events?next"), Curve::Unread);
         assert!(html.contains("26 November 2025, 08:00") && html.contains("Safari"));
+        // The event has the icon and the colour of its family.
+        assert!(html.contains("class=\"ev ev-error\"") && html.contains("Errors: "));
         for link in [
             "href=\"/p/d/people/u%201\"",
             "href=\"/p/d/features/billing\"",

@@ -411,6 +411,8 @@ impl Bar<'_> {
             ul.period-links {
                 (link(&Window::DEFAULT_PAGE, "Last 28 days"))
                 (link(&Window::Whole { days: 7 }, "Last 7 days"))
+                // The periods of whole days end yesterday.
+                @if let Some(d) = crate::events::today_in(&f.tz) { (link(&Window::Range { from: d, to: d }, "Today")) }
                 @for r in releases {
                     (link(&Window::Since { release: r.to_owned() }, &format!("Since {r}")))
                 }
@@ -532,7 +534,7 @@ impl Bar<'_> {
             keep.extend(window_pairs(&f.window));
         }
         html! {
-            span.env-badge title="Environment" { span.sr-only { "Environment: " } (f.environment) }
+            button.env-badge type="button" popovertarget="ctx-sheet" aria-haspopup="dialog" { span.sr-only { "Environment: " } span { (f.environment) } (icon("chev")) }
             button.filters-btn type="button" popovertarget="ctx-sheet" aria-haspopup="dialog" {
                 (icon("funnel")) "Filters" @if changed > 0 { " · " (changed) }
             }

@@ -8,6 +8,6 @@
   .acq-ring { flex: 0 0 130px; } .acq-back { flex: 0 0 90px; text-align: right; }
   @media (max-width: 640px) {
     :is(.acq-steps, .p-facts) { grid-template-columns: repeat(2, minmax(0, 1fr)); } :is(.acq-steps, .p-facts) > :nth-child(3) { padding-left: 0; border-left: 0; } .p-facts strong { font-size: var(--step-3); }
-    .acq-n { flex: 1 0 100%; } .acq-n strong { flex: none; } .acq-ring, .acq-back { flex: 1 1 40%; text-align: left; }
+    .acq-n { flex: 1 0 100%; } .acq-n strong { flex: none; } .acq-ring, .acq-back { display: flex; align-items: center; gap: 6px; flex: 0 1 auto; text-align: left; white-space: nowrap; }
   }
 }

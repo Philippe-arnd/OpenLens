@@ -194,7 +194,12 @@ fn the_heatmap_says_in_a_list_what_its_sketch_draws() {
     assert!(sketch.contains("most on Buy, Save &lt;now&gt;, Help"));
     assert!(sketch.contains(">Buy</text>") && !sketch.contains("now&gt;</text>"));
     assert_eq!(sketch.matches("class=\"box\"").count(), 2);
-    assert_eq!(sketch.matches("<circle").count(), 2);
+    // Two places with clicks, and the ring of the one with rage clicks.
+    assert_eq!(sketch.matches("<circle").count(), 3);
+    assert_eq!(sketch.matches("dot rage").count(), 1);
+    // Every page can be picked, the one drawn first in view.
+    let pick = part(&html, "<select name=\"path\"", "</select>");
+    assert!(pick.contains("value=\"/pricing\" selected") && pick.contains("value=\"/docs\""));
     // The button needs a recorded visit; one line says so without any.
     assert!(html.contains("no-replay") && !html.contains("See it on the real page"));
     let over = Some("/p/d/heatmap/overlay?x");
@@ -206,6 +211,37 @@ fn the_heatmap_says_in_a_list_what_its_sketch_draws() {
     assert_eq!(views.matches("aria-current").count(), 1);
     assert_eq!(heatmap_mode(Some("rage")), "rage");
     assert_eq!(heatmap_mode(Some("nothing")), "clicks");
+}
+
+/// One click at the foot of a very long page does not flatten the sketch, and
+/// is said beside it.
+#[test]
+fn a_click_alone_far_down_does_not_flatten_the_sketch() {
+    let elements = [clicked("Buy", 9, 0, 100)];
+    let show = |cells: Vec<(i64, i64, i64, i64)>| {
+        let map = ClickMap {
+            clicks: cells.iter().map(|c| c.2).sum(),
+            cells,
+            ..clicks_of_pricing()
+        };
+        let read = HeatmapRead {
+            map: &map,
+            elements: &elements,
+            scroll: None,
+            dead: None,
+            days: ("2020-12-01", "2020-12-28"),
+        };
+        let f = Filters::default();
+        heat(("/pricing", "clicks"), Some(Ok(read)), None, &f)
+    };
+    let sketch = |html: &str| part(html, "<svg class=\"heatmap\"", "</svg>").to_owned();
+    let (alone, usual) = (
+        show(vec![(25, 4, 199, 0), (25, 2000, 1, 0)]),
+        show(vec![(25, 4, 199, 0)]),
+    );
+    assert_eq!(sketch(&alone), sketch(&usual));
+    assert!(alone.contains("1 of them is further down the page"));
+    assert!(!usual.contains("further down"));
 }
 
 /// The clicks without effect are dark, not the red of an error; the view
