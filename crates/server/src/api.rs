@@ -65,6 +65,10 @@ pub(crate) fn routes() -> Router<AppState> {
             get(get_map).put(put_map),
         )
         .route(
+            "/api/projects/{project}/feature-map/churn-window",
+            axum::routing::put(put_churn_window),
+        )
+        .route(
             "/api/projects/{project}/feature-map/health",
             get(crate::features::api_health),
         )

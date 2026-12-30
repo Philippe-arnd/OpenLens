@@ -863,6 +863,19 @@ pub(super) enum FeaturesCmd {
         #[arg(long, short)]
         message: Option<String>,
     },
+    /// Change one value of the pushed map: the days without use after which
+    /// a person counts as gone. Write the same value in the file, or its
+    /// next push puts the old one back.
+    ChurnWindow {
+        /// Days, 1 to 365.
+        days: u32,
+        /// The version you read: refused when there is a newer one.
+        #[arg(long)]
+        seen: Option<i64>,
+        /// Project id.
+        #[arg(long, default_value = "default")]
+        project: String,
+    },
     /// One feature in depth: definition, health, numbers by role, top
     /// pages, adoption ladder (JSON).
     Context {

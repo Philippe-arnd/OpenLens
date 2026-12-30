@@ -192,6 +192,8 @@ const TOOL_OF: &[(&str, &str)] = &[
     ("features.subtraction", "subtraction_review"),
     // The change brief (#1088).
     ("features.brief", "change_brief"),
+    // One value of the map (D-420).
+    ("features.set_churn_window", "set_churn_window"),
     // What the data allow to say (#1095).
     ("evidence.compare", "evidence_compare"),
     ("evidence.chart", "evidence_chart"),

@@ -42,6 +42,7 @@ pub(crate) const PRODUCT_TOOLS: &[&str] = &[
     "change_brief",
     "change_impact",
     "churn",
+    "set_churn_window",
     "delete_goal",
     "delete_objective",
     "delivery",

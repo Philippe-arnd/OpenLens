@@ -34,6 +34,7 @@ mod board_cache;
 mod board_jobs;
 mod change_trail;
 mod check_ins;
+mod churn_window;
 mod decisions_inbox;
 mod digest_mail;
 mod environments;
