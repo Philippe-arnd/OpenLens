@@ -392,7 +392,7 @@ async fn page_at(
         None
     };
     let a = match alerts::GetSettings::run(&state, &Caller::default(), project_input(&p.id)).await {
-        Ok(a) => a,
+        Ok(a) => a.settings,
         Err(e) => {
             let title = "The settings could not be read now";
             let page = (StatusCode::SERVICE_UNAVAILABLE, title);

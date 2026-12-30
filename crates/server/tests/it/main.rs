@@ -22,6 +22,7 @@ mod agents;
 mod ai_outcomes;
 mod ai_settings;
 mod alert_channels;
+mod alert_email;
 mod alert_rules;
 mod allowlist;
 mod announcements;

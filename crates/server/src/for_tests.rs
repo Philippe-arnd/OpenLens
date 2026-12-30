@@ -26,6 +26,27 @@ pub async fn digest_for_tests(
     Box::pin(digest::send_week(state, &mail, now)).await;
 }
 
+/// Email a test alert about `project` to `to` through the mail server at
+/// `url`, as an alert does (tests): why it was not sent.
+#[doc(hidden)]
+pub async fn alert_email_for_tests(
+    state: &AppState,
+    url: &str,
+    to: &[String],
+    project: &str,
+) -> Result<(), String> {
+    let msg = openlens_engine::commands::alert_channels::Message {
+        project: project.to_owned(),
+        title: "Test".to_owned(),
+        body: "Test".to_owned(),
+        rule: "test".to_owned(),
+        resolved: false,
+        pass: openlens_engine::commands::alert_channels::Pass::default(),
+    };
+    let from = to.first().cloned().unwrap_or_default();
+    alerts::send_email(state, url, &from, to, &msg).await
+}
+
 /// Run the start-up step of #1143 now (tests): whether it is done.
 #[doc(hidden)]
 pub async fn stop_judged_alerts(state: &AppState) -> bool {
