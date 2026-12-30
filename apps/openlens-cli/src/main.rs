@@ -22,6 +22,7 @@ mod alert_rules;
 mod brief;
 mod client;
 mod commands;
+mod errors;
 mod evidence;
 mod export;
 mod findings;
@@ -36,6 +37,7 @@ mod learnings;
 mod maintenance;
 mod orders;
 mod pages;
+mod people;
 mod recurring;
 mod release;
 mod session_digest;
@@ -165,6 +167,23 @@ fn run(cli: Cli) -> Result<bool, String> {
             Ok(status == 200)
         }
         Command::Features {
+            action:
+                FeaturesCmd::ChurnWindow {
+                    days,
+                    seen,
+                    project,
+                },
+        } => {
+            let path = format!(
+                "/api/projects/{}/feature-map/churn-window",
+                query_value(project)
+            );
+            let body = json!({ "days": days, "seen": seen });
+            let (status, v) = client()?.call("PUT", &path, Some(Body::Json(body)))?;
+            out(&v);
+            Ok(status == 200)
+        }
+        Command::Features {
             action: FeaturesCmd::Context { key, project },
         } => {
             let (status, v) = client()?.call(
@@ -204,8 +223,10 @@ fn run(cli: Cli) -> Result<bool, String> {
         Command::AgentVisitors(args) => agent_visitors::run(&client()?, args),
         Command::Brief(args) => brief::run(&client()?, args),
         Command::Evidence { action } => evidence::run(&client()?, action),
+        Command::Errors(args) => errors::run(&client()?, args),
         Command::Rhythm(args) => usage::rhythm(&client()?, args),
         Command::UseShape(args) => usage::shape(&client()?, args),
+        Command::People(args) => people::run(&client()?, args),
         Command::Impact(args) => impact::run(&client()?, args),
         Command::Journeys(args) => journeys::run(&client()?, args),
         Command::KpiReport {
@@ -405,6 +426,12 @@ fn run(cli: Cli) -> Result<bool, String> {
             *limit,
         ),
         Command::RecurringRevenue(args) => recurring::run(&client()?, args),
+        Command::Arrivals { project } => {
+            let path = format!("/api/projects/{}/setup/arrivals", query_value(project));
+            let (status, v) = client()?.call("GET", &path, None)?;
+            out(&v);
+            Ok(status == 200)
+        }
         Command::Status { project } => {
             let (status, v) = client()?.call(
                 "GET",

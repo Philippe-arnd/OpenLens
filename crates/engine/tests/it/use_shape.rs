@@ -101,6 +101,35 @@ async fn the_curve_shows_the_core_and_the_accounting_adds_up() {
     assert!(r.accounts.is_none() && !r.notes.is_empty(), "{r:?}");
 }
 
+/// Twelve weeks are given, and each one adds up to its change, whoever came
+/// and left in between.
+#[tokio::test]
+async fn the_change_of_each_of_the_twelve_weeks_adds_up() {
+    let mut evs = Vec::new();
+    // Somebody new each week, who comes every so many weeks from then on.
+    for start in 0..13_i64 {
+        for every in 1..=3 {
+            let days: Vec<i64> = (0..=start)
+                .filter(|ago| (start - ago) % every == 0)
+                .map(|ago| 7 * ago + 3)
+                .collect();
+            evs.extend(on(&format!("p-{start}-{every}"), &days, "tasks", None));
+        }
+    }
+    let (_dir, q) = store(&evs);
+    let s = shape(&q, WEEK).await.unwrap();
+    assert_eq!(s.growth.len(), 12);
+    for (g, next) in s.growth.iter().zip(s.growth.iter().skip(1)) {
+        assert_eq!(g.active, next.before);
+        assert!(g.to < next.from);
+    }
+    for g in &s.growth {
+        assert_eq!(g.new + g.back - g.left, g.active - g.before, "{g:?}");
+        assert_eq!(g.new, 3, "{g:?}");
+    }
+    assert!(s.growth.iter().any(|g| g.back > 0 && g.left > 0));
+}
+
 /// #1227: the curves per role come with the one of everyone, and those per
 /// feature with the rhythm of each feature, which the page shows beside them
 /// (D-328).

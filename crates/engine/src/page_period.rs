@@ -219,6 +219,17 @@ impl PagePeriod {
         self.current
     }
 
+    /// Its first and its last day, and today, in the reader's zone.
+    pub(crate) fn dates(&self) -> (NaiveDate, NaiveDate, NaiveDate) {
+        let (first, last) = days_of(self.current, self.zone, self.now);
+        (first, last, self.now.with_timezone(&self.zone).date_naive())
+    }
+
+    /// When the day `d` of the reader's zone starts.
+    pub(crate) fn start_of(&self, d: NaiveDate) -> DateTime<Utc> {
+        start_of(self.zone, d)
+    }
+
     /// What the period chip of the filter bar shows.
     #[must_use]
     pub fn window(&self) -> BoardWindow {
