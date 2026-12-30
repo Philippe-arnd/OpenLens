@@ -75,6 +75,9 @@ pub(crate) struct Notice {
     relabel: Option<String>,
     #[serde(default)]
     days: Option<String>,
+    /// *Environments*: how many past events a rule just moved (#1422).
+    #[serde(default)]
+    moved: Option<u64>,
     /// *Environments*: the allow-list a preview counts (#485).
     #[serde(default)]
     allow: Option<String>,
@@ -345,6 +348,7 @@ async fn page_at(
         let now = chrono::Utc::now() - chrono::Duration::days(1);
         now.format("%Y-%m-%d").to_string()
     };
+    let moved = nq.moved.map(environments_form::moved_words);
     let notice = match nq.done.as_deref() {
         Some("saved") => Some("Saved."),
         Some("icon") => Some("OpenLens looks for the icon again. Reload the page in a moment."),
@@ -355,13 +359,13 @@ async fn page_at(
             Some("Project created. Now connect the app: give the text below to your coding agent.")
         }
         Some("alerts") => Some("Alert settings saved."),
-        Some("environments") => {
-            Some("Saved. Rules and aliases apply to events received from now on.")
-        }
+        Some("environments") => Some("Saved. It applies to the events received from now on."),
         Some("relabelled") => Some(
-            "Saved, and the past events re-classified. Boards follow at once; closed days are rolled up again within minutes.",
+            moved
+                .as_deref()
+                .unwrap_or("Saved, and the events already sent moved too."),
         ),
-        Some("allow") => Some("Allowed hosts saved."),
+        Some("allow") => Some("Allowed addresses saved."),
         Some("status") => Some("Status page saved."),
         Some("test") => Some("The test was sent: check every channel."),
         Some("test-none") => {
@@ -371,7 +375,7 @@ async fn page_at(
         None => None,
     };
     let env_tab = tab == openlens_ui::SettingsTab::Environments;
-    let (environments, allow) = if env_tab {
+    let (environments, env_states, allow) = if env_tab {
         let pe = match crate::environments::read(&state, &p.id) {
             Ok(pe) => pe,
             Err(e) => return unread(&e),
@@ -381,9 +385,10 @@ async fn page_at(
         }
         let e = openlens_engine::environments::environments(&state.query, &p.id, &pe.rules);
         let allow = crate::allowlist::report(&state, &p.id, &pe.rules.allow);
-        (e.await.ok(), Some(allow))
+        let states = environments_form::states(&state, &p.id, &pe.rules).await;
+        (e.await.ok(), states, Some(allow))
     } else {
-        (None, None)
+        (None, Vec::new(), None)
     };
     let allow_preview = match nq.allow.as_deref() {
         Some(hosts) if viewer.can_wire() && env_tab => {
@@ -475,6 +480,7 @@ async fn page_at(
                 once: &once,
                 releases: &releases,
                 environments,
+                env_states,
                 relabel,
                 allow,
                 allow_preview,

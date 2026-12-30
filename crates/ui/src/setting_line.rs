@@ -135,6 +135,26 @@ fn open_line(of: LinesOf<'_>, l: &Line<'_>, form: &LineForm<'_>) -> Markup {
     }
 }
 
+/// A closed line that leads to its content (`?edit=<key>`) instead of a
+/// form of its own.
+pub(crate) fn closed(page: &str, key: &str, label: &str, value: Markup, action: &str) -> Markup {
+    setting_row(&SettingRow {
+        label,
+        value,
+        note: "",
+        action: html! {
+            a.btn.ghost.sm href=(edit_href(page, key)) { (action) span.sr-only { ": " (label) } }
+        },
+    })
+}
+
+/// An open line with any content: a preview, then its confirmation.
+pub(crate) fn opened(key: &str, label: &str, content: Markup) -> Markup {
+    html! {
+        div.srow.srow-open id={ "line-" (key) } { dt { (label) } dd { (content) } }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used)]

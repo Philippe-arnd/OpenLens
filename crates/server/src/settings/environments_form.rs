@@ -62,6 +62,11 @@ impl EnvironmentForm {
         }
     }
 
+    /// The page to return to, with how many past events moved.
+    fn moved_url(&self, id: &str, events: usize) -> String {
+        format!("{}&moved={events}", self.done_url(id, "relabelled"))
+    }
+
     /// The change this form asks for, and what the audit log records.
     fn change(&self) -> Option<(crate::environments::RuleChange, String)> {
         use crate::environments::{MonitorChange, RuleChange};
@@ -128,6 +133,38 @@ impl EnvironmentForm {
     }
 }
 
+/// What the page says after past events moved (#1422).
+pub(super) fn moved_words(n: u64) -> String {
+    let events = match n {
+        1 => "1 event already sent moved too".to_owned(),
+        n => format!("{n} events already sent moved too"),
+    };
+    format!("Saved, and {events}. Past days are counted again within a few minutes.")
+}
+
+/// Whether production and each environment checked answer now (#1422).
+/// Without them the page says that nothing is checked, and logs why.
+pub(super) async fn states(
+    state: &AppState,
+    project: &str,
+    rules: &openlens_engine::environments::Rules,
+) -> Vec<openlens_engine::commands::status_page::EnvironmentState> {
+    let (meta, id, rules) = (state.meta.clone(), project.to_owned(), rules.clone());
+    let read = tokio::task::spawn_blocking(move || {
+        let now = chrono::Utc::now();
+        openlens_engine::commands::status_page::environment_states(&meta, &id, &rules, &[], now)
+    })
+    .await;
+    match read {
+        Ok(Ok(all)) => all,
+        Ok(Err(e)) => {
+            tracing::warn!(project, ?e, "the state of the environments was not read");
+            Vec::new()
+        }
+        Err(_) => Vec::new(),
+    }
+}
+
 /// An environment picker's value (#799): the chosen name, or the free
 /// field when *Other…* (`""`) is chosen.
 fn pick(chosen: &str, other: &str) -> String {
@@ -164,8 +201,7 @@ pub(crate) async fn environments(
         return match done {
             Ok(Ok(r)) => {
                 crate::environments::audit_relabel(&state, &headers, &id, &r);
-                Redirect::to(&format!("/p/{id}/settings/environments?done=relabelled"))
-                    .into_response()
+                Redirect::to(&f.moved_url(&id, r.events)).into_response()
             }
             Ok(Err((_, msg))) => oops(&msg),
             Err(_) => oops("The events could not be re-labelled."),
@@ -215,7 +251,7 @@ pub(crate) async fn environments(
             match relabelled {
                 Some(Ok(r)) if r.events > 0 => {
                     crate::environments::audit_relabel(&state, &headers, &id, &r);
-                    Redirect::to(&f.done_url(&id, "relabelled")).into_response()
+                    Redirect::to(&f.moved_url(&id, r.events)).into_response()
                 }
                 Some(Err(msg)) => oops(&format!(
                     "The rule is saved, but its past events could not be re-classified: {msg}"

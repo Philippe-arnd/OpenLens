@@ -148,6 +148,7 @@ pub(crate) fn view(tab: SettingsTab) -> SettingsView<'static> {
             hidden: vec![],
             monitors: vec![],
         }),
+        env_states: vec![],
         relabel: None,
         allow: None,
         allow_preview: None,

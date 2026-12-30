@@ -110,6 +110,8 @@ pub struct SettingsView<'a> {
     pub releases: &'a [String],
     /// Hosts and rules, read only for the *Environments* tab (#410).
     pub environments: Option<openlens_engine::environments::Environments>,
+    /// Whether each environment answers now, on the same tab (#1422).
+    pub env_states: Vec<openlens_engine::commands::status_page::EnvironmentState>,
     /// The dry run of a re-labelling, or why it was refused (#484).
     pub relabel: Option<Result<openlens_engine::environments::Relabelled, String>>,
     /// The host allow-list and what it dropped (#485).

@@ -89,6 +89,7 @@ mod routes;
 mod searches;
 mod sessions;
 mod settings_alerts;
+mod settings_environments;
 mod settings_forms;
 mod settings_general;
 mod settings_sharing;
@@ -317,6 +318,22 @@ async fn invite(h: &Harness, body: serde_json::Value) -> String {
 }
 
 async fn post_form(h: &Harness, uri: &str, cookie: &str, body: &str) -> StatusCode {
+    post_form_answer(h, uri, cookie, body).await.status()
+}
+
+/// Where a form that was accepted leads.
+async fn post_form_location(h: &Harness, uri: &str, cookie: &str, body: &str) -> String {
+    let r = post_form_answer(h, uri, cookie, body).await;
+    assert_eq!(r.status(), StatusCode::SEE_OTHER, "{body}");
+    r.headers()["location"].to_str().unwrap().to_owned()
+}
+
+async fn post_form_answer(
+    h: &Harness,
+    uri: &str,
+    cookie: &str,
+    body: &str,
+) -> axum::response::Response {
     router(h.state.clone())
         .oneshot(
             Request::post(uri)
@@ -328,21 +345,10 @@ async fn post_form(h: &Harness, uri: &str, cookie: &str, body: &str) -> StatusCo
         )
         .await
         .unwrap()
-        .status()
 }
 
 async fn post_form_body(h: &Harness, uri: &str, cookie: &str, body: &str) -> (StatusCode, String) {
-    let r = router(h.state.clone())
-        .oneshot(
-            Request::post(uri)
-                .header("cookie", cookie)
-                .header("origin", "http://localhost:8686")
-                .header("content-type", "application/x-www-form-urlencoded")
-                .body(Body::from(body.to_owned()))
-                .unwrap(),
-        )
-        .await
-        .unwrap();
+    let r = post_form_answer(h, uri, cookie, body).await;
     let s = r.status();
     (s, body_text(r).await)
 }
