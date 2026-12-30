@@ -91,3 +91,35 @@ async fn the_curve_and_the_errors_fail_apart() {
     let r = get(&h, "/api/projects/default/errors", None, true).await;
     assert_eq!(r.status(), StatusCode::BAD_REQUEST);
 }
+
+/// The failed requests are folded, with their count in sight, and nothing of
+/// them is lost (#1344).
+#[tokio::test]
+async fn the_requests_that_failed_are_folded_with_their_counts() {
+    let h = harness();
+    let cookie = with_errors(&h).await;
+    let failed = |user: &str, hidden: bool| {
+        let mut e = event("$request_failed", user, 1, "v2", "");
+        e["properties"] = serde_json::json!({
+            "$path": "/api/pay", "$method": "GET", "$status": 0, "$hidden": hidden,
+        });
+        e
+    };
+    let batch = [failed("ann", false), failed("bob", true)];
+    let body = serde_json::json!({ "key": h.key, "batch": batch }).to_string();
+    let (status, v) = post(&h, "/capture", body.into_bytes(), false).await;
+    assert_eq!(status, StatusCode::OK, "{v}");
+    openlens_server::flush_now(&h.state).unwrap();
+
+    let html = page(&h, "", &cookie).await;
+    let folded = html.split("Requests that failed").nth(1).unwrap();
+    let (summary, inside) = folded.split_once("</summary>").unwrap();
+    assert!(summary.contains("1 in the browser"), "{summary}");
+    assert!(
+        inside.contains("1 more interrupted by the visitor"),
+        "{inside}"
+    );
+    // Those of the browser are not on the page of the server's errors.
+    let html = page(&h, "?origin=server", &cookie).await;
+    assert!(!html.contains("interrupted by the visitor"));
+}

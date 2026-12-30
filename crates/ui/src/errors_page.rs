@@ -442,15 +442,37 @@ fn linked_sessions(pid: &str, g: &openlens_engine::ErrorGroup) -> Markup {
     }
 }
 
-/// What is about errors and is not one: the browser's failed requests, the
-/// server's routes, the services it calls.
+/// What is about errors and is not one (#1344), folded: the browser's failed
+/// requests, the server's routes, the services it calls. The summary has the
+/// counts, so nobody has to open it to know whether there is something.
 fn beside(p: &ProjectInfo<'_>, f: &Filters, v: &ErrorsView<'_>) -> Markup {
     let failed = v.list.failed_requests.as_ref();
-    let failed = failed.filter(|r| v.list.origin != Origin::Server && r.failed + r.interrupted > 0);
+    let failed = failed.filter(|_| v.list.origin != Origin::Server);
+    let routes = v.routes.filter(|r| !r.routes.is_empty());
+    let services = v.dependencies.filter(|d| !d.hosts.is_empty());
+    let mut said = Vec::new();
+    if let Some(r) = failed {
+        said.push(format!("{} in the browser", compact(r.failed)));
+    }
+    if let Some(r) = routes {
+        said.push(format!("{} answered 5xx by the server", compact(r.errors)));
+    }
+    if let Some(d) = services {
+        said.push(format!("{} to other services", compact(d.errors)));
+    }
+    if said.is_empty() && v.dependencies.is_none() {
+        return html! {};
+    }
     html! {
-        @if let Some(r) = failed { (failed_requests(r, &f.tz)) }
-        @if let Some(r) = v.routes.filter(|r| !r.routes.is_empty()) { (server_routes(p.id, r)) }
-        @if let Some(d) = v.dependencies { (crate::dependencies_table::dependencies(d)) }
+        details.card.err-beside aria-labelledby="err-beside" {
+            summary {
+                h2 id="err-beside" { "Requests that failed" }
+                span.muted.small { (if said.is_empty() { "None measured".to_owned() } else { said.join(", ") }) }
+            }
+            @if let Some(r) = failed.filter(|r| r.failed + r.interrupted > 0) { (failed_requests(r, &f.tz)) }
+            @if let Some(r) = routes { (server_routes(p.id, r)) }
+            @if let Some(d) = v.dependencies { (crate::dependencies_table::dependencies(d)) }
+        }
     }
 }
 
@@ -460,21 +482,22 @@ fn beside(p: &ProjectInfo<'_>, f: &Filters, v: &ErrorsView<'_>) -> Markup {
 /// latest traced ones.
 fn failed_requests(r: &openlens_engine::FailedRequests, tz: &str) -> Markup {
     html! {
-        section.card { p {
-            (icon("globe")) " Browser: " strong { (compact(r.failed)) }
-            (if r.failed == 1 { " failed request" } else { " failed requests" })
-            " (" (compact(r.failed_users)) (if r.failed_users == 1 { " user" } else { " users" }) ") in this period."
-            @if r.interrupted > 0 {
-                " " span.muted {
-                    (compact(r.interrupted)) " more interrupted by the visitor ("
-                    (compact(r.interrupted_users)) (if r.interrupted_users == 1 { " user" } else { " users" })
-                    "): the page was hidden or the request aborted. Not counted as errors."
+        section {
+            h3 { "In the browser" }
+            p {
+                strong { (compact(r.failed)) }
+                (if r.failed == 1 { " failed request" } else { " failed requests" })
+                " (" (compact(r.failed_users)) (if r.failed_users == 1 { " user" } else { " users" }) ") in this period."
+                @if r.interrupted > 0 {
+                    " " span.muted {
+                        (compact(r.interrupted)) " more interrupted by the visitor ("
+                        (compact(r.interrupted_users)) (if r.interrupted_users == 1 { " user" } else { " users" })
+                        "): the page was hidden or the request aborted. Not counted as errors."
+                    }
                 }
             }
+            @if !r.recent.is_empty() { (reach_split(&r.reach, &r.recent, tz)) }
         }
-        @if !r.recent.is_empty() {
-            (reach_split(&r.reach, &r.recent, tz))
-        } }
     }
 }
 
@@ -506,27 +529,26 @@ fn reach_split(
             span.muted { (compact(s.unknown)) " unknown." }
             @if s.capped { " " span.muted { "Only the latest traced requests were checked." } }
         }
-        table.small {
-            thead { tr { th { "When" } th { "Request" } th { "Browser got" } th { "Server" } } }
-            tbody {
-                @for c in recent {
-                    tr {
-                        td.when.muted { (local_time(&c.time, tz, true)) }
-                        td.path { (c.method.as_deref().unwrap_or("")) " " (c.path.as_deref().unwrap_or("?")) }
-                        td.num { @if c.status == 0 { "no response" } @else { (c.status) } }
-                        td {
-                            @match c.reach {
-                                Reach::NotReceived => strong { "never reached the server" },
-                                Reach::Received => {
-                                    "received (probably)"
-                                    @if let Some(x) = &c.server {
-                                        span.muted { ": " (x.route) " answered " (x.status) " in " (format!("{:.0} ms", x.ms)) }
-                                    }
-                                },
-                                Reach::Unknown => span.muted { (why(c.why)) },
-                            }
-                            br; code.small title="Trace id: select it to copy" { (c.trace_id) }
+        ul.err-requests {
+            @for c in recent {
+                li {
+                    span.when.muted { (local_time(&c.time, tz, true)) }
+                    span.path {
+                        (c.method.as_deref().unwrap_or("")) " " (c.path.as_deref().unwrap_or("?"))
+                        " " span.muted { @if c.status == 0 { "no response" } @else { (c.status) } }
+                    }
+                    span {
+                        @match c.reach {
+                            Reach::NotReceived => strong { "never reached the server" },
+                            Reach::Received => {
+                                "received (probably)"
+                                @if let Some(x) = &c.server {
+                                    span.muted { ": " (x.route) " answered " (x.status) " in " (format!("{:.0} ms", x.ms)) }
+                                }
+                            },
+                            Reach::Unknown => span.muted { (why(c.why)) },
                         }
+                        " " code.small title="Trace id: select it to copy" { (c.trace_id) }
                     }
                 }
             }
@@ -538,10 +560,13 @@ fn reach_split(
 /// table lives on Quality › Routes (#622).
 fn server_routes(pid: &str, r: &openlens_engine::commands::routes::Routes) -> Markup {
     html! {
-        section.card { p {
-            (icon("route")) " Server: " strong { (pct(r.errors as f64 / r.requests.max(1) as f64)) }
-            " of " (compact(r.requests)) " requests answered 5xx over the last " (r.days) " days"
-            ". " a href={ "/p/" (pid) "/routes" } { "Routes →" }
-        } }
+        section {
+            h3 { "On the server" }
+            p {
+                strong { (pct(r.errors as f64 / r.requests.max(1) as f64)) }
+                " of " (compact(r.requests)) " requests answered 5xx over the last " (r.days) " days. "
+                a href={ "/p/" (pid) "/routes" } { "Routes →" }
+            }
+        }
     }
 }
