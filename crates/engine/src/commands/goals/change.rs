@@ -98,7 +98,7 @@ impl Command for ChangeGoal {
             None
         };
         let seen: Vec<String> = if change.releases.is_some() {
-            crate::board::releases_seen(host.query(), &p.id)
+            crate::board_filters::releases_seen(host.query(), &p.id)
                 .await
                 .map_err(|e| Error::Unavailable(e.to_string()))?
                 .into_iter()
