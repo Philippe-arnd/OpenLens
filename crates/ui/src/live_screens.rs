@@ -436,6 +436,68 @@ mod tests {
         }
     }
 
+    /// Under an answer: its curve in blue, its facts that open their page,
+    /// the query of one read with SQL, and what they do not prove. A turn
+    /// without facts keeps its list of evidence (#1437).
+    #[test]
+    fn an_answer_shows_its_curve_its_sources_and_its_limit() {
+        let turns: Vec<crate::AskTurn> = serde_json::from_value(serde_json::json!([
+            { "at": "2026-11-01T10:00:00+00:00", "question": "Old?", "answer": "A.",
+              "evidence": [["Home", "/p/d"], ["SQL", "SELECT 1"]] },
+            { "at": "2026-11-01T12:00:00+00:00", "question": "New?", "answer": "B.",
+              "evidence": [["Trend", "/p/d"]],
+              "limit": "Few <i>people</i>.",
+              "facts": [
+                { "id": "f1", "value": "31%", "text": "of people used <script>x</script>",
+                  "source": "Features", "period": "last 30 days",
+                  "link": "/p/d/features/export?env=production" },
+                { "id": "f2", "text": "2 rows", "source": "SQL", "query": "SELECT 2" },
+                { "id": "f3", "text": "elsewhere", "source": "X", "link": "https://x.example" },
+              ],
+              "chart": { "title": "People who used Export", "from": "2026-10-30",
+                "now": [4.0, null, 6.0], "before_from": "2026-10-27",
+                "before": [1.0, 2.0, 3.0], "releases": [[2, "v2.4"]] } },
+        ]))
+        .unwrap();
+        let p = ProjectInfo {
+            id: "d",
+            name: "D",
+            key: "k",
+        };
+        let h = render(crate::ask(&AskView {
+            p: &p,
+            on: Some("ollama · m1".into()),
+            turns: &turns,
+            from: None,
+            error: None,
+            used: 0,
+            budget: 1,
+            admin: false,
+            person_level: false,
+            tz: "UTC",
+        }));
+        for said in [
+            "href=\"/p/d/features/export?env=production\"",
+            "<strong class=\"num\">31%</strong>",
+            "Features, last 30 days",
+            "&lt;script&gt;x&lt;/script&gt;",
+            "Few &lt;i&gt;people&lt;/i&gt;.",
+            "<pre>SELECT 2</pre>",
+            "aria-label=\"People who used Export: from 4 on 30 October to 6 on 1 November.\"",
+            "Show as a table",
+            "3 days before",
+            "v2.4",
+            "tone-use",
+            "Evidence (2)",
+        ] {
+            assert!(h.contains(said), "{said}: {h}");
+        }
+        assert!(!h.contains("Evidence (1)"), "the facts say it");
+        assert!(!h.contains("https://x.example"), "only our pages");
+        assert!(!h.contains("tone-better") && !h.contains("tone-worse"));
+        assert!(!h.contains("<script>x"));
+    }
+
     /// The box shows what is stored: unticked while it was on, a Save
     /// would switch it off without a word.
     #[test]

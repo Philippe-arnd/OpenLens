@@ -2,6 +2,10 @@
 //!
 //! Moved out of `settings.rs` as is (#1277).
 
+use chrono::{Days, NaiveDate};
+use openlens_engine::goals::Standing;
+
+use crate::measure::{Chart, Day, Release, big_chart};
 use crate::rows::line_title;
 
 use super::*;
@@ -70,6 +74,26 @@ pub struct AskChart {
     pub releases: Vec<(usize, String)>,
 }
 
+impl AskChart {
+    /// The day of the value at `i` of `now` (`YYYY-MM-DD`).
+    #[must_use]
+    pub fn day(&self, i: usize) -> Option<String> {
+        let from: NaiveDate = self.from.parse().ok()?;
+        let day = from.checked_add_days(Days::new(i as u64))?;
+        Some(day.to_string())
+    }
+
+    /// A value as it is written.
+    #[must_use]
+    pub fn shown(&self, v: f64) -> String {
+        if self.share {
+            pct(v)
+        } else {
+            compact(v.round() as i64)
+        }
+    }
+}
+
 /// A number behind an answer, with where it comes from: written by the
 /// server from what a lookup read, never by the model (D-430). Its texts can
 /// hold a name of the app: data, to escape.
@@ -90,6 +114,18 @@ pub struct AskFact {
     pub link: Option<String>,
     /// The query, for a fact read with SQL.
     pub query: Option<String>,
+}
+
+impl AskFact {
+    /// Its page and the time it covers: "Features, last 30 days".
+    #[must_use]
+    pub fn origin(&self) -> String {
+        match (self.source.as_str(), self.period.as_str()) {
+            (source, "") => source.to_owned(),
+            ("", period) => period.to_owned(),
+            (source, period) => format!("{source}, {period}"),
+        }
+    }
 }
 
 impl AskTurn {
@@ -195,8 +231,12 @@ fn answered(v: &AskView<'_>, t: &AskTurn) -> Markup {
     html! {
         article.card.answer-card {
             div.answer { (answer_text(v.p.id, t)) }
+            @if let Some(c) = &t.chart { (curve(c)) }
+            @if !t.facts.is_empty() { (sources(&t.facts)) }
+            @if let Some(limit) = &t.limit { p.answer-limit { (limit) } }
             div.answer-foot {
-                @if !t.evidence.is_empty() {
+                // A turn of before the facts (#1434) has only these.
+                @if t.facts.is_empty() && !t.evidence.is_empty() {
                     details { summary.small { "Evidence (" (t.evidence.len()) ")" }
                         ul.plain-list.small { @for (label, e) in &t.evidence {
                             li { @if e.starts_with('/') { a href=(e) { (label) } } @else { (label) ": " code { (e) } } }
@@ -207,6 +247,66 @@ fn answered(v: &AskView<'_>, t: &AskTurn) -> Markup {
             }
         }
         @for (token, desc) in t.proposals() { (proposal(v, token, desc)) }
+    }
+}
+
+/// The curve of an answer, in blue: no goal and no verdict (#1437).
+fn curve(c: &AskChart) -> Markup {
+    let day = |i: usize| c.day(i).unwrap_or_default();
+    let names: Vec<String> = (0..c.now.len()).map(day).collect();
+    let days: Vec<Day<'_>> = names
+        .iter()
+        .enumerate()
+        .map(|(i, day)| Day {
+            day,
+            value: c.now.get(i).copied().flatten(),
+            before: c.before.get(i).copied().flatten(),
+        })
+        .collect();
+    let releases: Vec<Release<'_>> = c
+        .releases
+        .iter()
+        .filter_map(|(i, name)| {
+            Some(Release {
+                day: names.get(*i)?,
+                name,
+            })
+        })
+        .collect();
+    let chart = Chart {
+        name: &c.title,
+        days: &days,
+        before: &format!("{} days before", c.now.len()),
+        show: &|v| c.shown(v),
+        whole: !c.share,
+        goal: None,
+        standing: Standing::None,
+        releases: &releases,
+    };
+    html! { div { h3.answer-h { (c.title) } (big_chart(&chart)) } }
+}
+
+/// Where an answer comes from: a line for each fact, which opens its page. A
+/// fact read with SQL has its query instead.
+fn sources(facts: &[AskFact]) -> Markup {
+    html! {
+        div {
+            h3.answer-h { "Where it comes from" }
+            @for f in facts {
+                @let text = html! {
+                    @if let Some(value) = &f.value { strong.num { (value) } " " }
+                    span { (f.text) " " span.muted.small { (f.origin()) } }
+                };
+                // Only a page of ours: the link is the server's.
+                @match f.link.as_deref().filter(|l| l.starts_with("/p/")) {
+                    Some(link) => a.lline.fact href=(link) { (text) (icon("right")) },
+                    None => div.lline.fact { (text) },
+                }
+                @if let Some(query) = &f.query {
+                    details.fact-query { summary.small { "Its query" } pre { (query) } }
+                }
+            }
+        }
     }
 }
 

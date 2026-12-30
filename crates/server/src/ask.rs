@@ -30,6 +30,7 @@ use crate::errpages::PAGE_DEADLINE;
 use crate::llm::{self, Msg};
 use crate::web::html_page;
 
+mod export;
 mod facts;
 mod findings;
 mod fit;
@@ -527,9 +528,7 @@ pub(crate) async fn export(
             t.at.get(..16).unwrap_or(&t.at),
             t.answer
         ));
-        for (l, e) in &t.evidence {
-            md.push_str(&format!("\n- {l}: `{e}`"));
-        }
+        export::behind(&mut md, &t);
         md.push('\n');
     }
     let mut r = md.into_response();
