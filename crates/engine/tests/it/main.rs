@@ -13,6 +13,7 @@ use openlens_storage::{FlushPolicy, Writer};
 
 mod accounts;
 mod actions_numbers;
+mod actions_predict;
 mod actions_removal;
 mod actions_undo;
 mod actions_waiting;

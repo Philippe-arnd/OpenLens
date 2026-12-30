@@ -14,7 +14,7 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Redirect, Response};
 use openlens_engine::commands::actions::{
     self as cmd, ApproveInput, AskInput, CurveInput, DismissInput, Expected, NextInput, Offer,
-    ProposeInput, UndoInput,
+    PredictInput, ProposeInput, UndoInput,
 };
 use openlens_engine::commands::learnings::predictions::Prediction;
 use openlens_engine::commands::{Caller, Command, Error, Host};
@@ -228,6 +228,37 @@ pub(crate) async fn undo(
             decided(&id, &a)
         }
         Err(e) => undecided(&id, "Can't undo it", &e),
+    }
+}
+
+/// `POST /p/{id}/actions/{action}/predict` (admins): what a person expects of
+/// a change they approved (#1325).
+pub(crate) async fn predict(
+    _: crate::access::ProjectWrite,
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path((id, action)): Path<(String, String)>,
+    Form(f): Form<crate::learnings::ExpectForm>,
+) -> Response {
+    let said = f.prediction().and_then(|p| {
+        p.ok_or_else(|| Error::Invalid("Say what you expect of this change.".into()))
+    });
+    let title = "Can't keep what you expect";
+    let input = match said {
+        Ok(prediction) => PredictInput {
+            project: id.clone(),
+            id: action,
+            prediction,
+        },
+        Err(e) => return undecided(&id, title, &e),
+    };
+    let caller = crate::commands::caller(&state, &headers);
+    match cmd::Predict::run(&state, &caller, input).await {
+        Ok(a) => {
+            crate::privacy::audit(&state, &headers, Some(&id), "action.predict", &a.title);
+            Redirect::to(&format!("/p/{id}/actions")).into_response()
+        }
+        Err(e) => undecided(&id, title, &e),
     }
 }
 

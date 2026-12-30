@@ -188,6 +188,10 @@ pub(crate) fn routes() -> Router<AppState> {
             post(crate::next_actions::undo),
         )
         .route(
+            "/p/{project}/actions/{action}/predict",
+            post(crate::next_actions::predict),
+        )
+        .route(
             "/settings/tokens",
             get(crate::tokens::page).post(crate::tokens::create),
         )

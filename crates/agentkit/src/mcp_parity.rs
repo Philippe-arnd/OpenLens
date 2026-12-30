@@ -244,6 +244,9 @@ const PENDING: &[&str] = &[
     "actions.dismiss",
     // The person takes back their own decision (D-382): no agent does.
     "actions.undo",
+    // The prediction of a person (#1325): an agent gives its own with
+    // `propose_action` and `record_ticket`.
+    "actions.predict",
     // A person approves or declines a request on the project's Setup
     // progress page (#804, D-130): no agent decides.
     "approvals.decide",
