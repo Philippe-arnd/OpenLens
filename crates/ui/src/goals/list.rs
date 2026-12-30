@@ -193,7 +193,11 @@ fn facts(r: &GoalRow, unread: bool) -> Vec<(&'static str, Markup)> {
 /// The measure per release, or per week, with the target.
 fn trend(r: &GoalRow, unread: bool) -> Markup {
     if r.series.is_empty() {
-        let said = if unread { "Could not be read now." } else { "No trend yet." };
+        let said = if unread {
+            "Could not be read now."
+        } else {
+            "No trend yet."
+        };
         return html! { span.muted { (said) } };
     }
     let days: Vec<Day<'_>> = r

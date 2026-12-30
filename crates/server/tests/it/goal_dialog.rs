@@ -102,10 +102,7 @@ async fn a_form_that_is_not_saved_keeps_what_was_typed() {
         .unwrap();
     let objective = "title=Calmer+sessions&goal1=g1&end=2020-01-01";
     let kept = |html: &str| {
-        assert!(
-            html.contains("id=\"set-objective\" popover open"),
-            "{html}"
-        );
+        assert!(html.contains("id=\"set-objective\" popover open"), "{html}");
         assert!(html.contains("value=\"Calmer sessions\""), "{html}");
         assert!(html.contains("<option value=\"g1\" selected>"), "{html}");
         assert!(html.contains("value=\"2020-01-01\""), "{html}");

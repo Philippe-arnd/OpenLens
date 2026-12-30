@@ -244,7 +244,8 @@ async fn read(
     match cmd::evaluate(state, &p, &tz).await {
         Ok(ev) => Ok((p, ev)),
         Err(e) => {
-            let said = "The numbers could not be read now, so nothing was saved. Try again in a moment.";
+            let said =
+                "The numbers could not be read now, so nothing was saved. Try again in a moment.";
             let Ok(ev) = cmd::unmeasured(&state.meta, &p.id, &e.to_string()) else {
                 return Err(oops(said));
             };

@@ -283,7 +283,7 @@ async fn a_session_over_midnight_counts_once() {
         assert!(list.unread.is_empty(), "{:?}", list.unread);
         let boom = group(&list, "boom");
         let days = boom.days.clone().unwrap();
-        let series = list.sessions.unwrap().series;
+        let series = &list.sessions.as_ref().unwrap().series;
         assert_eq!(series.iter().any(|p| p.from != p.to), week, "{n}");
         assert_eq!((boom.group.sessions, days.iter().sum::<i64>()), (2, 2));
         let errored: Vec<i64> = series.iter().map(|p| p.errored).collect();
