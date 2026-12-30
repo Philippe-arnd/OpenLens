@@ -282,6 +282,10 @@ A goal targets one of the KPIs below (#235, #272). Goals read the fixed windows,
 
 `goals` gives it for each goal, with the `range` and what the share is out of (`n`). `board` gives it in `goal_standings` for its own measures, over the board's window and filters, so the value can differ from the one of the goal. With several goals on one KPI, the open one with the nearest deadline counts, else the last one that ended.
 
+**Changing a goal** (D-380): `update_goal` changes its target, its deadline or number of releases, its owner and its guardrails. It stays the same goal: its objectives, its baseline and the day it was set do not move. Its KPI cannot change: that is another goal.
+
+**When its time is over** (D-381): the day after the deadline, or once the last of its releases is out, the goal ends with the value of its last day. That value is written once and never changes. `goals` then lists the goal in `past_goals`. When the value of the last day could not be read, the goal ends as *not measured*, and never with the value of another day. Goals that ended do not count toward the 50 of a project, which keeps the last 100. A missed one stays a next action until a person dismisses it, or until its ticket is concluded.
+
 | Goal KPI | Definition | Weekly trend |
 | --- | --- | --- |
 | Engagement and technical | Sessions with errors, bounce rate, average session, task completion (D-165; goals set on tasks per session before it keep it, new ones cannot), stickiness, DAU, MAU, LCP, INP and CLS at p75, and `success:<feature>` (the share of a feature's users who reach its success event, now and per week), as defined above. | Per release, else per week. |

@@ -17,9 +17,11 @@ use serde::{Deserialize, Serialize};
 
 use crate::{Board, FullBoard};
 
+mod ended;
 mod standing;
 mod users;
 mod weekly;
+pub use ended::{Ended, RELEASE_DAYS};
 pub use standing::{
     Behind, GoalStanding, Spread, Standing, behind, goal_of, reached, standing, standings,
 };
@@ -547,6 +549,13 @@ pub struct Goal {
     /// Set when the deadline was given in releases (#272): how many.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub releases: Option<u32>,
+    /// The day these releases are counted from, when it is not the one it
+    /// was set on (D-380).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub releases_from: Option<String>,
+    /// How it ended, once its time is over (D-381).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ended: Option<Ended>,
 }
 
 /// Where a goal stands.

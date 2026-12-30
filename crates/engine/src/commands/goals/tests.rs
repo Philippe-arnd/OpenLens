@@ -6,6 +6,7 @@ use super::*;
 fn evaluated(choices: Vec<GoalChoice>, unavailable: Vec<(String, String, String)>) -> Evaluated {
     Evaluated {
         rows: Vec::new(),
+        past: Vec::new(),
         choices,
         objectives: Vec::new(),
         unavailable,
