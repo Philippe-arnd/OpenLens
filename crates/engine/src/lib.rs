@@ -29,6 +29,7 @@ mod app_text;
 /// Who uses a project: solo (2 identified users at most) or normal (#1002, D-160).
 pub mod audience;
 mod board;
+mod board_aside;
 /// The board's server side: key actions and the 5xx share (#623).
 pub mod board_backend;
 mod board_blocks;
@@ -38,8 +39,6 @@ mod board_detail;
 mod board_errors;
 mod board_features;
 mod board_filters;
-/// Friction cards and account numbers on the board (#1060).
-pub mod board_focus;
 mod board_kept;
 mod board_movement;
 mod board_people;
@@ -217,6 +216,7 @@ pub use acquisition::{
     Touch, acquisition, acquisition_report, never_linked,
 };
 pub use board::{board, board_reusing};
+pub use board_aside::{Aside, WithAside, board_aside};
 pub use board_cost::{Estimate, estimate};
 pub use board_curves::{CurveDay, Curves, FeatureCurve};
 pub use board_detail::{

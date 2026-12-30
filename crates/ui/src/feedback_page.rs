@@ -21,7 +21,7 @@ pub fn feedback_page(
     tz: &str,
     error: Option<&str>,
     themes: Option<&Status>,
-    home: &crate::FromHome,
+    home: &crate::FromHome<openlens_engine::WithAside>,
 ) -> Markup {
     layout(
         "Feedback",

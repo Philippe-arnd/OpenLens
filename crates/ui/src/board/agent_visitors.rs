@@ -4,6 +4,7 @@
 //! are some. Plain table, no script.
 
 use crate::*;
+use openlens_engine::WithAside;
 use openlens_engine::agent_visitors::{AgentRow, BY_CLAIM, BY_SIGNATURE};
 
 /// How sure the name and the detection are, in words.
@@ -16,11 +17,11 @@ fn found(r: &AgentRow) -> &'static str {
 }
 
 /// The Sessions by agents block, when the window has some.
-pub(super) fn agent_visitors(b: &Board) -> Markup {
-    let Some(v) = b.agent_visitors.as_ref() else {
+pub(super) fn agent_visitors(w: &WithAside) -> Markup {
+    let Some(v) = w.aside.agent_visitors.as_ref() else {
         return html! {};
     };
-    let period = super::period(b, "in the last 30 days");
+    let period = super::period(&w.home, "in the last 30 days");
     html! {
         section.card.pad.stack aria-labelledby="agents-h" {
             div.section-head {

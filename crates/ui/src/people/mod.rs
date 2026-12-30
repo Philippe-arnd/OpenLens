@@ -94,7 +94,7 @@ pub fn audience(
     a: &openlens_engine::Audience,
     geo: bool,
     accounts: Option<&openlens_engine::accounts::Accounts>,
-    home: &FromHome,
+    home: &FromHome<openlens_engine::WithAside>,
 ) -> Markup {
     // With anonymous users, the counts are averages rounded to whole people:
     // the shares are made before that (D-322).
@@ -213,7 +213,7 @@ pub fn acquisition(
     rows: &[openlens_engine::AcquisitionRow],
     by: &str,
     last: bool,
-    home: &FromHome,
+    home: &FromHome<openlens_engine::WithAside>,
 ) -> Markup {
     let touch = if last { "last" } else { "first" };
     // A tab keeps the page's filters (environment, role, release, team).
@@ -339,11 +339,12 @@ pub fn money(v: f64, cur: &str) -> String {
 /// server records its subscriptions (#1102).
 pub fn revenue(
     p: &ProjectInfo<'_>,
-    b: &Board,
+    w: &openlens_engine::WithAside,
     f: &Filters,
     r: Option<&openlens_engine::Revenue>,
     subscriptions: Option<&openlens_engine::recurring::Recurring>,
 ) -> Markup {
+    let b = &w.home;
     // A breakdown: each amount as a bar, the share of its currency's total.
     let table =
         |id: &str, title: &str, rows: &[(String, String, f64)], r: &openlens_engine::Revenue| {
@@ -381,7 +382,7 @@ pub fn revenue(
             div.board.people {
                 (head("Revenue", html! { "Amounts carried by success events (" code { "revenue" } " or " code { "value" } ", with an optional " code { "currency" } "), last 30 days, " strong { (f.environment) } "." }))
                 @if let Some(x) = subscriptions { (recurring::section(x)) }
-                (crate::board::moved::plans(b))
+                (crate::board::moved::plans(w))
                 @match r {
                     None if subscriptions.is_some() => {}
                     // One explained empty state (#544): which event, with the snippet.
