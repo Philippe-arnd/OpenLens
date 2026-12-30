@@ -167,7 +167,7 @@ pub(crate) async fn ai_save(
                 if let Err(e) = state.meta.set_settings(&off) {
                     return ai_failed(&state, &f, not_saved(&e));
                 }
-                crate::privacy::audit(&state, &headers, None, "ai.settings", "");
+                crate::privacy::audit(&state, &headers, None, "ai.settings", "off");
                 return ai_view(&state, Some("Saved: AI is off.".into()), None);
             }
             let provider = match f.provider.as_str() {
@@ -212,7 +212,13 @@ pub(crate) async fn ai_save(
             if let Err(e) = state.meta.set_settings(&values) {
                 return ai_failed(&state, &f, not_saved(&e));
             }
-            crate::privacy::audit(&state, &headers, None, "ai.settings", provider);
+            crate::privacy::audit(
+                &state,
+                &headers,
+                None,
+                "ai.settings",
+                &crate::audit_log::ai(provider, &model, &fast),
+            );
             let said = if key.left_out && !provider.is_empty() {
                 "Saved, without the previous key: it was for another address. Paste this server's key if it needs one."
             } else {
@@ -386,7 +392,13 @@ async fn save_preset(state: &AppState, headers: &HeaderMap, mut f: AiForm) -> Re
     if let Err(e) = state.meta.set_settings(&values) {
         return ai_failed(state, &f, not_saved(&e));
     }
-    crate::privacy::audit(state, headers, None, "ai.settings", p.id);
+    crate::privacy::audit(
+        state,
+        headers,
+        None,
+        "ai.settings",
+        &crate::audit_log::ai(p.id, &main, &fast),
+    );
     match check {
         None => ai_view(
             state,

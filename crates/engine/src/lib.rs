@@ -90,6 +90,8 @@ mod explore;
 pub mod feature_health;
 mod feature_paths;
 mod feature_signals;
+/// One feature over a period, day by day (#1362).
+pub mod feature_trend;
 /// What users say: `$feedback` per rating and feature (#718, D-116).
 pub mod feedback;
 /// How each feedback theme's people behave against the feature's other
@@ -184,6 +186,7 @@ mod task_value;
 mod tasks;
 pub mod teams;
 pub mod tracking;
+pub mod trend;
 pub mod ttfb;
 mod unavailable;
 pub mod unhappy;

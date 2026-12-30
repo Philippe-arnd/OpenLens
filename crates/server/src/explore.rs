@@ -25,7 +25,7 @@ mod person;
 mod quiet;
 mod retention;
 mod revenue;
-mod sql;
+pub(crate) mod sql;
 
 pub(crate) use acquisition::acquisition;
 pub(crate) use audience::audience;
