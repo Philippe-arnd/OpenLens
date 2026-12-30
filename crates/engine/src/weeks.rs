@@ -55,16 +55,6 @@ impl Mondays {
     }
 }
 
-/// The instant `secs` seconds before `now`, as a SQL timestamp literal
-/// (UTC, to the microsecond).
-pub(crate) fn before(now: DateTime<Utc>, secs: i64) -> String {
-    let t = now - Duration::seconds(secs);
-    format!(
-        "CAST('{}' AS TIMESTAMP)",
-        t.format("%Y-%m-%dT%H:%M:%S%.6fZ")
-    )
-}
-
 /// `t`, a timestamp in SQL, as µs since 1970.
 pub(crate) fn micros(t: &str) -> String {
     format!("arrow_cast({t}, 'Int64')")
