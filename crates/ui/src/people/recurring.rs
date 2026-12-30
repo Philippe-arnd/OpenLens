@@ -279,7 +279,7 @@ fn months(c: &InCurrency) -> Markup {
             thead { tr {
                 th scope="col" { "Month" }
                 (th_num("Start")) (th_num("New")) (th_num("Back")) (th_num("More"))
-                (th_num("Less")) (th_num("Left")) (th_num("End")) (th_num("Paying accounts"))
+                (th_num("Less")) (th_num("Lost")) (th_num("End")) (th_num("Paying accounts"))
                 (th_num("Quick ratio")) (th_num("Net retention")) (th_num("Gross retention"))
             } }
             tbody { @for x in c.months.iter().rev() {
