@@ -1,6 +1,8 @@
 //! `actions.curve` (#1321): the curve of one card, read apart from the list.
 //! One that cannot be read is an error for it alone, and the card stays.
 
+use openlens_featuremap::FeatureMap;
+
 use super::*;
 use crate::card_curves::{self, CardCurve, Drawn};
 use crate::commands::goals;
@@ -80,28 +82,35 @@ impl Command for Curve {
     async fn run<H: Host>(host: &H, _: &Caller, input: CurveInput) -> Result<ActionCurve, Error> {
         let p = project(host, &input.project).await?;
         let map = host.feature_map(&p.id).await;
-        // The feature may have another key now, or none.
-        let what = drawn(host.meta(), &p.id, &input.id)?.and_then(|d| match d {
-            Drawn::Feature(key) => map
-                .as_ref()
-                .and_then(|(m, _)| m.current_key(&key))
-                .map(|k| Drawn::Feature(k.to_owned())),
-            kpi @ Drawn::Kpi(_) => Some(kpi),
-        });
-        let curve = match &what {
-            Some(what) => {
-                let map = map.as_ref().map(|(m, v)| (m, *v));
-                card_curves::read(host.query(), &p.id, map, what, chrono::Utc::now())
-                    .await
-                    .map_err(|e| Error::Unavailable(e.to_string()))?
-            }
-            None => None,
-        };
+        let map = map.as_ref().map(|(m, v)| (m, *v));
+        let curve = of_action(host, &p.id, map, &input.id).await?;
         Ok(ActionCurve {
             id: input.id,
             curve,
         })
     }
+}
+
+/// The curve of the action `id`, with the feature `map` of the project.
+async fn of_action<H: Host>(
+    host: &H,
+    project: &str,
+    map: Option<(&FeatureMap, i64)>,
+    id: &str,
+) -> Result<Option<CardCurve>, Error> {
+    // The feature may have another key now, or none.
+    let what = drawn(host.meta(), project, id)?.and_then(|d| match d {
+        Drawn::Feature(key) => map
+            .and_then(|(m, _)| m.current_key(&key))
+            .map(|k| Drawn::Feature(k.to_owned())),
+        kpi @ Drawn::Kpi(_) => Some(kpi),
+    });
+    let Some(what) = what else {
+        return Ok(None);
+    };
+    card_curves::read(host.query(), project, map, &what, chrono::Utc::now())
+        .await
+        .map_err(|e| Error::Unavailable(e.to_string()))
 }
 
 /// The curves of the cards of a page.
@@ -115,20 +124,25 @@ pub struct Curves {
     pub releases_unread: bool,
 }
 
-/// The curves of the actions `ids`. One that cannot be read says so for
-/// itself; without the releases, the curves show without their marks.
+/// The curves of the actions `ids`, those of a page ([`INBOX`] at most), read
+/// side by side from the daily tables: no event, and not the list again. One
+/// that cannot be read says so for itself; without the releases, the curves
+/// show without their marks.
 pub async fn curves<H: Host>(host: &H, project: &str, ids: &[&str]) -> Curves {
     let mut out = Curves::default();
+    if ids.is_empty() {
+        return out;
+    }
+    let map = host.feature_map(project).await;
+    let map = map.as_ref().map(|(m, v)| (m, *v));
+    let mut reads = Vec::with_capacity(ids.len());
     for id in ids {
-        let input = CurveInput {
-            project: project.to_owned(),
-            id: (*id).to_owned(),
-        };
-        let read = Curve::run(host, &Caller::default(), input).await;
-        out.of.insert(
-            (*id).to_owned(),
-            read.map(|c| c.curve).map_err(|e| e.to_string()),
-        );
+        reads.push(of_action(host, project, map, id));
+    }
+    let reads = futures::future::join_all(reads).await;
+    for (id, read) in ids.iter().zip(reads) {
+        out.of
+            .insert((*id).to_owned(), read.map_err(|e| e.to_string()));
     }
     if out.of.values().any(|c| matches!(c, Ok(Some(_)))) {
         match crate::board_filters::releases_seen(host.query(), project).await {
