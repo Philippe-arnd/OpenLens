@@ -90,6 +90,7 @@ mod rollup_pass;
 mod rollup_write;
 mod rounds;
 mod routes_api;
+mod rule_drafts;
 mod s3;
 mod s3_asked;
 mod scopes;

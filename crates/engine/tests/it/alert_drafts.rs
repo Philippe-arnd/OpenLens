@@ -4,7 +4,7 @@
 //! anything.
 
 use openlens_engine::commands::rules::{
-    Dismiss, DraftsInput, GetDrafts, GetReplay, RemoveInput, ReplayInput,
+    Dismiss, DraftsInput, GetDrafts, GetReplay, RemoveInput, ReplayInput, dismiss, suggest,
 };
 use openlens_engine::commands::{Caller, Command, Error, Host};
 use openlens_engine::rules::drafts::{Drafts, propose};
@@ -66,6 +66,122 @@ async fn the_replay_of_silence_names_the_weekends_until_the_rule_leaves_them_out
     assert!(r.read);
     assert_eq!(r.times, 0, "{:?}", r.firings);
     assert!(h.sent().is_empty());
+}
+
+/// The day a firing is of: a window that ends at midnight is of the day
+/// before.
+fn day_of(start: i64) -> String {
+    let t = chrono::DateTime::from_timestamp(start - 1, 0).unwrap();
+    t.format("%Y-%m-%d").to_string()
+}
+
+#[tokio::test]
+async fn the_days_of_a_replay_pass_the_limit_when_the_rule_fires() {
+    let (h, p) = TestHost::new();
+    // One to four events at ten, every day.
+    let start = at("2026-03-02T10:00:00Z");
+    let mut evs = vec![ev(0, "$pageview", "u", at("2026-03-02T00:00:10Z"), "{}")];
+    for d in 0..28 {
+        for i in 0..=(d % 4) {
+            let t = start + Duration::days(d) + Duration::minutes(i);
+            evs.push(ev((1 + d * 10 + i) as usize, "$pageview", "u", t, "{}"));
+        }
+    }
+    store(&h, &evs);
+    let rule = Rule {
+        measure: Measure::Events,
+        value: Some(2.0),
+        ..Rule::default()
+    };
+    let r = replay(&h, &p, &rule, chrono_tz::UTC, at(END)).await;
+    assert!(r.read, "{:?}", r.note);
+    assert_eq!((r.points.len(), r.limit), (28, Some(2.0)));
+    let mut fired: Vec<String> = r.firings.iter().map(|f| day_of(f.start)).collect();
+    fired.reverse();
+    let past = r.points.iter().filter(|x| x.value > 2.0);
+    let past: Vec<String> = past.map(|x| x.day.clone()).collect();
+    assert_eq!(past, fired);
+    assert!(!fired.is_empty());
+    // Each day holds its own number, from one event to four.
+    for (d, x) in r.points.iter().enumerate() {
+        assert_eq!(x.value, (d % 4 + 1) as f64, "{x:?}");
+    }
+    // A day that the rule does not watch has no value.
+    let weekdays = Rule {
+        days: ["mon", "tue", "wed", "thu", "fri"]
+            .map(String::from)
+            .to_vec(),
+        tz: Some("UTC".into()),
+        ..rule
+    };
+    let r = replay(&h, &p, &weekdays, chrono_tz::UTC, at(END)).await;
+    assert_eq!(r.points.len(), 20, "{:?}", r.points);
+}
+
+#[tokio::test]
+async fn the_days_of_a_silence_hold_the_longest_one() {
+    let (h, p) = TestHost::new();
+    store(&h, &office_weeks());
+    let r = replay(&h, &p, &silence(), chrono_tz::UTC, at(END)).await;
+    let limit = r.limit.unwrap();
+    assert_eq!(limit, f64::from(silence().window_minutes));
+    let on = |day: &str| r.points.iter().find(|x| x.day == day).unwrap().value;
+    for f in &r.firings {
+        assert!(on(&day_of(f.start)) >= limit, "{f:?}");
+    }
+    // A silence goes on over the days, and a busy day has a short one.
+    assert!(on("2026-03-08") > on("2026-03-07"));
+    assert!(on("2026-03-04") < limit);
+}
+
+/// What the page keeps (#1375): a draft decided on leaves the list, and its
+/// replay stays, with nothing read again.
+#[tokio::test]
+async fn kept_drafts_follow_what_is_decided_without_a_new_read() {
+    let (mut h, p) = TestHost::new();
+    store(&h, &office_weeks());
+    let now = at(END);
+    let kept = suggest(&h, &p, true, chrono_tz::UTC, now).await.unwrap();
+    assert_eq!(kept.at(), now.timestamp());
+    // From here, nothing can be read.
+    h.fail_queries(&[""]);
+    let shown = |h: &TestHost, dismissed| kept.shown(h, &p.id, dismissed, 0).unwrap();
+    let first = shown(&h, false);
+    assert!(first.complete);
+    let (errors, quiet) = (
+        draft(&first, "errors").clone(),
+        draft(&first, "silence").clone(),
+    );
+    let input = RemoveInput {
+        project: p.id.clone(),
+        key: "errors".into(),
+        reason: "no".into(),
+        by: "owner".into(),
+    };
+    dismiss(&h, &p.id, &input, kept.proposed("errors").cloned()).unwrap();
+    let mut fields = serde_json::to_value(&quiet.rule).unwrap();
+    fields["state"] = json!("active");
+    set(&h, &p, "silence", fields).await.unwrap();
+    let after = shown(&h, false);
+    assert!(
+        after
+            .drafts
+            .iter()
+            .all(|d| d.key != "errors" && d.key != "silence")
+    );
+    assert_eq!(after.drafts.len() + 2, first.drafts.len());
+    // The dismissed one still has its days.
+    let all = shown(&h, true);
+    assert_eq!(draft(&all, "errors").replay, errors.replay);
+    assert!(errors.replay.read);
+    // One that changed since is not given the days of another value.
+    set(&h, &p, "errors", json!({"state": "draft", "value": 50}))
+        .await
+        .unwrap();
+    let changed = shown(&h, false);
+    let one = draft(&changed, "errors");
+    assert!(!one.replay.read && one.replay.note.is_some());
+    assert!(one.replay.points.is_empty());
 }
 
 fn draft<'a>(d: &'a Drafts, key: &str) -> &'a openlens_engine::rules::drafts::Draft {

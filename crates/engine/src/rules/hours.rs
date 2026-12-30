@@ -28,7 +28,7 @@ pub struct Hours {
 
 /// The instant of a local time. A time the clocks skip reads as the first
 /// one that exists after it; one they repeat, as the first or the last.
-fn instant(tz: Tz, local: NaiveDateTime, last: bool) -> DateTime<Utc> {
+pub(super) fn instant(tz: Tz, local: NaiveDateTime, last: bool) -> DateTime<Utc> {
     let mut t = local;
     // A clock change skips at most a few hours; Samoa once skipped a day.
     for _ in 0..=100 {

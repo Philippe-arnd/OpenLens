@@ -19,6 +19,7 @@ pub mod gauge;
 pub mod hours;
 mod jobs;
 pub mod pass;
+pub mod points;
 pub(crate) mod read;
 pub mod replay;
 pub mod upgrade;
