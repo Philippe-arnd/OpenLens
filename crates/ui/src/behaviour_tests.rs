@@ -4,7 +4,8 @@
 #![allow(clippy::unwrap_used)]
 
 use super::*;
-use openlens_engine::{BreakdownRow, ClickMap, Hotspot, PageStats};
+use openlens_engine::commands::pages::{Dead, DeadElement};
+use openlens_engine::{At, BreakdownRow, ClickMap, Element, Hotspot, PageStats, Reached};
 
 fn demo() -> ProjectInfo<'static> {
     ProjectInfo {
@@ -139,102 +140,199 @@ fn pages_rows_link_to_their_heatmap_and_more_views_draw_a_wider_bar() {
     assert!(w[0] > w[1], "{w:?}");
 }
 
-#[test]
-fn a_heatmap_without_recording_ranks_the_labels_in_click_order() {
-    let list = [page(
-        "/pricing",
-        10,
-        vec![hot("Save", 3, 0), hot("Buy", 9, 2), hot("Help", 5, 0)],
-    )];
-    let map = ClickMap {
-        path: "/pricing".into(),
-        cells: vec![(10, 4, 9, 2), (20, 8, 3, 0)],
-        clicks: 12,
-        viewport: 1280,
-    };
-    let (bar, filters) = (Board::default(), Filters::default());
-    let view = |mode| HeatmapView {
-        mode,
-        pages: &list,
-        bar: &bar,
-        filters: &filters,
-    };
-    let html = heatmap(&demo(), &map, None, &view("clicks")).into_string();
-    clean(&html);
-    let ranked = part(&html, "class=\"ranked-bars\"", "</ol>");
-    let at = |l: &str| ranked.find(&format!(">{l}<")).unwrap();
-    assert!(
-        at("Buy") < at("Help") && at("Help") < at("Save"),
-        "{ranked}"
-    );
-    // Without a recording, one line says replays add the page, and the
-    // scroll depth stands in; with one, the link replaces the line.
-    assert!(html.contains("class=\"muted small no-replay\""));
-    assert!(html.contains("aria-label=\"Scroll depth\""));
-    let rec = heatmap(
-        &demo(),
-        &map,
-        Some("/p/d/heatmap/overlay?x"),
-        &view("clicks"),
-    )
-    .into_string();
-    assert!(!rec.contains("no-replay") && rec.contains("/p/d/heatmap/overlay?x"));
-    // The modes the data has are tabs, one current; rage keeps rage only.
-    let nav = part(&html, "aria-label=\"Mode\"", "</nav>");
-    assert_eq!(nav.matches("<a ").count(), 3);
-    assert_eq!(nav.matches("aria-current=\"page\"").count(), 1);
-    let rage = heatmap(&demo(), &map, None, &view("rage")).into_string();
-    clean(&rage);
-    let ranked = part(&rage, "class=\"ranked-bars\"", "</ol>");
-    assert!(ranked.contains(">Buy<") && !ranked.contains(">Save<"));
-    assert!(rage.matches("<circle").count() < html.matches("<circle").count());
-    clean(&heatmap(&demo(), &map, None, &view("scroll")).into_string());
-    // A page without scroll data has no Scroll depth tab, and asking for it
-    // shows the clicks.
-    let mut bare = list.clone();
-    bare[0].median_scroll = -1.0;
+/// The heatmap of `path`, with these filters and what was read of it.
+fn heat(
+    (path, mode): (&str, &'static str),
+    read: Option<Result<HeatmapRead<'_>, &str>>,
+    overlay: Option<&str>,
+    filters: &Filters,
+) -> String {
     let html = heatmap(
         &demo(),
-        &map,
-        None,
         &HeatmapView {
-            mode: "scroll",
-            pages: &bare,
-            bar: &bar,
-            filters: &filters,
+            path,
+            mode,
+            read,
+            overlay,
+            pages: &[page("/pricing", 10, vec![]), page("/docs", 4, vec![])],
+            bar: &Board::default(),
+            filters,
         },
     )
     .into_string();
-    let nav = part(&html, "aria-label=\"Mode\"", "</nav>");
-    assert!(!nav.contains("mode=scroll"));
-    assert!(part(nav, "<a ", "</a>").contains("aria-current=\"page\""));
+    clean(&html);
+    html
+}
+
+fn clicked(label: &str, people: i64, rage: i64, y: i64) -> Element {
+    Element {
+        spot: hot(label, people * 2, rage),
+        people,
+        tag: None,
+        at: Some(At { x: 0.5, y }),
+    }
+}
+
+fn clicks_of_pricing() -> ClickMap {
+    ClickMap {
+        path: "/pricing".into(),
+        cells: vec![(25, 4, 18, 2), (20, 8, 6, 0)],
+        clicks: 24,
+        viewport: 1280,
+    }
+}
+
+/// The clicks: a sketch that names its first elements, and the list of all
+/// of them by people, with the rage clicks in words (#1439).
+#[test]
+fn the_heatmap_says_in_a_list_what_its_sketch_draws() {
+    let map = clicks_of_pricing();
+    let elements = [
+        clicked("Buy", 9, 2, 100),
+        // Under the box of Buy: left to the list.
+        clicked("Save <now>", 12, 0, 104),
+        clicked("Help", 5, 1, 700),
+    ];
+    let far = Reached {
+        people: 30,
+        visits: 40,
+        tenths: vec![],
+    };
+    let read = HeatmapRead {
+        map: &map,
+        elements: &elements,
+        scroll: Some(&far),
+        dead: None,
+        days: ("2020-12-01", "2020-12-28"),
+    };
+    let f = Filters::default();
+    let html = heat(("/pricing", "clicks"), Some(Ok(read)), None, &f);
+    let list = part(&html, "class=\"heat-list\"", "</ol>");
+    let at = |l: &str| list.find(l).unwrap();
+    assert!(at("Save &lt;now&gt;") < at("Buy") && at("Buy") < at("Help"));
+    assert!(list.contains("2 rage clicks") && list.contains("1 rage click<"));
+    assert!(html.contains("12 of the 30 people on this page clicked"));
+    assert!(html.contains("1 to 28 December 2020"));
+    let sketch = part(&html, "<svg class=\"heatmap\"", "</svg>");
+    assert!(sketch.contains("most on Buy, Save &lt;now&gt;, Help"));
+    assert!(sketch.contains(">Buy</text>") && !sketch.contains("now&gt;</text>"));
+    assert_eq!(sketch.matches("class=\"box\"").count(), 2);
+    assert_eq!(sketch.matches("<circle").count(), 2);
+    // The button needs a recorded visit; one line says so without any.
+    assert!(html.contains("no-replay") && !html.contains("See it on the real page"));
+    let over = Some("/p/d/heatmap/overlay?x");
+    let rec = heat(("/pricing", "clicks"), Some(Ok(read)), over, &f);
+    assert!(!rec.contains("no-replay") && rec.contains("/p/d/heatmap/overlay?x"));
+    // Three views, one current.
+    let views = part(&html, "aria-label=\"What to show\"", "</nav>");
+    assert_eq!(views.matches("<a ").count(), 3);
+    assert_eq!(views.matches("aria-current").count(), 1);
+    assert_eq!(heatmap_mode(Some("rage")), "rage");
+    assert_eq!(heatmap_mode(Some("nothing")), "clicks");
+}
+
+/// The clicks without effect are dark, not the red of an error; the view
+/// says what it reads, and how to get it when there is nothing (#1439).
+#[test]
+fn clicks_without_effect_say_their_recordings_and_are_not_errors() {
+    let map = clicks_of_pricing();
+    let elements = [clicked("Buy", 9, 0, 100)];
+    let one = |label: Option<&str>, people, at, examples: &[&str]| DeadElement {
+        label: label.map(str::to_owned),
+        people,
+        sessions: people,
+        examples: examples.iter().map(|s| (*s).to_owned()).collect(),
+        at,
+    };
+    let at = Some(At { x: 0.5, y: 100 });
+    let mut dead = Dead {
+        days: 14,
+        recordings: 120,
+        capped: true,
+        elements: Some(vec![
+            one(Some("Buy"), 7, at, &["s/1", "s2"]),
+            one(None, 1, None, &["s2", "s3", "s4"]),
+        ]),
+        note: String::new(),
+    };
+    let f = Filters::default();
+    let show = |dead: Option<&Dead>| {
+        let read = HeatmapRead {
+            map: &map,
+            elements: &elements,
+            scroll: None,
+            dead,
+            days: ("2020-12-01", "2020-12-28"),
+        };
+        heat(("/pricing", "rage"), Some(Ok(read)), None, &f)
+    };
+    let html = show(Some(&dead));
+    let main = part(&html, "<main", "</main>");
+    assert!(main.contains("7 people clicked"), "{main}");
+    assert!(main.contains("120 recorded sessions of the last 14 days, the most recent ones"));
+    assert!(main.contains("An element without a name") && main.contains("Not on the sketch"));
+    assert_eq!(main.matches("class=\"dot dead\"").count(), 1);
+    for red in ["tone-worse", "tone-bad", "dot rage"] {
+        assert!(!main.contains(red), "{red}: {main}");
+    }
+    assert!(main.contains("Watch 3 sessions") && !main.contains("/replays/s4"));
+    assert!(main.contains("href=\"/p/d/replays/s%2F1\""), "{main}");
+
+    dead.elements = Some(vec![]);
+    let none = show(Some(&dead));
+    assert!(none.contains("had an effect") && none.contains("120 recorded sessions"));
+    assert!(!part(&none, "<main", "</main>").contains("Watch "));
+    dead.elements = None;
+    dead.recordings = 0;
+    dead.note = "No session was recorded in the last 14 days.".into();
+    let html = show(Some(&dead));
+    let main = part(&html, "<main", "</main>");
+    assert!(main.contains(&dead.note) && main.contains("href=\"/p/d/replays\""));
+    assert!(!main.contains("0 people"));
+}
+
+/// How far: ten bands and the same ten numbers in the list.
+#[test]
+fn how_far_people_go_is_ten_bands_and_a_list() {
+    let map = clicks_of_pricing();
+    let far = Reached {
+        people: 30,
+        visits: 40,
+        tenths: (0..10).map(|i| 1.0 - f64::from(i) * 0.05).collect(),
+    };
+    let f = Filters::default();
+    let show = |scroll: Option<&Reached>| {
+        let read = HeatmapRead {
+            map: &map,
+            elements: &[],
+            scroll,
+            dead: None,
+            days: ("2020-12-01", "2020-12-28"),
+        };
+        heat(("/pricing", "scroll"), Some(Ok(read)), None, &f)
+    };
+    let html = show(Some(&far));
+    assert_eq!(html.matches("class=\"band\"").count(), 10);
+    let list = part(&html, "class=\"heat-list\"", "</ol>");
+    assert_eq!(list.matches("<li>").count(), 10);
+    assert!(list.contains("The end") && list.contains(">55%<"), "{list}");
+    assert!(html.contains("55% of visits reach the end of the page."));
+    assert!(show(None).contains("could not be read"));
+    let none = Reached {
+        people: 3,
+        visits: 0,
+        tenths: vec![],
+    };
+    assert!(show(Some(&none)).contains("No visit with a measured scroll"));
 }
 
 #[test]
 fn the_heatmap_is_a_behaviour_tab_current_on_its_page_and_has_an_empty_state() {
-    let empty = ClickMap {
-        path: String::new(),
-        cells: vec![],
-        clicks: 0,
-        viewport: 0,
-    };
-    let html = heatmap(
-        &demo(),
-        &empty,
-        None,
-        &HeatmapView {
-            mode: "clicks",
-            pages: &[],
-            bar: &Board::default(),
-            filters: &Filters::default(),
-        },
-    )
-    .into_string();
-    clean(&html);
+    let html = heat(("", "clicks"), None, None, &Filters::default());
     let tabs = part(&html, "aria-label=\"Behaviour\"", "</nav>");
     assert!(tabs.contains("href=\"/p/d/heatmap\" aria-current=\"page\""));
     assert!(tabs.contains("href=\"/p/d/pages\"") && !tabs.contains("/pages\" aria-current"));
-    assert!(html.contains("heat-empty") && !html.contains("Most clicked"));
+    assert!(html.contains("heat-empty") && !html.contains("What people click"));
 }
 
 #[test]
@@ -552,20 +650,20 @@ fn a_heatmap_keeps_the_filters_and_names_its_environment() {
         ..Filters::default()
     };
     let list = [page("/pricing", 10, vec![hot("Buy", 9, 2)])];
-    let map = ClickMap {
-        path: "/pricing".into(),
-        cells: vec![(10, 4, 9, 2)],
-        clicks: 9,
-        viewport: 1280,
-    };
-    let view = HeatmapView {
-        mode: "rage",
-        pages: &list,
-        bar: &Board::default(),
-        filters: &f,
+    let map = clicks_of_pricing();
+    let read = HeatmapRead {
+        map: &map,
+        elements: &[],
+        scroll: None,
+        dead: None,
+        days: ("2020-12-01", "2020-12-28"),
     };
     let kept = "?path=%2Fpricing&amp;env=staging&amp;role=admin";
-    let html = heatmap(&demo(), &map, None, &view).into_string();
+    // A period it cannot read is said in place, and the filters stay.
+    let why = "choose a shorter period";
+    let refused = heat(("/pricing", "rage"), Some(Err(why)), None, &f);
+    assert!(refused.contains(why) && refused.contains("value=\"/pricing\""));
+    let html = heat(("/pricing", "rage"), Some(Ok(read)), None, &f);
     let main = &html[html.find("<main").unwrap()..];
     assert!(main.contains("<strong>staging</strong>"), "{main}");
     assert!(main.contains(&format!("/p/d/heatmap{kept}&amp;mode=scroll")));

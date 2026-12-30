@@ -12,12 +12,10 @@
   .refine label.sm { flex-basis: 110px; max-width: 150px; }
 }
 
-/* Sign-in, logo and heatmap fidelity (#591, #592) */
+/* Sign-in and logo fidelity (#591, #592) */
 @layer components {
   /* The agent's login link under the "or", as on the mockup. */
   .auth-card p.hint { font-size: 13px; line-height: 1.5; }
   .auth-card p.hint code { color: var(--ink); font-size: 12.5px; overflow-wrap: anywhere; }
-  /* The Heatmap tab before any page view: one empty card under the picker. */
-  .card.empty.heat-empty { margin-top: 16px; }
 }
 

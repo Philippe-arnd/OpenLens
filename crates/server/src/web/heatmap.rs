@@ -11,18 +11,31 @@ pub(super) struct HeatmapQuery {
     session: Option<String>,
     /// The heatmap page's tab (#548): `rage` or `scroll`; clicks otherwise.
     mode: Option<String>,
-    /// The filters of the page it is opened from, the environment first.
+    /// The filters and the period of the page it is opened from.
     #[serde(flatten)]
-    filters: FilterQuery,
+    board: crate::board_query::BoardQuery,
 }
 
+/// What a page shows beside the clicks.
+#[derive(Clone, Copy, Default)]
+pub(super) struct Beside {
+    scroll: bool,
+    dead: bool,
+}
+
+/// The cells a sketch draws, the busiest: the map of an agent, and the one
+/// over a recording, have every one.
+const SKETCHED: usize = 600;
+
 /// The click map of `path` through `pages.click_map` (#961): the UI and
-/// the MCP `pages` tool share one path.
+/// the MCP `pages` tool share one path. `cells` at most (every one when
+/// absent), with what is asked for beside them.
 pub(super) async fn click_map_for(
     state: &AppState,
     p: &openlens_meta::Project,
     path: &str,
     filters: openlens_engine::Filters,
+    (cells, beside): (Option<usize>, Beside),
 ) -> Result<openlens_engine::commands::pages::PageMap, openlens_engine::commands::Error> {
     use openlens_engine::commands::{Caller, Command, pages};
     let input = pages::ClickMapInput {
@@ -30,9 +43,9 @@ pub(super) async fn click_map_for(
         path: path.to_owned(),
         filters,
         viewport: None,
-        cells: None,
-        // Neither the page nor the overlay shows the rest.
-        clicks_only: true,
+        cells,
+        no_scroll: !beside.scroll,
+        no_dead: !beside.dead,
     };
     pages::GetClickMap::run(state, &Caller::default(), input).await
 }
@@ -72,13 +85,14 @@ async fn recorded_sessions(
     sessions
 }
 
-fn cannot_show(e: &openlens_engine::commands::Error) -> Response {
+fn cannot_show(e: &str) -> Response {
     html(
         StatusCode::BAD_REQUEST,
-        openlens_ui::message("Can't show that", &e.to_string()),
+        openlens_ui::message("Can't show that", e),
     )
 }
 
+/// `GET /p/{id}/heatmap?path=&mode=` and the filters.
 pub(super) async fn heatmap_page(
     _: crate::access::Session,
     State(state): State<AppState>,
@@ -92,86 +106,128 @@ pub(super) async fn heatmap_page(
             openlens_ui::message("Not found", "No such project."),
         );
     };
-    let f = q.filters.filters(&auth::tz_for(&state, &headers));
+    let f = match q.board.filters(&auth::tz_for(&state, &headers)) {
+        Ok(f) => f,
+        Err(e) => return cannot_show(&e.to_string()),
+    };
+    let mode = openlens_ui::heatmap_mode(q.mode.as_deref());
+    let path = q.path.unwrap_or_default();
+    let shell = openlens_ui::waiting_shell(
+        "Heatmap",
+        &openlens_ui::ProjectInfo {
+            id: &p.id,
+            name: &p.name,
+            key: &p.api_key,
+        },
+        "Reading the clicks…",
+        None,
+        &openlens_ui::ShellFilters {
+            filters: &f,
+            path: "/heatmap",
+            page: &openlens_ui::heatmap_own(&path, mode),
+            with_period: true,
+        },
+    );
+    // Streamed when slow (#686, D-073).
+    crate::streamed::page(shell, heatmap_content(state, p, f, path, mode)).await
+}
+
+/// The heatmap of `path`, or of the most viewed page, computed now.
+async fn heatmap_content(
+    state: AppState,
+    p: openlens_meta::Project,
+    f: openlens_engine::Filters,
+    path: String,
+    mode: &'static str,
+) -> Response {
     let feature_map = crate::load_map(&state, &p.id).await;
     let feature_map = feature_map.as_ref().map(|(m, _)| m);
     let bar = openlens_engine::filter_options(&state.query, &p.id, &f, feature_map).await;
     let mut bar = match bar {
         Ok(b) => b,
-        Err(e) => {
-            return html(
-                StatusCode::BAD_REQUEST,
-                openlens_ui::message("Can't show that", &e.to_string()),
-            );
-        }
+        Err(e) => return cannot_show(&e.to_string()),
     };
     crate::environments::offer(&state, &p.id, &mut bar, &f.environment).await;
     // The Heatmap tab (#592) names no page: open the most viewed one, or
     // the empty state when there is none yet.
-    let (path, first_pages) = match q.path.filter(|s| !s.is_empty()) {
-        Some(path) => (path, None),
-        None => match pages_for(&state, &p, f.clone()).await {
+    let (path, first_pages) = if path.is_empty() {
+        match pages_for(&state, &p, f.clone()).await {
             Ok(pages) => {
                 let top = pages.first().map(|pg| pg.path.clone()).unwrap_or_default();
                 (top, Some(pages))
             }
             // Not the empty state: the app may have pages.
-            Err(e) => return cannot_show(&e),
-        },
+            Err(e) => return cannot_show(&e.to_string()),
+        }
+    } else {
+        (path, None)
     };
     let info = openlens_ui::ProjectInfo {
         id: &p.id,
         name: &p.name,
         key: &p.api_key,
     };
+    let view = openlens_ui::HeatmapView {
+        path: &path,
+        mode,
+        read: None,
+        overlay: None,
+        pages: &[],
+        bar: &bar,
+        filters: &f,
+    };
     if path.is_empty() {
         // No page viewed yet: the page with its empty state, no query.
-        let none = openlens_engine::ClickMap {
-            path: String::new(),
-            cells: Vec::new(),
-            clicks: 0,
-            viewport: 0,
-        };
-        let view = openlens_ui::HeatmapView {
-            mode: "clicks",
-            pages: &[],
-            bar: &bar,
-            filters: &f,
-        };
-        return html(
-            StatusCode::OK,
-            openlens_ui::heatmap(&info, &none, None, &view),
-        );
+        return html(StatusCode::OK, openlens_ui::heatmap(&info, &view));
     }
-    let map = match click_map_for(&state, &p, &path, f.clone()).await {
-        Ok(m) => m.map,
-        Err(e) => return cannot_show(&e),
+    let beside = Beside {
+        scroll: true,
+        dead: mode == "rage",
     };
-    // The recorded visits of this page, to draw the heatmap over the real
-    // page, and the most viewed pages: the picker, and this page's labels
-    // and scroll depth (#548). Without them the map still shows.
-    let (sessions, pages) = tokio::join!(recorded_sessions(&state, &p, &f, &path), async {
-        match first_pages {
-            Some(pages) => Ok(pages),
-            None => pages_for(&state, &p, f.clone()).await,
+    // The recorded visits of this page, to draw the map over the real one,
+    // and the most viewed pages, for the picker. Without them the map still
+    // shows.
+    let (map, sessions, pages) = tokio::join!(
+        click_map_for(&state, &p, &path, f.clone(), (Some(SKETCHED), beside)),
+        recorded_sessions(&state, &p, &f, &path),
+        async {
+            match first_pages {
+                Some(pages) => Ok(pages),
+                None => pages_for(&state, &p, f.clone()).await,
+            }
         }
-    });
-    let pages = pages.unwrap_or_default();
+    );
     // Which visit shows the page is looked for when the link is followed:
     // it reads recordings.
     let overlay =
         (!sessions.is_empty()).then(|| openlens_ui::heatmap_overlay_href(&p.id, &path, &f));
+    let pages = pages.unwrap_or_default();
+    // A period it cannot read is said on the page, whose bar has another.
+    let why = map.as_ref().err().map(ToString::to_string);
+    let status = if why.is_some() {
+        StatusCode::BAD_REQUEST
+    } else {
+        StatusCode::OK
+    };
+    let read = map
+        .as_ref()
+        .map(|m| openlens_ui::HeatmapRead {
+            map: &m.map,
+            elements: &m.elements,
+            scroll: m.scroll.as_ref(),
+            dead: m.dead.as_ref(),
+            days: (&m.period.from, &m.period.to),
+        })
+        .map_err(|_| why.as_deref().unwrap_or_default());
     html(
-        StatusCode::OK,
+        status,
         openlens_ui::heatmap(
             &info,
-            &map,
-            overlay.as_deref(),
             &openlens_ui::HeatmapView {
-                mode: q.mode.as_deref().unwrap_or("clicks"),
+                read: Some(read),
+                overlay: overlay.as_deref(),
                 pages: &pages,
-                bar: &bar,
-                filters: &f,
+                ..view
             },
         ),
     )
@@ -180,6 +236,7 @@ pub(super) async fn heatmap_page(
 pub(super) async fn heatmap_json(
     _: crate::access::SessionData,
     State(state): State<AppState>,
+    headers: HeaderMap,
     Path(id): Path<String>,
     Query(q): Query<HeatmapQuery>,
 ) -> Response {
@@ -189,7 +246,10 @@ pub(super) async fn heatmap_json(
     let Some(path) = q.path else {
         return StatusCode::BAD_REQUEST.into_response();
     };
-    match click_map_for(&state, &p, &path, q.filters.filters("UTC")).await {
+    let Ok(f) = q.board.filters(&auth::tz_for(&state, &headers)) else {
+        return StatusCode::BAD_REQUEST.into_response();
+    };
+    match click_map_for(&state, &p, &path, f, (None, Beside::default())).await {
         Ok(m) => (
             [(header::CACHE_CONTROL, "no-store")],
             axum::Json(serde_json::json!({
@@ -206,6 +266,7 @@ pub(super) async fn heatmap_json(
 pub(super) async fn heatmap_overlay(
     _: crate::access::Session,
     State(state): State<AppState>,
+    headers: HeaderMap,
     Path(id): Path<String>,
     Query(q): Query<HeatmapQuery>,
 ) -> Response {
@@ -215,7 +276,10 @@ pub(super) async fn heatmap_overlay(
             openlens_ui::message("Not found", "No such project."),
         );
     };
-    let f = q.filters.filters("UTC");
+    let f = match q.board.filters(&auth::tz_for(&state, &headers)) {
+        Ok(f) => f,
+        Err(e) => return cannot_show(&e.to_string()),
+    };
     let path = q.path.unwrap_or_default();
     let session = match q.session.filter(|s| openlens_replay::valid_id(s)) {
         Some(asked) => Some(asked),

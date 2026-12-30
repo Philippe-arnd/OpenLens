@@ -15,13 +15,6 @@
   .table-card .table-head .form-sum { flex-basis: 100%; margin: 0; font-size: 13.5px; color: var(--ink-2); }
 
   /* Heatmap: ranked bars (most clicked elements) and scroll depth. */
-  ol.ranked-bars { list-style: none; margin: 0 0 8px; padding: 0; display: flex; flex-direction: column; gap: 10px; }
-  ol.ranked-bars li { display: grid; grid-template-columns: 2.2em minmax(0, 1fr) minmax(140px, 1.2fr); align-items: center; gap: 10px; font-size: 13.5px; }
-  ol.ranked-bars li:not(:has(.rank)) { grid-template-columns: minmax(0, 1fr) minmax(140px, 1.2fr); }
-  ol.ranked-bars .rank { font: 600 12.5px/1 var(--mono); color: var(--muted); }
-  ol.ranked-bars .label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  ol.ranked-bars .barcell { min-width: 0; }
-  .no-replay { display: flex; align-items: center; gap: 6px; margin: 0 0 12px; }
 
   /* Feature flow: accent tints, --good, --bad. */
   svg.sankey .node.s0 { fill: color-mix(in oklab, var(--accent) 45%, var(--surface)); }

@@ -85,7 +85,8 @@ async fn pages_map(
         path: q.path.unwrap_or_default(),
         viewport: q.viewport,
         cells,
-        clicks_only: false,
+        no_scroll: false,
+        no_dead: false,
     };
     answer(pages::GetClickMap::run(&state, &Caller::default(), input).await)
 }
