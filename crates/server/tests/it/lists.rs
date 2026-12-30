@@ -91,3 +91,39 @@ async fn the_pages_are_counted_in_all_searched_and_ordered() {
         assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{wrong}");
     }
 }
+
+/// `explore.forms`: the place of each field, and the days read.
+#[tokio::test]
+async fn the_fields_of_a_form_have_their_place() {
+    const LIST: &str = "/api/projects/default/forms";
+    let h = harness();
+    let field = |name: &str| serde_json::json!({"$pathname": "/join", "$form": "join", "$field": name, "$ms": 100});
+    let mut events = Vec::new();
+    for who in ["a", "b"] {
+        events.push(("$field", who, who, 30, field("name")));
+        events.push(("$field", who, who, 29, field("email")));
+    }
+    // Before the last day only.
+    events.push(("$field", "old", "old", 3 * 1440, field("name")));
+    send(&h, &events).await;
+    let (status, v) = api(&h, "GET", LIST, None).await;
+    assert_eq!(status, StatusCode::OK, "{v}");
+    let fields = v["forms"][0]["fields"].as_array().unwrap();
+    // The most left at first, as before.
+    let named: Vec<_> = fields
+        .iter()
+        .map(|f| (&f["name"], &f["position"]))
+        .collect();
+    assert_eq!(
+        named,
+        [(&"email".into(), &2.into()), (&"name".into(), &1.into())]
+    );
+    assert_eq!(v["forms"][0]["starts"], 3);
+    let (_, day) = api(&h, "GET", &format!("{LIST}?days=1"), None).await;
+    assert_eq!(day["forms"][0]["starts"], 2);
+    let args = serde_json::json!({"days": 1});
+    let mcp = over_mcp(&h, &reader(&h), "forms", args).await;
+    assert_eq!(mcp, day);
+    let (status, _) = api(&h, "GET", &format!("{LIST}?days=400"), None).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+}

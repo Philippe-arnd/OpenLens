@@ -96,7 +96,7 @@ pub(super) const ROUTES: &[super::Route] = &[
         "GET",
         "/api/projects/{project}/forms",
         "read",
-        "Forms and where people give up, counted per fill: sending the form ends one, the next field starts another, in the same session or not (`sessions` of a field is the fills that reached it). `partial` on each: counted on part of the 30 days' sessions, each of them whole, when there are more of them than one read returns.",
+        "Forms and where people give up over the last `days` (1 to 90, default 30), counted per fill: sending the form ends one, the next field starts another, in the same session or not (`sessions` of a field is the fills that reached it, `position` its place in the form: the median rank at which the fills first reach it). `partial` on each: counted on part of the period's sessions, each of them whole, when there are more of them than one read returns.",
     ),
     (
         "GET",

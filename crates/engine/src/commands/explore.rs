@@ -357,23 +357,38 @@ impl Command for GetLifecycle {
     }
 }
 
+/// The input of `explore.forms`.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct FormsInput {
+    /// Project id.
+    pub project: String,
+    /// The board filters.
+    #[serde(default)]
+    pub filters: Filters,
+    /// The last days read, 1 to 90; when absent, the period of `filters`,
+    /// else 30 days.
+    #[serde(default)]
+    pub days: Option<i64>,
+}
+
 /// `explore.forms`: the forms and where people give up (#232).
 pub struct Forms;
 
 impl Command for Forms {
     const NAME: &'static str = "explore.forms";
     const ACCESS: Access = Access::Read;
-    type Input = FilteredInput;
+    type Input = FormsInput;
     type Output = Vec<FormStats>;
 
     async fn run<H: Host>(
         host: &H,
         _: &Caller,
-        input: FilteredInput,
+        input: FormsInput,
     ) -> Result<Vec<FormStats>, Error> {
         let p = project(host, &input.project).await?;
+        let (f, period) = super::days::period(host, &p.id, input.filters, input.days).await?;
         let map = map(host, &p.id).await;
-        crate::forms::forms(host.query(), &p.id, map.as_ref(), &input.filters)
+        crate::forms::forms_over(host.query(), &p.id, map.as_ref(), &f, &period)
             .await
             .map_err(unavailable)
     }

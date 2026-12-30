@@ -40,6 +40,10 @@ pub struct FieldStats {
     pub revisited: i64,
     /// Median time spent in it (ms).
     pub median_ms: i64,
+    /// Its place in the form, from 1: the fields by the median rank at which
+    /// the fills first reach them, then by name (#1393). The list itself is
+    /// in another order.
+    pub position: usize,
 }
 
 /// One form.
@@ -59,7 +63,7 @@ pub struct FormStats {
     pub fields: Vec<FieldStats>,
     /// A session that abandoned it (for a replay link).
     pub abandoned_session: Option<String>,
-    /// Counted on part of the 30 days' sessions, each of them whole: one
+    /// Counted on part of the period's sessions, each of them whole: one
     /// read does not return more (#1184).
     pub partial: bool,
 }
@@ -70,6 +74,14 @@ impl FormStats {
     pub fn abandonment(&self) -> f64 {
         1.0 - self.submits as f64 / self.starts.max(1) as f64
     }
+}
+
+/// Twice the median of `v`: a whole number, the two values in the middle
+/// counting the same when there is an even number of them.
+fn twice_median(v: &mut [usize]) -> usize {
+    v.sort_unstable();
+    let at = |i: usize| v.get(i).copied().unwrap_or_default();
+    at(v.len().saturating_sub(1) / 2) + at(v.len() / 2)
 }
 
 fn median(v: &mut [i64]) -> i64 {
@@ -125,6 +137,8 @@ pub fn fold(steps: &[Step]) -> Vec<FormStats> {
         starts: f64,
         submits: f64,
         fields: HashMap<String, [f64; 3]>,
+        // The rank at which each fill first reached each field.
+        ranks: HashMap<String, Vec<usize>>,
     }
     let mut fills: BTreeMap<(String, String), Vec<Fill>> = BTreeMap::new();
     for s in steps {
@@ -205,6 +219,8 @@ pub fn fold(steps: &[Step]) -> Vec<FormStats> {
                 Some((_, back)) => *back,
                 None => {
                     fc[0] += w;
+                    let ranks = c.ranks.entry(f.clone()).or_default();
+                    ranks.push(seen.len() + 1);
                     false
                 }
             };
@@ -220,7 +236,7 @@ pub fn fold(steps: &[Step]) -> Vec<FormStats> {
     let mut out: Vec<FormStats> = forms
         .into_values()
         .map(|(mut f, fields, mut times, paths)| {
-            let c = counts.remove(&f.form).unwrap_or_default();
+            let mut c = counts.remove(&f.form).unwrap_or_default();
             (f.starts, f.submits) = (n(c.starts), n(c.submits));
             f.median_secs = median(&mut times) as f64 / 1000.0;
             f.path = paths
@@ -239,6 +255,16 @@ pub fn fold(steps: &[Step]) -> Vec<FormStats> {
                     s
                 })
                 .collect();
+            let mut order: Vec<(usize, String)> = c
+                .ranks
+                .iter_mut()
+                .map(|(name, ranks)| (twice_median(ranks), name.clone()))
+                .collect();
+            order.sort_unstable();
+            for x in &mut fl {
+                let at = order.iter().position(|(_, name)| *name == x.name);
+                x.position = at.map_or(0, |i| i + 1);
+            }
             fl.sort_by(|a, b| {
                 b.last_before_leaving
                     .cmp(&a.last_before_leaving)
@@ -256,7 +282,7 @@ pub fn fold(steps: &[Step]) -> Vec<FormStats> {
 /// The longest time in a field the SDK sends (ms).
 const MAX_MS: i64 = 3_600_000;
 
-/// Forms of the last 30 days; past what one read returns, on part of the
+/// Forms of the last 30 days, or of the period of `f`; past what one read returns, on part of the
 /// sessions, whole ([`FormStats::partial`]).
 pub async fn forms(
     q: &QueryEngine,
@@ -264,9 +290,21 @@ pub async fn forms(
     map: Option<&FeatureMap>,
     f: &Filters,
 ) -> Result<Vec<FormStats>> {
+    let period = f.period(q, project, 30).await?;
+    forms_over(q, project, map, f, &period).await
+}
+
+/// [`forms`] of `period`.
+pub(crate) async fn forms_over(
+    q: &QueryEngine,
+    project: &str,
+    map: Option<&FeatureMap>,
+    f: &Filters,
+    period: &crate::PagePeriod,
+) -> Result<Vec<FormStats>> {
     let q = &q.with_params(&f.params()?);
     let src = source(map);
-    let w = f.clause(30)?;
+    let w = period.clause(f)?;
     let form =
         "coalesce(regexp_match(properties, '\"\\$form\":\"([^\"]{1,100})\"')[1], path, '(page)')";
     let sql = format!(
@@ -417,6 +455,38 @@ mod tests {
         for x in day(&steps).fields {
             assert_eq!((x.sessions, x.revisited), (1, 1), "{x:?}");
         }
+    }
+
+    /// Filled in order twice, then once backwards: the majority says. Equal
+    /// ranks go by name, and the list keeps its own order.
+    #[test]
+    fn the_fields_have_the_place_where_most_fills_reach_them() {
+        let fill = |session: &str, fields: [&str; 3]| fields.map(|f| st(session, Some(f), 100));
+        let mut steps = Vec::new();
+        for (session, fields) in [
+            ("a", ["name", "email", "code"]),
+            ("b", ["name", "email", "code"]),
+            ("c", ["code", "email", "name"]),
+        ] {
+            steps.extend(fill(session, fields));
+        }
+        let place = |steps: &[Step]| {
+            let mut all: Vec<(usize, String)> = fold(steps)
+                .remove(0)
+                .fields
+                .into_iter()
+                .map(|x| (x.position, x.name))
+                .collect();
+            all.sort();
+            all.into_iter().map(|x| x.1).collect::<Vec<_>>()
+        };
+        assert_eq!(place(&steps), ["name", "email", "code"]);
+        assert_eq!(fold(&steps)[0].fields[0].name, "code", "the most left at");
+        // Once each way: every median rank is the same.
+        assert_eq!(place(&steps[3..]), ["code", "email", "name"]);
+        // Coming back to a field does not move it.
+        steps.push(st("b", Some("name"), 100));
+        assert_eq!(place(&steps), ["name", "email", "code"]);
     }
 
     /// `$field` sent from a sample of sessions (#702): counts are scaled

@@ -16,8 +16,6 @@ use crate::{EngineError, Filters, PagePeriod};
 
 /// The longest page path taken, in bytes.
 pub const MAX_PATH: usize = 2048;
-/// The longest period asked in days: it reads events, not daily tables.
-pub const MAX_DAYS: i64 = 90;
 
 /// What the numbers count when they are split by viewport class.
 const VIEWPORT_NOTE: &str = "Only clicks carry the viewport width: the hotspots and the click map \
@@ -114,12 +112,6 @@ impl Command for List {
 
     async fn run<H: Host>(host: &H, _: &Caller, input: ListInput) -> Result<Pages, Error> {
         let viewport = viewport(input.viewport.as_deref())?;
-        let days = input.days.unwrap_or(pages::DAYS);
-        if !(1..=MAX_DAYS).contains(&days) {
-            return Err(Error::Invalid(format!(
-                "days must be between 1 and {MAX_DAYS}"
-            )));
-        }
         let limit = input.limit.unwrap_or(pages::PAGES);
         if !(1..=pages::MAX_PAGES).contains(&limit) {
             return Err(Error::Invalid(format!(
@@ -141,14 +133,7 @@ impl Command for List {
         let map = host.feature_map(&p.id).await.map(|(m, _)| m);
         let src = crate::source(map.as_ref());
         let q = host.query();
-        let f = Filters {
-            window: match input.days {
-                Some(_) => crate::Window::Fixed,
-                None => input.filters.window.clone(),
-            },
-            ..input.filters
-        };
-        let period = f.period(q, &p.id, days).await.map_err(failed)?;
+        let (f, period) = super::days::period(host, &p.id, input.filters, input.days).await?;
         let ask = PagesAsk {
             period: &period,
             viewport,

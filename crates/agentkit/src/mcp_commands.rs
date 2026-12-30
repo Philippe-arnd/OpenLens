@@ -337,8 +337,8 @@ pub(crate) fn specs() -> Vec<ToolSpec> {
         ToolSpec {
             name: "forms",
             effect: Effect::ReadOnly,
-            description: "The app's forms, the most started first, counted per fill (sending the form ends one, the next field starts another, in the same session or not): `starts`, `submits`, median time to fill, and per field the fills that reached it (`sessions`), the abandons where it was the last field touched, the fills that came back to it and the median time; a session that gave up, to replay. `partial`: counted on part of the 30 days' sessions, each of them whole, because there are more of them than one read returns.",
-            input_schema: json!({"type":"object","properties":filtered(json!({}))}),
+            description: "The app's forms, the most started first, counted per fill (sending the form ends one, the next field starts another, in the same session or not): `starts`, `submits`, median time to fill, and per field the fills that reached it (`sessions`), the abandons where it was the last field touched, the fills that came back to it, the median time and its place in the form (`position`); a session that gave up, to replay. `partial`: counted on part of the period's sessions, each of them whole, because there are more of them than one read returns.",
+            input_schema: json!({"type":"object","properties":filtered(json!({"days":{"description":"The last days read (default 30)","type":"integer","minimum":1,"maximum":90}}))}),
         },
         ToolSpec {
             name: "audience",
@@ -845,7 +845,7 @@ pub(crate) fn call(c: &dyn Api, name: &str, args: &Value) -> Option<Result<Value
             let keys = ["env", "role", "release", "by"];
             get(c, &query(args, "/lifecycle", &keys))
         }
-        "forms" => get(c, &query(args, "/forms", FILTERS)),
+        "forms" => get(c, &numbered(args, "/forms", FILTERS, &["days"])),
         "agent_visitors" => {
             let days = args.get("days").and_then(Value::as_i64);
             let q = days.map_or_else(String::new, |d| format!("?days={d}"));

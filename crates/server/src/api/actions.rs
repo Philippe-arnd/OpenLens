@@ -48,7 +48,6 @@ pub(super) fn routes() -> Router<AppState> {
         )
         .route("/api/projects/{project}/acquisition", get(acquisition))
         .route("/api/projects/{project}/lifecycle", get(lifecycle))
-        .route("/api/projects/{project}/forms", get(forms))
         .route("/api/projects/{project}/audience", get(audience))
         .route("/api/projects/{project}/agent-visitors", get(agents))
         .route("/api/projects/{project}/live", get(live))
@@ -492,23 +491,6 @@ fn filtered(p: Project, q: &FilterQuery) -> explore::FilteredInput {
     explore::FilteredInput {
         filters: q.filters("UTC"),
         project: p.id,
-    }
-}
-
-/// `GET /api/projects/{id}/forms`: `explore.forms`.
-async fn forms(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Path(id): Path<String>,
-    Query(q): Query<FilterQuery>,
-) -> Response {
-    let p = match open(&state, &headers, &id).await {
-        Ok(p) => p,
-        Err(r) => return *r,
-    };
-    match explore::Forms::run(&state, &Caller::default(), filtered(p, &q)).await {
-        Ok(forms) => Json(json!({ "forms": forms })).into_response(),
-        Err(e) => failed(e),
     }
 }
 
