@@ -18,7 +18,7 @@ Plain words first. Generic category terms (funnel, retention, heatmap, feature f
 | Used with | On a feature page: the features used in the same sessions, which comes first, and how often the second succeeds with and without the first |
 | Automatic release | A release named `YYYY-MM-DD.N` by the server when a new build fingerprint arrives with no release |
 | Time in staging | On the Releases page: from a build's first event in staging to its first in production |
-| Release comparison | On the Releases page and in `release_report`: a release against the 7 days before it, other days or another release, each measure with its interval and samples (D-210). OpenLens gives no verdict: the finding on the release says what it did |
+| Release comparison | On the Releases page and in `release_report`: a release against the 7 days before it, other days or another release, each measure with its interval and samples (D-210), and how many are clearly better or worse (D-397). OpenLens gives no verdict: the finding on the release says what it did |
 | Solo audience | A project with 2 identified users at most over 30 days (#1002, D-160): every insight, release and map read says so first and shows per-person numbers as *not enough people to tell* |
 | Server routes | Quality › Routes (#622) and `routes`: requests, 5xx share and response times per server route template, from the server SDK, with a ten-day p95 line and the move since the release before; the Errors page keeps one line and a link |
 | Request label | *By label* under a route on Quality › Routes, `labels` in `routes` (#1239, D-321): a route's requests by the word the app gives each one (`token`, `web`, `mcp:list_tasks`), never a person; `(other)` holds those that cannot be kept |

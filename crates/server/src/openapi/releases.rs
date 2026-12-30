@@ -12,7 +12,7 @@ pub(super) const ROUTES: &[super::Route] = &[
         "GET",
         "/api/projects/{project}/releases/{release}/report",
         "read",
-        "One release (`env`: its environment, production by default) compared with the days before it (`before_days`, 1 to 28, default 7) or with another release (`with`): numbers, no verdict (#1145). Every check has its value before and after, the difference, its 95% interval and p-value for a share, and both samples (sessions with errors, bounce, tasks, Web Vitals, features with a success event, goals and guardrails, server routes, restarts); then the new error groups, the releases that touched each feature, and the `finding` recorded on it.",
+        "One release (`env`: its environment, production by default) compared with the days before it (`before_days`, 1 to 28, default 7) or with another release (`with`): numbers, no verdict (#1145). Every check has its value before and after, the difference, its 95% interval and p-value for a share, and both samples (sessions with errors, bounce, tasks, Web Vitals, features with a success event, goals and guardrails, server routes, restarts, the share of the people who used each feature, its sessions with an error on it, and the visits that did well). `higher_is_better` says which way a measure is better, absent when it has none; `clear` is `better` or `worse` when the interval leaves out 0, absent otherwise. `better`, `worse`, `unclear` and `without_range` count the measures, each once: they say how many moved, not what the release is worth. Then the new error groups, the releases that touched each feature, and the `finding` recorded on it.",
     ),
     (
         "POST",
