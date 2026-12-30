@@ -35,14 +35,17 @@ echo "5. the API refuses requests without the token"
 CODE=$(curl -s -o /dev/null -w '%{http_code}' "$BASE/api/projects")
 [ "$CODE" = 401 ] || fail "api without token gave $CODE"
 
-echo "6. a login link opens the board, which shows the data"
+echo "6. a login link opens Home, and the events page shows the data"
 URL=$(curl -fsS -X POST "$BASE/api/login-links" -H "authorization: Bearer $TOKEN" |
       python3 -c 'import json,sys; print(json.load(sys.stdin)["url"])')
 PATH_ONLY="/l/${URL##*/l/}"
 curl -fsS "$BASE$PATH_ONLY" | grep -q "Continue" || fail "login link page"
 COOKIE=$(curl -s -o /dev/null -D - -X POST "$BASE$PATH_ONLY" | tr -d '\r' | sed -n 's/^[Ss]et-[Cc]ookie: \(ol_session=[^;]*\).*/\1/p')
 [ -n "$COOKIE" ] || fail "login link set no cookie"
-curl -fsS -H "cookie: $COOKIE" "$BASE/p/default" | grep -q "Is the product getting better?" || fail "board"
-curl -fsS -H "cookie: $COOKIE" "$BASE/p/default/events" | grep -q "smoke" || fail "events page"
+# Read whole first: grep -q stops at the first match, and curl would fail.
+PAGE=$(curl -fsS -H "cookie: $COOKIE" "$BASE/p/default")
+grep -q 'class="card measures"' <<< "$PAGE" || fail "Home has no measures"
+PAGE=$(curl -fsS -H "cookie: $COOKIE" "$BASE/p/default/events")
+grep -q "smoke" <<< "$PAGE" || fail "events page"
 
 echo "SMOKE OK"
