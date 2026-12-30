@@ -66,17 +66,11 @@ pub(crate) async fn page(
                 .format("%Y-%m-%d")
                 .to_string();
             let pending = q.pending();
-            // Those that ended stay on the page, after the others (D-381).
-            let mut rows = ev.rows;
-            rows.extend(ev.past);
             html_page(
                 StatusCode::OK,
                 openlens_ui::goals(
                     &info,
-                    &rows,
-                    &ev.choices,
-                    &ev.objectives,
-                    &ev.unavailable,
+                    &ev,
                     &default_deadline,
                     openlens_ui::RowActions {
                         me: Some((v.id.as_str(), v.admin)),

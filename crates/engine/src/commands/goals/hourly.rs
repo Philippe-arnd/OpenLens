@@ -76,9 +76,8 @@ pub(super) async fn followed<H: Host>(host: &H, p: &Project) -> Result<Evaluated
             .map(|v| choice(now::SUGGESTED.to_owned(), v, &read.error_rates()))
             .into_iter()
             .collect(),
-        unavailable: Vec::new(),
         unread: read.unread,
-        release_days: Vec::new(),
+        ..Evaluated::default()
     })
 }
 

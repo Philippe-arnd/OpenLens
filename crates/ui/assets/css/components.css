@@ -254,11 +254,6 @@
   .shared-banner .blob { width: 16px; height: 16px; }
 
   /* Goals (#235) */
-  svg.goal-chart { width: 100%; height: auto; display: block; margin: 6px 0; }
-  svg.goal-chart .target { stroke: var(--good); stroke-width: 1.5; stroke-dasharray: 4 3; }
-  svg.goal-chart .tlabel { font-size: 12.5px; fill: var(--good); }
-  svg.goal-chart .series { fill: none; stroke: var(--violet); stroke-width: 2; }
-  svg.goal-chart .dot { fill: var(--violet); stroke: var(--surface); stroke-width: 2; }
 
   /* Explorer (#222) */
   ul.plain-list { list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 6px; font-size: 13.5px; }

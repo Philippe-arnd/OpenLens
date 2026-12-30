@@ -13,10 +13,6 @@
   .people-tabs .section-tabs { margin: 0; border-bottom: 0; }
 
   /* Goals: the value now, the progress bar (SVG rects), the forms. */
-  .goal-now { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; }
-  .goal-now .kpi-value { font-size: 26px; }
-  .goal-now strong { color: var(--ink); font-weight: 550; }
-  .goal-progress { display: flex; flex-direction: column; gap: 6px; }
   .goal-choices { display: flex; flex-direction: column; gap: 8px; }
   .goal-choice { border: 1px solid var(--line); border-radius: var(--r-s); background: var(--surface); }
   .goal-choice[open] { border-color: color-mix(in oklab, var(--accent) 35%, var(--line)); }

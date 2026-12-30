@@ -1,11 +1,19 @@
-//! Goals and objectives.
-//!
-//! Moved out of `lib.rs` as is (#307).
+//! The Goals page (#235, #1337): one line per goal, then the measures
+//! without a goal, the objectives and what is over.
+
+use chrono::Datelike;
 
 use super::*;
+use crate::glossary::bubble;
+use crate::page_head::{PageHead, page_head};
 
-/// The rows the Goals page shows, as `goals.list` returns them (#494).
-pub use openlens_engine::commands::goals::{GoalChoice, GoalRow, GuardRow, ObjectiveRow};
+mod list;
+mod objectives;
+
+/// What the Goals page shows, as `goals.list` returns it (#494).
+pub use openlens_engine::commands::goals::{
+    Evaluated, GoalChoice, GoalRow, KeyResult, ObjectiveRow,
+};
 
 pub(crate) fn kpi_fmt(v: f64, share: bool) -> String {
     if share {
@@ -13,8 +21,22 @@ pub(crate) fn kpi_fmt(v: f64, share: bool) -> String {
     } else if v.abs() >= 100.0 {
         format!("{v:.0}")
     } else {
-        format!("{v:.2}")
+        // Nobody writes 40 people as 40.00.
+        let two = format!("{v:.2}");
+        two.trim_end_matches('0').trim_end_matches('.').to_owned()
     }
+}
+
+/// A day in words: "31 March", with its year when it is not this one.
+fn day_in_words(day: &str) -> String {
+    chrono::NaiveDate::parse_from_str(day, "%Y-%m-%d").map_or_else(
+        |_| day.to_owned(),
+        |d| {
+            let this = d.year() == chrono::Utc::now().year();
+            d.format(if this { "%-d %B" } else { "%-d %B %Y" })
+                .to_string()
+        },
+    )
 }
 
 /// A limit somebody chose for the KPI (a target, a guardrail), as written.
@@ -32,45 +54,6 @@ fn kpi_beside(v: f64, limit: f64, share: bool) -> String {
         openlens_engine::shares::beside(v, limit)
     } else {
         kpi_fmt(v, false)
-    }
-}
-
-/// The KPI per release with the target as a line (one axis, SVG).
-pub(crate) fn goal_chart(r: &GoalRow) -> Markup {
-    let (w, h) = (320.0_f64, 90.0_f64);
-    let vals: Vec<f64> = r
-        .series
-        .iter()
-        .map(|x| x.1)
-        .chain([r.goal.target])
-        .chain(r.current)
-        .collect();
-    let max = vals.iter().copied().fold(f64::MIN, f64::max).max(1e-9);
-    let y = |v: f64| h - 6.0 - (v / max) * (h - 16.0);
-    let n = r.series.len().max(1);
-    let x = |i: usize| {
-        if n == 1 {
-            w / 2.0
-        } else {
-            8.0 + i as f64 * (w - 16.0) / (n - 1) as f64
-        }
-    };
-    let line: String = r
-        .series
-        .iter()
-        .enumerate()
-        .map(|(i, (_, v))| format!("{}{:.1} {:.1}", if i == 0 { "M" } else { "L" }, x(i), y(*v)))
-        .collect();
-    let ty = y(r.goal.target);
-    html! {
-        svg.goal-chart viewBox={ "0 0 " (w) " " (h) } role="img" aria-label={ (r.label) " per release, target " (kpi_limit(r.goal.target, r.share)) } {
-            line.target x1="0" x2=(w) y1=(format!("{ty:.1}")) y2=(format!("{ty:.1}")) {}
-            text.tlabel x=(w - 4.0) y=(format!("{:.1}", ty - 3.0)) text-anchor="end" { "target " (kpi_limit(r.goal.target, r.share)) }
-            @if r.series.len() > 1 { path.series d=(line) {} }
-            @for (i, (d, v)) in r.series.iter().enumerate() {
-                circle.dot cx=(format!("{:.1}", x(i))) cy=(format!("{:.1}", y(*v))) r="3.5" { title { (d) ": " (kpi_fmt(*v, r.share)) } }
-            }
-        }
     }
 }
 
@@ -116,78 +99,6 @@ fn goal_tone(good: bool, bad: bool) -> &'static str {
         "tag tone-bad"
     } else {
         "tag"
-    }
-}
-
-/// One goal as a card: status, now against the target, the progress bar,
-/// the trend, guardrails and what moved it.
-fn goal_card(pid: &str, r: &GoalRow, admin: bool) -> Markup {
-    let g = &r.goal;
-    let gap = r.gap;
-    let id = format!("goal-{}", g.id);
-    html! {
-        article.card.pad.stack.goal aria-labelledby=(id) {
-            div.section-head {
-                h2 id=(id) { (r.label) }
-                span class=(goal_tone(r.good, r.bad)) { (r.status) }
-            }
-            @if !r.app_outcomes.is_empty() {
-                p.small.muted { "App outcome: " @for (i, o) in r.app_outcomes.iter().enumerate() { @if i > 0 { ", " } strong { (o.name) } } }
-            }
-            div.goal-now {
-                span.kpi-value { (r.current.map_or_else(|| "—".into(), |c| kpi_beside(c, g.target, r.share))) }
-                span.muted { "target " strong { (kpi_limit(g.target, r.share)) } " by " (g.deadline) @if r.days_left > 0 { " (" (r.days_left) " days)" } }
-            }
-            @if let Some(t) = travelled(g, r.current) {
-                div.goal-progress {
-                    (goal_progress(t))
-                    span.small.muted { (pct(t)) " of the way from " (kpi_fmt(g.baseline, r.share)) }
-                }
-            }
-            @if gap.is_some() || r.projected.is_some() {
-                p.small.muted {
-                    @if let Some(gp) = gap { "Gap " (kpi_fmt(gp.abs(), r.share)) }
-                    @if let Some(pj) = r.projected { @if gap.is_some() { " · " } "straight line at the deadline " (kpi_fmt(pj, r.share)) }
-                }
-            }
-            @if let Some(e) = &g.ended {
-                p.small.muted {
-                    @if e.value.is_some() { "Ended on " (e.day) ". The value is the one of that day." }
-                    @else { "Ended on " (e.day) ". The value of that day could not be read." }
-                }
-            } @else {
-                @if r.days_left < 0 && g.releases.is_none() {
-                    p.small.muted { "The deadline is over. The value of the last day is not read yet." }
-                }
-                (goal_chart(r))
-            }
-            @for gr in &r.guards {
-                p.small {
-                    @if gr.breached { span.tag.tone-bad { "guardrail breached" } } @else { span.tag.tone-good { "guardrail ok" } }
-                    " " (gr.label) " " strong { (gr.current.map_or_else(|| "—".into(), |c| kpi_beside(c, gr.limit, gr.share))) }
-                    span.muted { " (limit " (kpi_limit(gr.limit, gr.share)) ")" }
-                }
-            }
-            @if !r.moves.is_empty() || !r.marks.is_empty() {
-                details {
-                    summary.small { "What moved it" }
-                    ul.plain-list.small {
-                        @for m in &r.moves {
-                            li { "Release " code { (m.release) } " (" (m.day) "): "
-                                strong { (if m.delta > 0.0 { "+" } else { "−" }) (kpi_fmt(m.delta.abs(), r.share)) } }
-                        }
-                        @for m in &r.marks { li { span.muted { (m.day) } " " (m.text) } }
-                    }
-                }
-            }
-            @if let Some(n) = g.releases { p.muted.small { "Deadline set as " (n) " releases from " (g.releases_from.as_ref().unwrap_or(&g.created)) "." } }
-            @if !g.owner.is_empty() { p.muted.small { "Owner: " (g.owner) } }
-            @if admin {
-                div.actions {
-                    a.btn.ghost href=(crate::detail::confirm_item_href(&format!("/p/{pid}/goals"), Confirm::Remove, &g.id)) { "Remove…" }
-                }
-            }
-        }
     }
 }
 
@@ -243,15 +154,10 @@ fn set_goal(pid: &str, choices: &[GoalChoice], deadline: &str) -> Markup {
     }
 }
 
-/// Goals on KPIs (#235): target, gap, progress, trajectory; in the v2
-/// parts (#550): goal cards with progress bars, the forms as form cards.
-/// `rows` holds the goals that run, then those that ended (D-381).
+/// The Goals page. `deadline` is the one a form starts with.
 pub fn goals(
     p: &ProjectInfo<'_>,
-    rows: &[GoalRow],
-    choices: &[GoalChoice],
-    objectives: &[ObjectiveRow],
-    unavailable: &[(String, String, String)],
+    ev: &Evaluated,
     deadline: &str,
     viewer: RowActions<'_>,
 ) -> Markup {
@@ -260,123 +166,48 @@ pub fn goals(
     // `?confirm=remove&item=<id>`: the dialog removing that goal or
     // objective (#681); its POST checks the typed word.
     let removing = |id: &str| admin && Pending::asks(viewer.pending, Confirm::Remove, id);
-    let (running, ended): (Vec<&GoalRow>, Vec<&GoalRow>) = rows.iter().partition(|r| r.goal.open());
-    let open: Vec<&ObjectiveRow> = objectives
-        .iter()
-        .filter(|o| o.objective.archived.is_none())
-        .collect();
-    let past: Vec<&ObjectiveRow> = objectives
-        .iter()
-        .filter(|o| o.objective.archived.is_some())
-        .collect();
+    let n = ev.rows.len();
+    // Every deadline is YYYY-MM-DD: the greatest is the last.
+    let last = ev.rows.iter().map(|r| r.goal.deadline.as_str()).max();
+    let line = html! {
+        @match last {
+            Some(day) => { (n) " " (if n == 1 { "goal" } else { "goals" }) ", until " (day_in_words(day)) },
+            None => { "No goal yet" },
+        }
+    };
+    let about = html! { "A goal is a number you want to reach, by a date. It gives a measure its colour: better, too close to call, or worse than the goal." };
+    let offer = html! {
+        @if admin && !ev.choices.is_empty() {
+            a.btn.primary href="#set-goal-h" { (icon("plus")) "Set a goal" }
+        }
+    };
+    let free = list::without_a_goal(ev, admin);
     layout(
         "Goals",
         Some(p),
         html! {
-            div.board.people {
-                div.page-head { div {
-                    h1 { "Goals" }
-                    p { "Where we want each number to be, by when, and where the trend leads. Targets are suggested from the releases so far; one click sets them." }
-                } }
-                @if !open.is_empty() {
-                    section.card.pad.stack aria-labelledby="obj-h" {
-                        div.section-head { h2 id="obj-h" { "Objectives" } }
-                        @for o in &open {
-                            div.objective {
-                                p {
-                                    strong { (o.objective.title) } " "
-                                    span class=(goal_tone(o.good, o.bad)) { (o.status) }
-                                    span.muted.small { " · until " (o.objective.end) }
-                                }
-                                ul.plain-list.small { @for (label, now, target, share, st) in &o.results {
-                                    li { (label) ": " strong { (now.map_or_else(|| "—".into(), |c| kpi_beside(c, *target, *share))) } " → " (kpi_limit(*target, *share)) " · " (st) }
-                                } }
-                                @if admin { a.btn.ghost href=(crate::detail::confirm_item_href(&page, Confirm::Remove, &o.objective.id)) { "Remove…" } }
-                            }
-                        }
-                        p.muted.small { "An objective is missed when one of its key results is, reached when all are, and is archived with the final values when its period ends." }
-                    }
-                }
-                @if running.is_empty() {
-                    (empty_state("flag", if admin { "No goal yet: pick a KPI below, its suggested target is the best release so far or a 10% step, whichever is closer." } else { "No goal yet." }, None))
+            div.goals-page {
+                (page_head(&PageHead { title: "Goals", about: Some(about), line, actions: offer }))
+                @if n == 0 {
+                    (free)
                 } @else {
-                    section aria-labelledby="goals-h" {
-                        h2.eyebrow id="goals-h" { "Goals" span.count { (running.len()) } }
-                        div.people-grid { @for r in &running { (goal_card(p.id, r, admin)) } }
-                    }
+                    (list::your_goals(p.id, ev, admin))
+                    (free)
                 }
-                @if !ended.is_empty() {
-                    section aria-labelledby="past-goals-h" {
-                        h2.eyebrow id="past-goals-h" { "Past goals" span.count { (ended.len()) } }
-                        div.people-grid { @for r in &ended { (goal_card(p.id, r, admin)) } }
-                    }
-                }
-                @if admin && !choices.is_empty() { (set_goal(p.id, choices, deadline)) }
+                (objectives::open(p.id, ev, admin))
+                @if admin && !ev.choices.is_empty() { (set_goal(p.id, &ev.choices, deadline)) }
                 // Where the board's "Set goal" lands for someone who cannot.
                 @if !admin { p.muted.small #set-goal-h { "Only an admin can set a goal." } }
-                @if admin && !unavailable.is_empty() {
-                    details.card.pad.small {
-                        summary.muted { "Not available as goals here (" (unavailable.len()) ")" }
-                        ul.plain-list.small { @for (_, label, why) in unavailable {
-                            li { strong { (label) } ": " (why) }
-                        } }
-                    }
-                }
-                @if admin && !running.is_empty() {
-                    (crate::components::action_dialog(
-                        &crate::components::ActionDialog {
-                            id: "set-objective",
-                            icon: "flag",
-                            label: "Set an objective",
-                            action: &format!("/p/{}/objectives", p.id),
-                            submit: "Set the objective",
-                            note: html! { "It is reached when every key result is." },
-                            open: false,
-                        },
-                        html! {
-                            p.muted { "A few goals under one title, until a date." }
-                            div.form-grid {
-                                label.field { "Objective"
-                                    input type="text" name="title" required maxlength="140" placeholder="Make onboarding effortless";
-                                }
-                                @for (i, name) in ["goal1", "goal2", "goal3"].iter().enumerate() {
-                                    label.field { "Key result " (i + 1)
-                                        select name=(name) {
-                                            option value="" { (if i == 0 { "key result…" } else { "(optional)" }) }
-                                            @for r in &running { option value=(r.goal.id) { (r.label) " → " (kpi_limit(r.goal.target, r.share)) } }
-                                        }
-                                    }
-                                }
-                                label.field { "Until"
-                                    input type="date" name="end" value=(deadline) required;
-                                    small { "The end of the period (YYYY-MM-DD)." }
-                                }
-                            }
-                        },
-                    ))
-                }
-                @if !past.is_empty() {
-                    section.card.pad.stack aria-labelledby="past-h" {
-                        div.section-head { h2 id="past-h" { "Past objectives" } }
-                        ul.plain-list.small { @for o in &past {
-                            @if let Some(a) = &o.objective.archived {
-                                li {
-                                    strong { (o.objective.title) } " "
-                                    span class=(goal_tone(a.achieved, !a.achieved)) { (if a.achieved { "achieved" } else { "missed" }) }
-                                    span.muted { " · " (o.objective.start) " – " (o.objective.end) }
-                                    @for (_, label, v, t, ok) in &a.results { @let share = openlens_engine::goals::label_is_share(label); br; (label) ": " (v.map_or_else(|| "—".into(), |x| kpi_beside(x, *t, share))) " (target " (kpi_limit(*t, share)) ") " (if *ok { "✓" } else { "✗" }) }
-                                }
-                            }
-                        } }
-                    }
-                }
+                @if admin && n > 0 { (objectives::set(p.id, &ev.rows, deadline)) }
+                (list::past_goals(p.id, ev, admin))
+                (objectives::past(ev))
             }
-            @for r in rows.iter().filter(|r| removing(r.goal.id.as_str())) {
-                (crate::detail::word_dialog(&format!("Remove the goal {}?", r.label),
-                    html! { "It is no longer tracked. The KPI itself stays." },
+            @for r in ev.rows.iter().chain(&ev.past).filter(|r| removing(r.goal.id.as_str())) {
+                (crate::detail::word_dialog(&format!("Remove the goal on {}?", r.name),
+                    html! { "It is no longer tracked. The measure itself stays." },
                     &format!("/p/{}/goals/{}/delete", p.id, crate::url_enc(&r.goal.id)), Confirm::Remove, "Remove", &page))
             }
-            @for o in objectives.iter().filter(|o| removing(o.objective.id.as_str())) {
+            @for o in ev.objectives.iter().filter(|o| removing(o.objective.id.as_str())) {
                 (crate::detail::word_dialog(&format!("Remove the objective {}?", o.objective.title),
                     html! { "It is no longer tracked. Its goals stay." },
                     &format!("/p/{}/objectives/{}/delete", p.id, crate::url_enc(&o.objective.id)), Confirm::Remove, "Remove", &page))
@@ -384,3 +215,6 @@ pub fn goals(
         },
     )
 }
+
+#[cfg(test)]
+mod tests;

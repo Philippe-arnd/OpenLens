@@ -409,6 +409,7 @@ mod tests {
         let src = [
             include_str!("goals.rs"),
             include_str!("releases.rs"),
+            include_str!("goals/objectives.rs"),
             include_str!("timeline_page.rs"),
             include_str!("slo.rs"),
             include_str!("maintenance.rs"),
