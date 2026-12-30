@@ -1,13 +1,9 @@
 /* Shell (#540) */
 @layer components {
   /* Sidebar: brand, project switcher, Go to…, the sections, the user menu. */
-  .side { position: sticky; top: 0; z-index: 2; flex: none; display: flex; flex-direction: column; box-sizing: border-box; height: 100dvh; width: 232px; gap: 12px;
+  .side { position: sticky; top: 0; z-index: 2; flex: none; display: flex; flex-direction: column; box-sizing: border-box; height: 100dvh; width: 240px; gap: 12px;
     padding: 16px 12px 12px; border-right: 1px solid var(--line); background: var(--bg); overflow: hidden auto; font-size: var(--step-0); }
   .side .brand { padding: 2px 6px; }
-  :is(.side, .drawer) .switch { display: flex; align-items: center; gap: 10px; padding: 8px 10px; margin: 0; border: 1px solid var(--line); border-radius: var(--r);
-    background: var(--raised); color: var(--ink); font-size: var(--step-0); font-weight: 500; }
-  .side .switch:hover { text-decoration: none; border-color: color-mix(in oklab, var(--accent) 40%, var(--line)); }
-  :is(.switch, .me) .label small { display: block; color: var(--muted); font-size: 12.5px; font-weight: 400; }
   .monogram { width: 24px; height: 24px; border-radius: 7px; display: grid; place-items: center; flex: none;
     font-size: 12.5px; font-weight: 600; line-height: 1; color: var(--accent); background: color-mix(in oklab, var(--accent) var(--tint), transparent); }
   .side form.goto { position: relative; margin: 0; }
@@ -96,8 +92,6 @@
   .short-title, .env-badge { display: block; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
   .env-badge { flex: none; margin-right: auto; padding: 2px 8px; border-radius: var(--r-pill); background: var(--line-2); font: 12px var(--mono); }
   .filters-btn { flex: none; min-height: 36px; white-space: nowrap; }
-  .drawer[popover] { inset: 0 auto 0 0; margin: 0; width: min(300px, 86vw); height: 100dvh; }
-  .drawer-foot { margin-top: auto; border-top: 1px solid var(--line-2); }
   .sheet[popover] { inset: auto 0 0; margin: 0; padding: 12px; width: 100%; max-height: 85dvh; border: 1px solid var(--line); background: var(--surface); }
   .sheet .field :is(select, input) { font-size: 16px; }
   .sheet .pop-foot { justify-content: flex-end; }

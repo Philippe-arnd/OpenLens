@@ -50,7 +50,7 @@ fn breadcrumbs_follow_the_section_and_the_instance_pages() {
     // Every settings page is in exactly one scope.
     let project: Vec<&str> = NAV
         .iter()
-        .filter(|g| g.label == "Settings")
+        .filter(|g| g.label == "Project settings")
         .flat_map(|g| g.tabs.iter().flat_map(|t| t.2.iter().copied()))
         .collect();
     let all: Vec<&str> = project
@@ -70,10 +70,12 @@ fn breadcrumbs_follow_the_section_and_the_instance_pages() {
 
 #[test]
 fn the_sidebar_has_distinct_icons_and_every_page_keeps_its_url() {
+    let page = layout("Events", Some(&demo()), html! {}).into_string();
     let icons: std::collections::HashSet<_> = NAV.iter().map(|g| g.icon).collect();
     assert_eq!(icons.len(), NAV.len(), "one distinct icon per entry");
-    // One digit per access key (#621: nine entries, 1–9).
-    assert!(NAV.len() <= 9);
+    // Nine sections and the settings: more would not fit a 720 px screen,
+    // which the browser tests measure.
+    assert!(NAV.len() <= 10);
     let paths: Vec<_> = NAV
         .iter()
         .flat_map(|g| g.tabs.iter().map(|t| t.0))
@@ -103,9 +105,72 @@ fn the_sidebar_has_distinct_icons_and_every_page_keeps_its_url() {
         "/features",
         "/digest",
         "/settings",
+        "/routes",
+        "/heatmap",
+        "/retention",
+        "/handbook",
+        "/actions",
+        "/settings/install",
+        "/settings/alerts",
+        "/settings/sharing",
+        "/settings/environments",
+        "/settings/data",
     ] {
         assert!(paths.contains(&old), "{old} is reachable");
+        // From any page: the menu, a tab or the palette.
+        let link = format!("href=\"/p/d{old}\"");
+        assert!(page.contains(&link), "{old} is linked");
     }
+    // The pages of all projects are in the project switch.
+    let switch = &page[page.find("id=\"switch-menu\"").unwrap()..];
+    let switch = &switch[..switch.find("</div>").unwrap()];
+    assert!(switch.contains("href=\"/projects\""), "{switch}");
+}
+
+thread_local! {
+    static WAITING_NOW: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
+}
+
+/// The page *Events* with `n` decisions waiting in the project.
+fn page_with_waiting(n: Option<usize>) -> String {
+    set_waiting_source(|_| WAITING_NOW.with(std::cell::Cell::get));
+    WAITING_NOW.with(|w| w.set(n));
+    let html = layout("Events", Some(&demo()), html! {}).into_string();
+    WAITING_NOW.with(|w| w.set(None));
+    html
+}
+
+/// #1305: the menu and the drawer say how many decisions wait, to the eye
+/// and in the name of the link, and nothing when none does or nobody knows.
+#[test]
+fn next_actions_says_how_many_decisions_wait() {
+    for n in [None, Some(0)] {
+        let html = page_with_waiting(n);
+        assert!(
+            !html.contains("class=\"nav-count\"") && !html.contains("decision"),
+            "{n:?}"
+        );
+    }
+    let html = page_with_waiting(Some(4));
+    let name = "aria-label=\"Next actions, 4 decisions wait\"";
+    assert_eq!(html.matches(name).count(), 2, "sidebar and drawer: {html}");
+    let badge = "<span class=\"nav-count\" aria-hidden=\"true\">4</span>";
+    assert_eq!(html.matches(badge).count(), 2, "{html}");
+    let one = page_with_waiting(Some(1));
+    assert!(one.contains("Next actions, 1 decision waits"), "{one}");
+}
+
+/// #1305: a reader without the right sees no Administration (the source of
+/// the rights says no here), and the project's settings are drawn once in
+/// each menu, after the sections.
+#[test]
+fn the_settings_are_at_the_bottom_and_administration_needs_the_right() {
+    let html = layout("Install", Some(&demo()), html! {}).into_string();
+    let side = &html[html.find("<aside class=\"side\"").unwrap()..html.find("</aside>").unwrap()];
+    let at = "href=\"/p/d/settings\" title=\"Project settings\" aria-current=\"page\"";
+    assert_eq!(side.matches(at).count(), 1, "{side}");
+    assert!(side.find("title=\"Product\"").unwrap() < side.find(at).unwrap());
+    assert!(!html.contains("title=\"Administration\""), "{html}");
 }
 
 #[test]
@@ -127,10 +192,7 @@ fn a_page_shows_its_section_tabs_with_the_current_one_marked() {
         section_tabs("Focus board", &p).into_string().is_empty(),
         "the board"
     );
-    assert_eq!(
-        group_of("Focus board").map(|g| g.label),
-        Some("Focus board")
-    );
+    assert_eq!(group_of("Focus board").map(|g| g.label), Some("Home"));
 }
 
 /// A project may bear the name of a page: that page still says where it
@@ -157,7 +219,7 @@ fn a_project_named_like_a_page_keeps_that_page_in_its_section() {
     let html = layout("Heatmap", Some(&p), html! {}).into_string();
     assert!(
         html.contains("title=\"Behaviour\" aria-current=\"page\"")
-            && !html.contains("title=\"Focus board\" aria-current=\"page\""),
+            && !html.contains("title=\"Home\" aria-current=\"page\""),
         "{html}"
     );
     // A page outside the sections, too.
@@ -237,10 +299,18 @@ fn the_phone_menu_names_every_section_without_a_script() {
     let menu = &html[html.find(r#"id="nav-drawer" popover"#).unwrap()..];
     let menu = &menu[..menu.find("</header>").unwrap()];
     for g in NAV.iter() {
-        assert!(menu.contains(&format!("{}</a>", g.label)), "{}", g.label);
+        assert!(
+            menu.contains(&format!("{}</span></a>", g.label)),
+            "{}",
+            g.label
+        );
     }
     assert!(menu.contains(r#"aria-current="page""#), "{menu}");
     assert!(menu.contains(r#"form="logout""#), "the account is in it");
+    assert!(
+        menu.contains(r#"popovertargetaction="hide" aria-label="Close the menu""#),
+        "it closes with its own button"
+    );
     assert!(
         html.contains(r#"<form id="logout" method="post""#),
         "{html}"
@@ -278,7 +348,7 @@ fn the_phone_bar_opens_the_drawer_and_the_palette_as_popovers() {
         .unwrap();
     // The palette is out of the shell, so a dialog's `inert` page never
     // swallows it, and it holds the Go to… form and the page's links.
-    assert!(palette > html.find("</footer>").unwrap());
+    assert!(palette > html.find("</main>").unwrap());
     let pal = &html[palette..];
     assert!(pal.contains(r#"action="/p/d/go""#) && pal.contains(r#"href="/p/d/events""#));
     assert_eq!(html.matches(crate::palette_tag()).count(), 1);
@@ -486,7 +556,7 @@ fn an_open_confirmation_leaves_the_page_behind_it_inert() {
     .into_string();
     let shell = html.find("<div class=\"shell\" inert>").unwrap();
     let open = html.find("<dialog").unwrap();
-    let shell_end = html.rfind("</footer>").unwrap();
+    let shell_end = html.rfind("</main>").unwrap();
     assert!(open > shell_end, "the dialog is outside the inert shell");
     assert!(html.find("Before").unwrap() > shell && html.find("After").unwrap() < shell_end);
     assert_eq!(html.matches("<dialog").count(), 1);

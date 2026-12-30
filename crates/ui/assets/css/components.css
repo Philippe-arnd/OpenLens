@@ -16,12 +16,6 @@
   .section-tabs a[aria-current="page"] { color: var(--ink); border-bottom-color: var(--ink); }
   .side .label { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .side .expand { display: none; }
-  html[data-nav="collapsed"] .side { width: 64px; align-items: center; }
-  html[data-nav="collapsed"] .side .label { display: none; }
-  html[data-nav="collapsed"] .side .collapse { display: none; }
-  html[data-nav="collapsed"] .side .expand { display: flex; }
-  html[data-nav="collapsed"] .side .switch { border: 0; padding: 7px; justify-content: center; }
-  html[data-nav="collapsed"] .side-nav a { justify-content: center; padding: 10px; }
   .brand { display: flex; align-items: center; gap: 9px; font-weight: 600; font-size: 15px; color: var(--ink); letter-spacing: -.01em; }
   .brand:hover { text-decoration: none; }
   /* The OpenLens logo: a colour blob that slowly changes shape (also docs/img/logo.svg). */

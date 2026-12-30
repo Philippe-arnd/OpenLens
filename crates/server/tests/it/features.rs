@@ -403,7 +403,7 @@ async fn map_health_finds_planted_defects_and_versions_keep_author_and_message()
     let page = body_text(get(&h, "/p/default/features/reading", Some(&owner), false).await).await;
     assert!(page.contains("aria-label=\"Breadcrumb\""), "{page}");
     assert!(
-        page.contains("href=\"/p/default/features\">Feature map"),
+        page.contains("href=\"/p/default/features\">Features"),
         "{page}"
     );
     assert!(page.contains("aria-current=\"page\">Overview"), "{page}");

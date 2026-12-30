@@ -73,9 +73,28 @@ pub(crate) fn current_signed() -> bool {
 }
 
 tokio::task_local! {
-    /// Whether the reader of this request may see two projects or more
-    /// (#717): the sidebar links the portfolio.
-    static PORTFOLIO: bool;
+    /// The projects the reader of this request may open, for the project
+    /// switch (#1305); a page only.
+    static PROJECTS: Vec<openlens_ui::MenuProject>;
+}
+
+/// For `openlens_ui`: the current request's [`PROJECTS`].
+pub(crate) fn current_projects() -> Vec<openlens_ui::MenuProject> {
+    PROJECTS.try_with(Clone::clone).unwrap_or_default()
+}
+
+tokio::task_local! {
+    /// The caches of the server that answers this request.
+    static CACHES: std::sync::Arc<crate::cache::Caches>;
+}
+
+/// For `openlens_ui`: how many decisions wait in a project, as last counted
+/// (#1305). Nothing is counted here.
+pub(crate) fn current_waiting(project: &str) -> Option<usize> {
+    CACHES
+        .try_with(|c| c.waiting.get(&project.to_owned()))
+        .ok()
+        .flatten()
 }
 
 tokio::task_local! {
@@ -89,9 +108,10 @@ pub(crate) fn current_name() -> Option<String> {
     NAME.try_with(Clone::clone).ok().flatten()
 }
 
-/// For `openlens_ui`: the current request's [`PORTFOLIO`].
+/// For `openlens_ui`: whether the reader may see two projects or more
+/// (#717): the menu then links the portfolio.
 pub(crate) fn current_portfolio() -> bool {
-    PORTFOLIO.try_with(|a| *a).unwrap_or(false)
+    PROJECTS.try_with(|p| p.len() >= 2).unwrap_or(false)
 }
 
 /// Knows who reads (for the sidebar), and when a response starts a
@@ -103,17 +123,23 @@ pub(crate) async fn display_layer(
 ) -> Response {
     let viewer = auth::viewer(&state, req.headers());
     let admin = viewer.as_ref().is_some_and(|v| v.admin);
-    // Pages only (one read of the projects list): the sidebar's portfolio
-    // link, for a reader who may see two projects or more (#717).
+    // Pages only (one read of the projects list): the project switch, with
+    // the projects this reader may open and no other (#717, #1305).
     let page = *req.method() == axum::http::Method::GET && !req.uri().path().starts_with("/api/");
-    let portfolio = page
-        && viewer.as_ref().is_some_and(|v| {
-            state
-                .meta
-                .projects()
-                .map(|ps| ps.iter().filter(|p| v.can_see(&p.id)).count() >= 2)
-                .unwrap_or(false)
-        });
+    let projects: Vec<openlens_ui::MenuProject> = viewer
+        .as_ref()
+        .filter(|_| page)
+        .and_then(|v| Some((v, state.meta.projects().ok()?)))
+        .map(|(v, all)| {
+            all.into_iter()
+                .filter(|p| v.can_see(&p.id))
+                .map(|p| openlens_ui::MenuProject {
+                    id: p.id,
+                    name: p.name,
+                })
+                .collect()
+        })
+        .unwrap_or_default();
     let signed = viewer.is_some();
     // Pages only: the account button shows who is signed in (#897).
     let name = viewer
@@ -130,7 +156,10 @@ pub(crate) async fn display_layer(
             admin,
             SIGNED.scope(
                 signed,
-                PORTFOLIO.scope(portfolio, NAME.scope(name, next.run(req))),
+                PROJECTS.scope(
+                    projects,
+                    CACHES.scope(state.caches.clone(), NAME.scope(name, next.run(req))),
+                ),
             ),
         )
         .await;

@@ -32,6 +32,9 @@ fn places() -> Vec<(&'static str, &'static str)> {
     out
 }
 
+/// Other words for a page, such as the name it had: (word, path).
+const ALIASES: &[(&str, &str)] = &[("focus board", ""), ("feature map", "/features")];
+
 /// A place Go to… can open.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GotoPlace {
@@ -63,6 +66,16 @@ pub fn goto_sections(id: &str, q: &str) -> (Vec<GotoPlace>, Vec<GotoPlace>) {
         } else if name.contains(&q) {
             partial.push(place);
         }
+    }
+    if exact.is_empty()
+        && let Some((_, path)) = ALIASES.iter().find(|(word, _)| *word == q)
+        && let Some((label, _)) = places().into_iter().find(|(_, p)| p == path)
+    {
+        exact.push(GotoPlace {
+            label: label.to_owned(),
+            href: format!("/p/{id}{path}"),
+            kind: "Section",
+        });
     }
     (exact, partial)
 }
@@ -251,6 +264,6 @@ mod tests {
         assert!(exact.iter().any(|p| p.href.ends_with("/features")));
         let (exact, partial) = goto_sections("app", "feat");
         assert!(exact.is_empty());
-        assert!(partial.len() > 1, "Feature flow and Feature map");
+        assert!(partial.len() > 1, "Feature flow and Features");
     }
 }

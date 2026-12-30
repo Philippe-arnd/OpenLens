@@ -71,7 +71,7 @@ pub fn feature_page(v: &FeaturePage<'_>) -> Markup {
         ("Projects".to_owned(), Some("/projects".to_owned())),
         (v.p.name.to_owned(), Some(format!("/p/{}", v.p.id))),
         (
-            "Feature map".to_owned(),
+            "Features".to_owned(),
             Some(format!("/p/{}/features", v.p.id)),
         ),
         (
