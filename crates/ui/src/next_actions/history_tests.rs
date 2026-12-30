@@ -1,7 +1,5 @@
 //! The History tab (#1332).
 
-#![allow(clippy::unwrap_used)]
-
 use openlens_engine::commands::actions::Counts;
 
 use super::*;

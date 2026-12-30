@@ -1,7 +1,5 @@
 //! The page of one recommendation (#1331).
 
-#![allow(clippy::unwrap_used)]
-
 use openlens_engine::commands::actions::{One, Outcome, Past};
 
 use super::super::tests::waiting;

@@ -96,8 +96,6 @@ pub(super) fn in_order(
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::unwrap_used)]
-
     use super::*;
 
     fn choice(kpi: &str) -> GoalChoice {

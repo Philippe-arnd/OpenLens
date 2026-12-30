@@ -48,7 +48,7 @@ pub(super) fn sides(pid: &str, waiting: Option<usize>, past: bool) -> Markup {
 
 /// "Of 9 predictions checked, 6 were right."
 fn right(all: &[Calibration]) -> Markup {
-    let of = |who| {
+    let of = |who: Author| {
         all.iter()
             .find(|c| c.author == who)
             .filter(|c| c.judged > 0)

@@ -1,7 +1,5 @@
 //! The Goals page: its lines, its words, what opens.
 
-#![allow(clippy::unwrap_used)]
-
 use openlens_engine::commands::goals::{Best, GuardRow};
 use openlens_engine::goals::{Archived, Behind, Ended, Goal, Objective, Spread, Status};
 use openlens_engine::ranges::Range;

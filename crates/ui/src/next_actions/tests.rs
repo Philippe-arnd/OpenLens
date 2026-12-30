@@ -1,7 +1,5 @@
 //! The cards of Next actions (#1329).
 
-#![allow(clippy::unwrap_used)]
-
 use openlens_engine::card_curves::{CardCurve, Point};
 use openlens_engine::commands::actions::{Case, Tracked};
 

@@ -1,7 +1,5 @@
 //! The dialog that sets or changes a goal (#1338).
 
-#![allow(clippy::unwrap_used)]
-
 use openlens_engine::goals::{Spread, standing};
 use openlens_engine::ranges::Range;
 

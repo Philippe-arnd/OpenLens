@@ -320,8 +320,6 @@ pub(crate) async fn change(
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::unwrap_used)]
-
     use super::*;
 
     fn goal() -> Goal {
