@@ -1,4 +1,4 @@
-//! One feature's page (#411): `Projects › project › Product › Feature map ›
+//! One feature's page (#411): `Projects › project › Product › Features ›
 //! area › feature`. The overview ends with a list of its parts (errors,
 //! recorded sessions, flags, releases, map versions, how it is used), each
 //! at its own address with the board filters and a link back (#1364).
@@ -135,7 +135,7 @@ pub fn feature_page(v: &FeaturePage<'_>) -> Markup {
     // (#1062); the other tabs keep the purpose.
     let health = v.health.filter(|_| v.tab == "overview");
     layout_with(
-        "Feature map",
+        "Features",
         Some(v.p),
         &crumbs,
         html! {

@@ -25,15 +25,15 @@ fn seen(a: &Action) -> Markup {
 
 /// A link's label: the page it opens.
 fn label(link: &str) -> &str {
-    let path = link.split('?').next().unwrap_or(link);
+    let path = link.split(['?', '#']).next().unwrap_or(link);
     if path.contains("/features/") {
         return "Feature";
     }
     match path.rsplit('/').next().unwrap_or("") {
         "errors" => "Errors",
         "goals" => "Goals",
-        // The map had this address before it got its own.
-        "map" | "features" => "Feature map",
+        "map" => "Feature map",
+        "features" => "Features",
         "releases" => "Releases",
         "replays" => "Replays",
         "tickets" => "Tickets",
@@ -251,6 +251,19 @@ pub fn next_actions(p: &ProjectInfo<'_>, v: &Inbox, admin: bool, orders: &Markup
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The list of the features and their map are two pages, each with its
+    /// own name; one feature is neither.
+    #[test]
+    fn a_link_has_the_name_of_the_page_it_opens() {
+        for (link, name) in [
+            ("/p/p1/features?env=staging", "Features"),
+            ("/p/p1/map#finding-dead-export", "Feature map"),
+            ("/p/p1/features/export", "Feature"),
+        ] {
+            assert_eq!(label(link), name, "{link}");
+        }
+    }
 
     fn waiting(id: &str, title: &str) -> Decision {
         let action = serde_json::json!({

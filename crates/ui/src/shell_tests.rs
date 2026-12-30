@@ -397,6 +397,7 @@ fn moved_pages_have_their_new_section_in_the_trail_the_tabs_and_the_sidebar() {
         ("Timeline", "Releases", "/releases", "/timeline"),
         ("Releases", "Releases", "/releases", "/releases"),
         ("Goals", "Product", "/features", "/goals"),
+        ("Features", "Product", "/features", "/features"),
         ("Revenue", "People", "/audience", "/revenue"),
     ] {
         let c = Crumbs::of(title, Some(&p)).render().into_string();
