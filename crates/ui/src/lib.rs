@@ -153,7 +153,7 @@ pub use alert_channels::{
 pub use announcements::{
     NOTICE_DELETE_WORD, NoticeForm, NoticeRow, NoticesView, OfferRow, linked, notice_page, notices,
 };
-pub use ask::{AskTurn, AskView, ask};
+pub use ask::{AskChart, AskFact, AskTurn, AskView, ask};
 pub use board::*;
 pub use board_job::{JobView, board_job};
 pub use check_ins::{CheckInRow, CheckInsView, check_ins_card};
@@ -264,18 +264,40 @@ pub struct Update {
     pub security: bool,
 }
 
-static UPDATE: std::sync::RwLock<Option<Update>> = std::sync::RwLock::new(None);
+/// Where the daily check for a newer release stands (#1415).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct UpdateCheck {
+    /// The checks are turned off (`OPENLENS_UPDATE_CHECK=off`).
+    pub off: bool,
+    /// The newer release, when one is known.
+    pub newer: Option<Update>,
+    /// When GitHub last answered, since the server started (Unix seconds).
+    pub checked_at: Option<i64>,
+    /// The last try got no answer.
+    pub failed: bool,
+}
 
-/// Record the newest release when it is newer than this one (the server
-/// checks once a day), so every page's footer can say so.
-pub fn set_update_available(update: Option<Update>) {
+static UPDATE: std::sync::RwLock<UpdateCheck> = std::sync::RwLock::new(UpdateCheck {
+    off: false,
+    newer: None,
+    checked_at: None,
+    failed: false,
+});
+
+/// Record where the check for a newer release stands (the server runs it
+/// once a day), for the footer of every page and the About page.
+pub fn set_update_check(check: UpdateCheck) {
     if let Ok(mut u) = UPDATE.write() {
-        *u = update;
+        *u = check;
     }
 }
 
+fn update_check() -> UpdateCheck {
+    UPDATE.read().map(|u| u.clone()).unwrap_or_default()
+}
+
 fn update_available() -> Option<Update> {
-    UPDATE.read().ok().and_then(|u| u.clone())
+    update_check().newer
 }
 
 /// The footer's update notice: louder for a security release.

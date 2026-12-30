@@ -44,7 +44,7 @@ const ONE: i64 = (BACK - PERIOD) / 2;
 const PLACES: usize = 3;
 /// For how long the numbers are kept. Their key holds the day, so this only
 /// lets go of them; a day longer, for the hour after midnight UTC.
-const KEPT: Time = Time::from_secs(2 * 86_400);
+pub(super) const KEPT: Time = Time::from_secs(2 * 86_400);
 /// The name they are kept under.
 const NAME: &str = "churn days";
 /// How a feature that is on no map, nor sent, is called.
@@ -278,7 +278,7 @@ fn places(of: HashMap<Option<String>, (i64, i64)>) -> Vec<LastPlace> {
 }
 
 /// What the numbers of one reader depend on.
-struct Ask {
+pub(super) struct Ask {
     /// The filters, without the window and the zone, which change nothing.
     filters: Filters,
     /// The churn window.
@@ -290,7 +290,7 @@ struct Ask {
 }
 
 impl Ask {
-    fn of(map: Option<&FeatureMap>, f: &Filters, anyone: bool) -> Self {
+    pub(super) fn of(map: Option<&FeatureMap>, f: &Filters, anyone: bool) -> Self {
         let filters = Filters {
             window: Window::Fixed,
             tz: "UTC".to_owned(),
@@ -310,12 +310,12 @@ impl Ask {
     }
 
     /// The key on the UTC day `today`.
-    fn key(&self, today: NaiveDate) -> String {
+    pub(super) fn key(&self, today: NaiveDate) -> String {
         format!("{today} {}", self.who)
     }
 
     /// Whether the server counts them ahead: those of Home without a filter.
-    fn ahead(&self) -> bool {
+    pub(super) fn ahead(&self) -> bool {
         let Filters {
             environment,
             role,
@@ -479,7 +479,7 @@ async fn scan_sql(
         "SELECT {counts} AS counts, place, c0, c1, {names} FROM \
          (SELECT distinct_id, {merged}, max(place) AS place, min(c0) AS c0, max(c1) AS c1 \
           FROM ({rows}) AS d GROUP BY distinct_id) AS u",
-        counts = spans::counts(&ask.filters),
+        counts = spans::counts(&ask.filters, "distinct_id"),
         merged = each(&|i| format!("bit_or(w{i}) AS w{i}")),
     ))
 }
@@ -502,20 +502,20 @@ pub async fn count_days(q: &QueryEngine, project: &str, map: Option<&FeatureMap>
 }
 
 /// The days for `f`: the kept ones, or that they are being counted when the
-/// server counts them ahead ([`Ask::ahead`]). Any other filter is counted
-/// now.
+/// server counts them ahead ([`Ask::ahead`]) and nobody waits (`wait`). Any
+/// other filter is counted now.
 pub(crate) async fn days(
     q: &QueryEngine,
     project: &str,
     map: Option<&FeatureMap>,
     f: &Filters,
-    anyone: bool,
+    (anyone, wait): (bool, bool),
 ) -> Result<Daily> {
     let ask = Ask::of(map, f, anyone);
     let kept = ask.kept(q, project, Utc::now().date_naive());
     let mut daily = match kept {
         Some(daily) => (*daily).clone(),
-        None if q.keeps_long() && ask.ahead() => Daily {
+        None if q.keeps_long() && ask.ahead() && !wait => Daily {
             in_detail_only: q.daily(project).await?.on(),
             ..Daily::default()
         },
@@ -543,7 +543,7 @@ pub(crate) async fn with_days(
 ) -> Result<ChurnLine> {
     let (line, daily) = futures::try_join!(
         line(q, project, map, f, r),
-        days(q, project, map, f, r.anyone),
+        days(q, project, map, f, (r.anyone, false)),
     )?;
     Ok(ChurnLine {
         daily: Some(daily),

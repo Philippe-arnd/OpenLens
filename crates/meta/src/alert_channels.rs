@@ -47,6 +47,10 @@ pub const MAX_CHANNELS: i64 = 10;
 /// Delivery attempts kept per channel.
 pub const KEEP_DELIVERIES: i64 = 20;
 
+/// What stands for a channel in the log of the emails (#1407): email has no
+/// row of its own in the channels, and its log is kept per project.
+const EMAIL: i64 = 0;
+
 /// The project setting that turns the instance's channels off for a
 /// project (`0`); absent, the project inherits them.
 const INHERIT: &str = "alert_inherit";
@@ -70,6 +74,19 @@ pub struct AlertChannel {
     /// Its format, headers and key (#800 PR 2), as the engine stores them
     /// (JSON). Holds secrets: it never leaves the server.
     pub config: String,
+}
+
+/// A row of the log, its columns in the order of [`AlertDelivery`].
+fn delivery(r: &rusqlite::Row<'_>) -> rusqlite::Result<AlertDelivery> {
+    Ok(AlertDelivery {
+        at: r.get(0)?,
+        project: r.get(1)?,
+        rule: r.get(2)?,
+        attempt: r.get(3)?,
+        status: r.get(4)?,
+        error: r.get(5)?,
+        excerpt: r.get(6)?,
+    })
 }
 
 /// One delivery attempt on a channel.
@@ -315,6 +332,43 @@ impl Meta {
         })
     }
 
+    /// Log one alert email of a project, keeping its last
+    /// [`KEEP_DELIVERIES`]. A project deleted while the email was sent
+    /// leaves nothing.
+    pub fn record_alert_email(&self, d: &AlertDelivery) -> Result<()> {
+        self.with(|c| {
+            let tx = c.unchecked_transaction()?;
+            tx.execute(
+                "INSERT INTO alert_deliveries (channel, project, at, rule, attempt, status, error, excerpt) \
+                 SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8 \
+                 WHERE EXISTS (SELECT 1 FROM projects WHERE id = ?2)",
+                params![
+                    EMAIL, d.project, d.at, d.rule, d.attempt, d.status, d.error, d.excerpt
+                ],
+            )?;
+            tx.execute(
+                "DELETE FROM alert_deliveries WHERE channel = ?1 AND project = ?2 AND id <= \
+                 (SELECT id FROM alert_deliveries WHERE channel = ?1 AND project = ?2 \
+                  ORDER BY id DESC LIMIT 1 OFFSET ?3)",
+                params![EMAIL, d.project, KEEP_DELIVERIES],
+            )?;
+            tx.commit()?;
+            Ok(())
+        })
+    }
+
+    /// The kept alert emails of a project, newest first.
+    pub fn alert_emails(&self, project: &str) -> Result<Vec<AlertDelivery>> {
+        self.read(|c| {
+            Ok(c.prepare(
+                "SELECT at, project, rule, attempt, status, error, excerpt FROM alert_deliveries \
+                 WHERE channel = ?1 AND project = ?2 ORDER BY id DESC LIMIT ?3",
+            )?
+            .query_map(params![EMAIL, project, KEEP_DELIVERIES], delivery)?
+            .collect::<rusqlite::Result<_>>()?)
+        })
+    }
+
     /// A channel's kept delivery attempts, newest first.
     pub fn alert_deliveries(&self, channel: i64) -> Result<Vec<AlertDelivery>> {
         self.read(|c| {
@@ -322,17 +376,7 @@ impl Meta {
                 "SELECT at, project, rule, attempt, status, error, excerpt FROM alert_deliveries \
                  WHERE channel = ?1 ORDER BY id DESC LIMIT ?2",
             )?
-            .query_map(params![channel, KEEP_DELIVERIES], |r| {
-                Ok(AlertDelivery {
-                    at: r.get(0)?,
-                    project: r.get(1)?,
-                    rule: r.get(2)?,
-                    attempt: r.get(3)?,
-                    status: r.get(4)?,
-                    error: r.get(5)?,
-                    excerpt: r.get(6)?,
-                })
-            })?
+            .query_map(params![channel, KEEP_DELIVERIES], delivery)?
             .collect::<rusqlite::Result<_>>()?)
         })
     }

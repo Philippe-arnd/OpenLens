@@ -97,13 +97,16 @@ pub(crate) fn view(tab: SettingsTab) -> SettingsView<'static> {
         app_url: None,
         detected_url: Some("https://app.example.com"),
         host: "https://lens.example.com",
-        checks: &[],
+        checks: Some(&[]),
         map_version: None,
         admin: true,
+        wire: true,
         notice: None,
         yesterday: "2026-11-25",
         alerts: AlertsView::default(),
         shares: vec![],
+        made: None,
+        once: "0a1b",
         setup: steps(1),
         releases: &[],
         environments: Some(openlens_engine::environments::Environments {
@@ -275,7 +278,7 @@ fn install_snippets_fold_under_the_check_once_events_arrive() {
     // Without a map, the check names the command that exists.
     assert!(waiting.contains("openlens-cli features push"));
     let mut v = view(SettingsTab::Install);
-    v.checks = &[("Pageviews", 12, "add the script tag")];
+    v.checks = Some(&[("Pageviews", 12, "add the script tag")]);
     let live = project_settings(&P, &v).into_string();
     let fold = live.find("<details class=\"install-more\"").unwrap();
     assert!(live.find("Wiring check").unwrap() < fold);
@@ -362,6 +365,7 @@ fn a_link_expires_at_a_time_of_the_reader() {
         expires_at: Some(end.timestamp()),
         created_at: 0,
         created_by: "owner".into(),
+        note: "For the board meeting".into(),
     }];
     let paris = project_settings(&P, &v).into_string();
     assert!(paris.contains("2026-11-02 00:30 (Paris)"), "{paris}");

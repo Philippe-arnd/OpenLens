@@ -66,6 +66,25 @@ async fn a_feature_with_errors_on_its_page_gives_the_numbers_not_a_verdict() {
     };
     let (status, health) = api("checkout").await;
     assert_eq!(status, StatusCode::OK, "{health}");
+    // Day by day (#1362), the same sessions and the same errors.
+    let from = (chrono::Utc::now() - chrono::Duration::days(1)).format("%Y-%m-%d");
+    let uri =
+        |key: &str, from: &str| format!("/api/projects/default/features/{key}/trend?from={from}");
+    let r = get(&h, &uri("checkout", &from.to_string()), None, true).await;
+    assert_eq!(r.status(), StatusCode::OK);
+    let trend: serde_json::Value = serde_json::from_str(&body_text(r).await).unwrap();
+    let on = &trend["error_sessions"];
+    assert_eq!(on["of"], BUYERS, "{trend}");
+    let share = on["value"].as_f64().unwrap();
+    assert!(
+        (share - ERRORS as f64 / BUYERS as f64).abs() < 1e-9,
+        "{trend}"
+    );
+    assert!(trend["finished"].is_null(), "no success event: {trend}");
+    for (key, from) in [("nothing", "2026-01-01"), ("checkout", "soon")] {
+        let r = get(&h, &uri(key, from), None, true).await;
+        assert_eq!(r.status(), StatusCode::UNPROCESSABLE_ENTITY, "{key} {from}");
+    }
     for gone in ["verdict", "label", "tone", "reasons"] {
         assert!(health.get(gone).is_none(), "{gone}: {health}");
     }

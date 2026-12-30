@@ -136,10 +136,14 @@ pub(crate) struct Reads<'a> {
 /// window's last day, and as many days before. None for a window longer
 /// than [`MAX_DAYS`].
 pub(crate) struct Plan {
-    days: Vec<NaiveDate>,
-    both: Span,
-    current: Span,
-    previous: Span,
+    /// Every day drawn, oldest first.
+    pub(crate) days: Vec<NaiveDate>,
+    /// From the first of them to the end of the last.
+    pub(crate) both: Span,
+    /// The later half.
+    pub(crate) current: Span,
+    /// The earlier half.
+    pub(crate) previous: Span,
     /// How many of `days` are the window's.
     window: usize,
 }
@@ -197,7 +201,10 @@ impl Plan {
     }
 
     /// Each day's row of `rows` (by its `date` column), in the plan's order.
-    fn by_day<'r>(&self, rows: &'r [Map<String, Value>]) -> Vec<Option<&'r Map<String, Value>>> {
+    pub(crate) fn by_day<'r>(
+        &self,
+        rows: &'r [Map<String, Value>],
+    ) -> Vec<Option<&'r Map<String, Value>>> {
         self.days
             .iter()
             .map(|d| {
@@ -207,6 +214,18 @@ impl Plan {
             })
             .collect()
     }
+}
+
+/// The users of each day over `span`: `date` and `n`.
+pub(crate) fn users_sql(
+    people: &board_people::People<'_>,
+    f: &Filters,
+    span: Span,
+) -> Result<String> {
+    Ok(format!(
+        "SELECT day AS date, count(DISTINCT distinct_id) AS n FROM {} WHERE {USER} GROUP BY 1",
+        people.days_in(f, span, false)?
+    ))
 }
 
 /// The daily curves of the sessions, people and largest paint over the
@@ -225,10 +244,7 @@ pub(crate) async fn read(
     let w = f.clause_span(plan.both, r.now)?;
     let day = f.day()?;
     let sessions_sql = r.sessions.daily_sql(f, plan.both)?;
-    let users_sql = format!(
-        "SELECT day AS date, count(DISTINCT distinct_id) AS n FROM {} WHERE {USER} GROUP BY 1",
-        r.people.days_in(f, plan.both, false)?
-    );
+    let users_sql = users_sql(r.people, f, plan.both)?;
     let lcp_sql = format!(
         "SELECT {day} AS date, approx_percentile_cont(vital_value, 0.75) AS p75 FROM {} \
          WHERE {w} AND event = '$vital' AND vital_name = 'LCP' AND vital_value IS NOT NULL \
@@ -289,7 +305,7 @@ pub(crate) async fn features(
     q: &QueryEngine,
     project: &str,
     f: &Filters,
-    r: &Reads<'_>,
+    people: &board_people::People<'_>,
     plan: Option<&Plan>,
     keys: &[String],
 ) -> Result<Vec<FeatureCurve>> {
@@ -304,14 +320,14 @@ pub(crate) async fn features(
     let daily_sql = format!(
         "SELECT feature AS key, day AS date, count(DISTINCT distinct_id) AS n FROM {} \
          WHERE feature IN ({list}) AND {USER} GROUP BY 1, 2",
-        r.people.days_in(f, plan.both, true)?
+        people.days_in(f, plan.both, true)?
     );
     let users = |span: Span| -> Result<String> {
         Ok(format!(
             "SELECT feature AS key, {} AS n FROM {} \
              WHERE feature IN ({list}) AND {USER} GROUP BY 1",
             population::people_days("day"),
-            r.people.rows_in(f, span)?
+            people.rows_in(f, span)?
         ))
     };
     // Nothing to read when there is nothing before the window (D-373).

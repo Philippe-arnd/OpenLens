@@ -15,7 +15,8 @@ pub(super) fn install(p: &ProjectInfo<'_>, v: &SettingsView<'_>, base: &str) -> 
     let server = format!("OPENLENS_HOST={}\nOPENLENS_KEY={}", v.host, p.key);
     // Events arriving: the snippets are done with; the check leads and
     // the snippets fold under one line, for the next app.
-    let receiving = v.checks.iter().any(|(_, n, _)| *n > 0);
+    let checks = v.checks.unwrap_or_default();
+    let receiving = v.checks.is_none() || checks.iter().any(|(_, n, _)| *n > 0);
     let snippets = html! {
         section.card.wide #install {
             h2.sky { (icon("code")) "Script tag" }
@@ -36,8 +37,11 @@ pub(super) fn install(p: &ProjectInfo<'_>, v: &SettingsView<'_>, base: &str) -> 
         section.card.wide {
             h2.mint { (icon("task")) "Wiring check" }
             p.muted.small { "Last 24 hours, all environments (what " code { "openlens-cli verify" } " checks)." }
+            @if v.checks.is_none() {
+                p.small role="status" { "What arrives could not be read now. Reload the page in a moment." }
+            }
             ul.checks {
-                @for (label, n, hint) in v.checks {
+                @for (label, n, hint) in checks {
                     li.ok[*n > 0] {
                         (icon(if *n > 0 { "task" } else { "alert" }))
                         span { strong { (label) } " " (compact(*n)) }

@@ -4,6 +4,12 @@
 pub(super) const ROUTES: &[super::Route] = &[
     (
         "GET",
+        "/api/projects/{project}/people",
+        "read",
+        "The people of a period, 50 per page, the last ones active first, then by id. `period` is `week` (7 days), `month` (28, default) or `quarter` (84): whole UTC days ending yesterday. `state` keeps `all` (default: those active in the period), `new`, `back` (active again after a period or more without use) or `left` (active in the period before, not in this one). `q` keeps the people whose id starts with it, or whose account's name does, in any case (200 bytes at most); `search_cut` is true when these accounts have more than 1,000 people, and only the last ones seen were looked for. Each person has `id`, `role`, `account`, `days` (the days they were active in the period), `last_day` (today included) and `state`. An account with fewer than 3 known users is never named nor found (`small_account`). `totals` counts everyone in each state, whatever the search, as `use-shape` does. `page` goes from 1 to 200, `more` says that there is another one. `uncounted_days`: closed days in no number. `env`, `role`, `release` and `internal` filter.",
+    ),
+    (
+        "GET",
         "/api/projects/{project}/people/{distinct_id}",
         "read",
         "One person's profile and recent events.",
@@ -18,7 +24,7 @@ pub(super) const ROUTES: &[super::Route] = &[
         "GET",
         "/api/projects/{project}/churn",
         "read",
-        "Churn report: how many left, after how long and where, `comparisons` between those who left and those who stayed (both sizes, the difference, its 95% interval, the p-value; the 20 least likely by chance, `compared` counts all), and `quiet`: the users who have not churned and pass `idle_days` (days without activity, or more) and `min_drop` (fewer active days than in the window before, by this many or more), 0 to 90 each, 100 at most, `quiet_matched` counts them. `env` (production by default), `role` and `release` filter the whole report.",
+        "Churn report: how many left, after how long and where, `comparisons` between those who left and those who stayed (both sizes, the difference, its 95% interval, the p-value; the 20 least likely by chance, `compared` counts all), and `quiet`: the users who have not churned and pass `idle_days` (days without activity, or more) and `min_drop` (fewer active days than in the window before, by this many or more), 0 to 90 each, 100 at most, `quiet_matched` counts them. `env` (production by default), `role` and `release` filter the whole report. `counted_to` is the last day (UTC) that `comparisons`, `compared`, `last_place`, `errors_at_end`, `friction`, `lift`, `by_release` and `winback` cover: they are counted once a day, and the answer waits for them when they are not there yet. The other numbers go up to now. `daily` has the churn rate of each day that is over, as in the board's `churn.daily`.",
     ),
     (
         "GET",
@@ -84,6 +90,6 @@ pub(super) const ROUTES: &[super::Route] = &[
         "GET",
         "/api/projects/{project}/use-shape",
         "read",
-        "The shape of use (#1105). `active_days`: how many people were active on 1, 2 … N days of the last period, and the same per role (`roles`) and feature (`features`), 12 of each at most, those with 3 people or more. `growth`: per period, oldest first, the people who are `new`, `back`, `stayed` or `left`; `change` is always `new` + `back` − `left`, and `quick_ratio` is (`new` + `back`) ÷ `left`. `accounts`: the same for the accounts, when the app sends `account`. A period is 7, 28 or 84 whole UTC days ending yesterday: the one that fits the app's rhythm (`period_from`: `rhythm`, or `default` when it is not known), or `period` = `week`, `month` or `quarter`. `feature` or `account` keeps one (422 for an account with fewer than 3 people). `unavailable_days`: closed days not counted per feature; `uncounted_days`: closed days in no number of everyone. Counts only. `env`, `role`, `release` and `internal` filter.",
+        "The shape of use (#1105). `active_days`: how many people were active on 1, 2 … N days of the last period, and the same per role (`roles`) and feature (`features`), 12 of each at most, those with 3 people or more. `growth`: per period (12 weeks, 5 times 28 days or 2 times 84), oldest first, the people who are `new`, `back`, `stayed` or `left`; `change` is always `new` + `back` − `left`, and `quick_ratio` is (`new` + `back`) ÷ `left`. `accounts`: the same for the accounts, when the app sends `account`. A period is 7, 28 or 84 whole UTC days ending yesterday: the one that fits the app's rhythm (`period_from`: `rhythm`, or `default` when it is not known), or `period` = `week`, `month` or `quarter`. `feature` or `account` keeps one (422 for an account with fewer than 3 people). `unavailable_days`: closed days not counted per feature; `uncounted_days`: closed days in no number of everyone. Counts only. `env`, `role`, `release` and `internal` filter.",
     ),
 ];

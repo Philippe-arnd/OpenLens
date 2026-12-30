@@ -211,6 +211,7 @@ fn unread_note(b: &Board) -> Markup {
 fn block_name(block: BoardBlock) -> &'static str {
     match block {
         BoardBlock::Vitals => "Web Vitals",
+        BoardBlock::Performance => "performance",
         BoardBlock::Curves => "daily curves",
         BoardBlock::Movement => "who is new, back or gone",
         BoardBlock::FeatureMoves => "what changed in the features",

@@ -79,7 +79,7 @@ mod digest;
 pub mod digest_week;
 mod drift;
 pub mod environments;
-mod errors;
+pub mod errors;
 mod event_source;
 mod events;
 /// What the data allow to say, for an agent that concludes itself (#1095,
@@ -90,6 +90,8 @@ mod explore;
 pub mod feature_health;
 mod feature_paths;
 mod feature_signals;
+/// One feature over a period, day by day (#1362).
+pub mod feature_trend;
 /// What users say: `$feedback` per rating and feature (#718, D-116).
 pub mod feedback;
 /// How each feedback theme's people behave against the feature's other
@@ -133,6 +135,8 @@ pub mod owners;
 mod page_period;
 mod pages;
 mod people;
+pub mod people_list;
+pub mod performance;
 mod period;
 mod person_days;
 pub mod person_story;
@@ -183,6 +187,7 @@ mod task_value;
 mod tasks;
 pub mod teams;
 pub mod tracking;
+pub mod trend;
 pub mod ttfb;
 mod unavailable;
 pub mod unhappy;

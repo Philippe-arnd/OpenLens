@@ -87,6 +87,9 @@ pub(crate) struct Notice {
     /// *Alerts*: an add just refused, never from the query (#1028 B2).
     #[serde(skip)]
     failed: Option<openlens_ui::ChannelAddFailed>,
+    /// *Sharing*: the link just made, never from the query (#1408).
+    #[serde(skip)]
+    made: Option<String>,
 }
 
 /// The days of a re-labelling form: empty is the default, anything not a
@@ -212,6 +215,32 @@ pub(crate) async fn alerts_failed(
     .await
 }
 
+/// The *Sharing* tab with the link just made, shown this once (#1408).
+pub(crate) async fn link_made(
+    state: AppState,
+    headers: HeaderMap,
+    id: String,
+    url: String,
+) -> Response {
+    let Some(viewer) = crate::auth::viewer(&state, &headers) else {
+        return crate::web::to_login();
+    };
+    let nq = Notice {
+        made: Some(url),
+        ..Notice::default()
+    };
+    page_at(
+        crate::access::Signed(viewer),
+        State(state),
+        headers,
+        id,
+        Query(nq),
+        openlens_ui::SettingsTab::Sharing,
+        openlens_ui::FormErrors::new(),
+    )
+    .await
+}
+
 /// A settings tab after its form was refused (v3 B6): a 400, the form's
 /// dialog open with `errors` and the values they keep.
 pub(crate) async fn tab_failed(
@@ -276,7 +305,7 @@ async fn page_at(
             Err(e) => return unread(&e),
         }
     } else {
-        (Vec::new(), None)
+        (None, None)
     };
     let (shares, releases) = if sharing {
         match state.meta.share_links(&p.id) {
@@ -331,7 +360,7 @@ async fn page_at(
         }
         _ => None,
     };
-    // The dry run of a re-labelling (#484), for admins: the page shows the
+    // The dry run of a re-labelling (#484), for who may wire: the page shows the
     // moves, then a confirm button posts the rewrite.
     let relabel = match nq.relabel.as_deref() {
         Some(host) if viewer.can_wire() && tab == openlens_ui::SettingsTab::Environments => {
@@ -384,6 +413,8 @@ async fn page_at(
     } else {
         openlens_ui::AlertsView::default()
     };
+    // Each page has its own: a link form sent twice makes one link.
+    let once = crate::cookieless::random_hex(16);
     let setup = if tab == openlens_ui::SettingsTab::General {
         setup_steps(&state, &p.id)
     } else {
@@ -409,12 +440,15 @@ async fn page_at(
                 app_url: app_url.as_deref(),
                 detected_url: detected.as_deref(),
                 host: &host,
-                checks: &checks,
+                checks: checks.as_deref(),
                 map_version,
                 admin: viewer.admin,
+                wire: viewer.can_wire(),
                 notice,
                 yesterday: &yesterday,
                 shares,
+                made: nq.made.as_deref(),
+                once: &once,
                 releases: &releases,
                 environments,
                 relabel,

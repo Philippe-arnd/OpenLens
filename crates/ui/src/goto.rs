@@ -248,7 +248,7 @@ mod tests {
         assert_eq!(exact.len(), 1);
         assert!(exact[0].href.ends_with("/errors"));
         let (exact, _) = goto_sections("app", "feature map");
-        assert!(exact.iter().any(|p| p.href.ends_with("/features")));
+        assert!(exact.iter().any(|p| p.href.ends_with("/map")));
         let (exact, partial) = goto_sections("app", "feat");
         assert!(exact.is_empty());
         assert!(partial.len() > 1, "Feature flow and Feature map");

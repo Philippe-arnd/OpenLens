@@ -26,12 +26,14 @@ pub mod alerts;
 pub mod announcements;
 pub mod approvals;
 pub mod ask;
+pub mod audit;
 pub mod board;
 pub mod capacity;
 pub mod delivery;
 pub mod dependencies;
 pub mod deploys;
 pub mod documents;
+pub mod errors;
 pub mod evidence;
 pub mod explore;
 pub mod features;
@@ -53,6 +55,7 @@ pub mod maintenance;
 pub mod mood;
 pub mod orders;
 pub mod pages;
+pub mod people;
 pub mod portfolio;
 pub mod release_notes;
 pub mod releases;
@@ -198,6 +201,9 @@ pub const REGISTRY: &[Spec] = &[
     spec::<ask::Sql>(),
     spec::<ask::Vitals>(),
     spec::<ask::Goals>(),
+    spec::<ask::lookups::GetTrend>(),
+    spec::<ask::lookups::GetPage>(),
+    spec::<ask::lookups::GetFeedback>(),
     spec::<flags::List>(),
     spec::<flags::Update>(),
     // Explore (#507).
@@ -272,12 +278,15 @@ pub const REGISTRY: &[Spec] = &[
     spec::<jobs::SetAvailability>(),
     // Capacity follows the host (#606).
     spec::<capacity::Get>(),
+    spec::<audit::List>(),
     // The S3 destination (#1227).
     spec::<storage::Get>(),
     spec::<storage::DeleteLeftovers>(),
     spec::<storage::BringBack>(),
     // The portfolio across projects (#717).
     spec::<portfolio::Get>(),
+    // The errors of a period.
+    spec::<errors::List>(),
     // What users say (#718).
     spec::<feedback::List>(),
     spec::<feedback::Record>(),
@@ -295,6 +304,7 @@ pub const REGISTRY: &[Spec] = &[
     // What the agent did on a project, and its status lines (#805).
     spec::<setup::GetActivity>(),
     spec::<setup::Note>(),
+    spec::<setup::GetArrivals>(),
     // API tokens belong to a team member (#807, D-127).
     spec::<tokens::List>(),
     spec::<tokens::Create>(),
@@ -322,10 +332,13 @@ pub const REGISTRY: &[Spec] = &[
     spec::<frictions::List>(),
     // A feature's health in words (#1062).
     spec::<features::Health>(),
+    spec::<features::Trend>(),
     spec::<features::Handbook>(),
     spec::<features::Subtraction>(),
     // The change brief (#1088).
     spec::<features::Brief>(),
+    // One value of the map (D-420).
+    spec::<features::SetChurnWindow>(),
     // What the data allow to say (#1095).
     spec::<evidence::Compare>(),
     spec::<evidence::Chart>(),
@@ -334,6 +347,8 @@ pub const REGISTRY: &[Spec] = &[
     spec::<usage::Rhythm>(),
     // The shape of use (#1105).
     spec::<usage::Shape>(),
+    // The people of a period.
+    spec::<people::List>(),
     // The journeys people really take, as a test spec (#1093).
     spec::<journeys::Export>(),
 ];

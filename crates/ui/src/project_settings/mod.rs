@@ -74,12 +74,16 @@ pub struct SettingsView<'a> {
     pub detected_url: Option<&'a str>,
     /// This server's public address (for the snippets).
     pub host: &'a str,
-    /// Wiring check over the last 24 hours, as (label, count, hint).
-    pub checks: &'a [(&'a str, i64, &'a str)],
+    /// Wiring check over the last 24 hours, as (label, count, hint); none
+    /// when it could not be read.
+    pub checks: Option<&'a [(&'a str, i64, &'a str)]>,
     /// Version of the feature map, if one was pushed.
     pub map_version: Option<i64>,
     /// Admins see the forms.
     pub admin: bool,
+    /// Those who may wire the app, App maintainers too, see the forms of
+    /// *Environments*.
+    pub wire: bool,
     /// A notice to show at the top (after an action).
     pub notice: Option<&'a str>,
     /// Yesterday, in UTC (default export day).
@@ -88,6 +92,10 @@ pub struct SettingsView<'a> {
     pub alerts: AlertsView,
     /// Share links (#229).
     pub shares: Vec<openlens_meta::ShareLink>,
+    /// The address of the share link just made, on this one page only.
+    pub made: Option<&'a str>,
+    /// A random value for the share-link form, new on each page.
+    pub once: &'a str,
     /// Setup steps (#403).
     pub setup: Vec<SetupStep>,
     /// The latest releases, suggested for a share link (#403).
