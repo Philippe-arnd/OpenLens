@@ -39,7 +39,7 @@ The everyday commands (demo data, a local server, the benchmarks) are in [`docs/
 ## End-to-end tests
 
 - **Browser e2e, dashboard screenshots under the real CSP, reference apps:** CI runs them nightly and on release tags, never on a pull request. To start them on your branch: `gh workflow run ci.yml --ref <branch>`. To get the screenshots: `gh run download <run-id> -n dashboard-screens`.
-- **Locally:** the scripts are in `scripts/e2e/`. `browser.mjs` covers the SDK in a real browser, `screens.mjs` every dashboard page in light and dark (on `xtask demo` data), and `reference.sh` the reference apps in `examples/`. They need Node, a running server, and Playwright with Chromium installed in `scripts/e2e` (`npm install playwright@1` there, as CI does). The header of each script gives its arguments.
+- **Locally:** the scripts are in `scripts/e2e/`. `browser.mjs` covers the SDK in a real browser, `screens.mjs` every dashboard page in light and dark, with the settings and Administration in each state they can open (on `xtask demo` data), and `reference.sh` the reference apps in `examples/`. They need Node, a running server, and Playwright with Chromium installed in `scripts/e2e` (`npm install playwright@1` there, as CI does). The header of each script gives its arguments.
 - **Image smoke test:** `scripts/smoke.sh` runs against a started container, as `release.yml` does.
 - **Fuzzing:** see [`docs/development.md`](development.md#fuzzing). It needs a nightly toolchain. Prefer the nightly CI job over long local runs.
 

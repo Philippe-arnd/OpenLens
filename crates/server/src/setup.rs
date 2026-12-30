@@ -336,7 +336,7 @@ struct AgentForm {
 }
 
 /// Make the coding agent's token: `write`, every project, shown once,
-/// made by `tokens.create` (rule 10) and audited as on *Settings → API
+/// made by `tokens.create` (rule 10) and audited as on *Administration → API
 /// tokens*. `owner`: who it belongs to (#807, D-127); `None`, the admin
 /// making it.
 ///

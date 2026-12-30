@@ -113,6 +113,14 @@ pub(crate) fn forget(state: &AppState, id: &str) {
     let _ = state.meta.set_project_setting(id, "icon_checked", "");
 }
 
+/// Fetch the icon now, whenever it was fetched last. The one stored stays
+/// until another is found.
+pub(crate) fn fetch_again(state: &AppState, id: &str) -> openlens_meta::Result<()> {
+    state.meta.set_project_setting(id, "icon_checked", "")?;
+    refresh_if_due(state, id);
+    Ok(())
+}
+
 /// The kind of image these bytes are, if they are one.
 pub(crate) fn sniff(b: &[u8]) -> Option<&'static str> {
     let head = b.get(..12)?;

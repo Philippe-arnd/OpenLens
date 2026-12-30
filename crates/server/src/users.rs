@@ -26,15 +26,16 @@ fn projects_list(s: &str) -> Vec<String> {
 }
 
 /// `active`, `invited` (never signed in, link open), `expired` (never
-/// signed in, no open link) or `disabled`, and the open link's expiry.
-fn status(m: &openlens_meta::Meta, u: &openlens_meta::User) -> (&'static str, Option<String>) {
+/// signed in, no open link) or `disabled`, and when the open link ends.
+fn status(
+    m: &openlens_meta::Meta,
+    u: &openlens_meta::User,
+) -> (&'static str, Option<chrono::DateTime<chrono::Utc>>) {
     if u.disabled {
         return ("disabled", None);
     }
     let pending = m.pending_link(&u.id).ok().flatten();
-    let expires = pending
-        .and_then(|t| chrono::DateTime::from_timestamp(t, 0))
-        .map(|t| t.format("%Y-%m-%d %H:%M UTC").to_string());
+    let expires = pending.and_then(|t| chrono::DateTime::from_timestamp(t, 0));
     match (&u.last_sign_in, pending) {
         (Some(_), _) => ("active", None),
         (None, Some(_)) => ("invited", expires),
@@ -54,18 +55,42 @@ pub(crate) struct ListQuery {
 pub(crate) async fn page(
     _: crate::access::Admin,
     State(state): State<AppState>,
+    headers: HeaderMap,
     Query(q): Query<ListQuery>,
 ) -> Response {
     let notice = match q.done.as_deref() {
         Some("removed") => Some("Removed. Their sessions ended."),
         _ => None,
     };
-    render(&state, None, &q.q, notice, &openlens_ui::FormErrors::new()).await
+    let none = openlens_ui::FormErrors::new();
+    render(&state, &headers, None, &q.q, notice, &none).await
+}
+
+/// Every project: its id and its name.
+fn named(meta: &openlens_meta::Meta) -> Result<Vec<(String, String)>, openlens_meta::MetaError> {
+    let all = meta.projects()?;
+    Ok(all.into_iter().map(|p| (p.id, p.name)).collect())
+}
+
+/// A one-time link just made: whom it is for, the link, the hours it works.
+type Made = (String, String, i64);
+
+/// Hours an invitation or a sign-in link works, and the one that sets a new
+/// password.
+const LINK_HOURS: i64 = 7 * 24;
+const RESET_HOURS: i64 = 24;
+
+/// The page with a link just made.
+async fn made(state: &AppState, headers: &HeaderMap, email: String, t: &str, h: i64) -> Response {
+    let link = format!("{}/l/{t}", crate::public_url(headers));
+    let none = openlens_ui::FormErrors::new();
+    render(state, headers, Some((email, link, h)), "", None, &none).await
 }
 
 async fn render(
     state: &AppState,
-    link: Option<(String, String)>,
+    headers: &HeaderMap,
+    link: Option<Made>,
     q: &str,
     notice: Option<&str>,
     errors: &openlens_ui::FormErrors,
@@ -74,8 +99,8 @@ async fn render(
     let needle = q.trim().to_lowercase();
     let res = tokio::task::spawn_blocking(move || {
         let users = meta.users()?;
-        let ids: Vec<String> = meta.projects()?.into_iter().map(|p| p.id).collect();
-        let rows: Vec<(openlens_meta::User, &'static str, Option<String>)> = users
+        let ids = named(&meta)?;
+        let rows: Vec<_> = users
             .into_iter()
             .filter(|u| {
                 needle.is_empty()
@@ -115,7 +140,7 @@ async fn render(
             openlens_ui::UserRow {
                 user: u,
                 status: s,
-                expires: e.clone(),
+                expires: *e,
                 tokens: held.clone().count(),
                 tokens_used: held.filter_map(|t| t.token.last_used.clone()).max(),
             }
@@ -128,25 +153,69 @@ async fn render(
     };
     html_page(
         status,
-        openlens_ui::users(
-            &view,
-            &ids,
-            link.as_ref().map(|(e, l)| (e.as_str(), l.as_str())),
+        openlens_ui::users(&openlens_ui::TeamView {
+            rows: &view,
+            projects: &ids,
+            link: link
+                .as_ref()
+                .map(|(email, link, hours)| openlens_ui::NewLink {
+                    email,
+                    link,
+                    hours: *hours,
+                }),
             q,
             notice,
             errors,
-        ),
+            tz: &auth::tz_for(state, headers),
+        }),
     )
 }
 
-#[derive(Deserialize)]
-pub(crate) struct InviteForm {
+/// The fields of a person, posted by the invite dialog and by their page. The
+/// projects come once per box ticked, or in one field, separated by commas.
+#[derive(Default)]
+struct Person {
     email: String,
-    #[serde(default)]
     name: String,
     role: String,
-    #[serde(default)]
-    projects: String,
+    projects: Vec<String>,
+}
+
+impl Person {
+    fn read(fields: Vec<(String, String)>) -> Self {
+        let mut p = Self::default();
+        for (key, value) in fields {
+            match key.as_str() {
+                "email" => p.email = value,
+                "name" => p.name = value,
+                "role" => p.role = value,
+                "projects" => p.projects.extend(projects_list(&value)),
+                _ => {}
+            }
+        }
+        p
+    }
+
+    /// What was typed, for the form that comes back (#683).
+    fn typed(&self, of: &str) -> openlens_ui::FormErrors {
+        openlens_ui::FormErrors::new()
+            .keep(&format!("{of}-email"), &self.email)
+            .keep(&format!("{of}-name"), &self.name)
+            .keep(&format!("{of}-role"), &self.role)
+            .keep(&format!("{of}-projects"), &self.projects.join(","))
+    }
+
+    /// The projects as they are stored: `None` is every one of them, which
+    /// `*` says in so many words. A maintainer has a list, never all, and it
+    /// is empty until they create their app's project (#841). `none_left`:
+    /// the person sees none now, and saving their name must not open the rest.
+    fn listed(&self, none_left: bool) -> Option<&[String]> {
+        if self.projects.iter().any(|p| p == "*") {
+            return None;
+        }
+        let list = !self.projects.is_empty() || none_left || self.role == "maintainer";
+        list.then_some(&self.projects[..])
+    }
 }
 
 /// `POST /users`: invite (or update) someone and show their login link.
@@ -154,59 +223,50 @@ pub(crate) async fn invite(
     _: crate::access::Admin,
     State(state): State<AppState>,
     headers: HeaderMap,
-    Form(f): Form<InviteForm>,
+    Form(fields): Form<Vec<(String, String)>>,
 ) -> Response {
-    let projects = projects_list(&f.projects);
+    let f = Person::read(fields);
     // A failed invite comes back with what was typed (#683).
-    let typed = openlens_ui::FormErrors::new()
-        .keep("invite-email", &f.email)
-        .keep("invite-name", &f.name)
-        .keep("invite-role", &f.role)
-        .keep("invite-projects", &f.projects);
+    let typed = f.typed("invite");
     let meta = state.meta.clone();
     let res = tokio::task::spawn_blocking(move || {
-        // An App maintainer always has a list, empty until they create
-        // their app's project (#841); for the others empty means all.
-        let listed = (!projects.is_empty() || f.role == "maintainer").then_some(&projects[..]);
-        let u = meta.invite_user(&f.email, Some(&f.name), &f.role, listed)?;
-        let t = meta.create_login_link_for(Some(&u.id), 7 * 24 * 3600)?;
+        let u = meta.invite_user(&f.email, Some(&f.name), &f.role, f.listed(false))?;
+        let t = meta.create_login_link_for(Some(&u.id), LINK_HOURS * 3600)?;
         Ok::<_, openlens_meta::MetaError>((u, t))
     })
     .await;
-    match res {
+    let errors = match res {
         Ok(Ok((u, t))) => {
-            let link = format!("{}/l/{t}", crate::public_url(&headers));
-            crate::privacy::audit(
-                &state,
-                &headers,
-                None,
-                "user.invite",
-                &crate::audit_log::access(&u),
-            );
-            render(
-                &state,
-                Some((u.email, link)),
-                "",
-                None,
-                &openlens_ui::FormErrors::new(),
-            )
-            .await
+            let what = crate::audit_log::access(&u);
+            crate::privacy::audit(&state, &headers, None, "user.invite", &what);
+            return made(&state, &headers, u.email, &t, LINK_HOURS).await;
         }
-        Ok(Err(e)) => {
-            let errors = typed.with_field(invite_field(&e), &e.to_string());
-            render(&state, None, "", None, &errors).await
-        }
-        Err(_) => render(&state, None, "", None, &typed.with_form("Try again.")).await,
+        Ok(Err(e)) => refused(typed, "invite", &e),
+        Err(_) => typed.with_form("Try again."),
+    };
+    render(&state, &headers, None, "", None, &errors).await
+}
+
+/// `typed` with a store error on the field it is about, or on the whole form.
+fn refused(
+    typed: openlens_ui::FormErrors,
+    of: &str,
+    e: &openlens_meta::MetaError,
+) -> openlens_ui::FormErrors {
+    match field(e) {
+        "" => typed.with_form(&e.to_string()),
+        name => typed.with_field(&format!("{of}-{name}"), &e.to_string()),
     }
 }
 
-/// The invite form's field a store error is about (`""`: the whole form).
-fn invite_field(e: &openlens_meta::MetaError) -> &'static str {
+/// The field a store error is about (`""`: the whole form).
+fn field(e: &openlens_meta::MetaError) -> &'static str {
     match e {
-        openlens_meta::MetaError::Invalid(m) if m.contains("email") => "invite-email",
-        openlens_meta::MetaError::Invalid(m) if m.starts_with("role") => "invite-role",
-        openlens_meta::MetaError::Invalid(m) if m.contains("maintainer") => "invite-projects",
-        openlens_meta::MetaError::Invalid(m) if m.starts_with("name") => "invite-name",
+        openlens_meta::MetaError::Invalid(m) if m.contains("email") => "email",
+        openlens_meta::MetaError::Invalid(m) if m.starts_with("role") => "role",
+        openlens_meta::MetaError::Invalid(m) if m.contains("last admin") => "role",
+        openlens_meta::MetaError::Invalid(m) if m.contains("maintainer") => "projects",
+        openlens_meta::MetaError::Invalid(m) if m.starts_with("name") => "name",
         _ => "",
     }
 }
@@ -232,35 +292,45 @@ pub(crate) struct EditQuery {
 pub(crate) async fn edit_page(
     _: crate::access::Admin,
     State(state): State<AppState>,
+    headers: HeaderMap,
     Path(id): Path<String>,
     Query(q): Query<EditQuery>,
 ) -> Response {
-    let Some(u) = load(&state, &id).await else {
+    let confirm = openlens_ui::Confirm::parse(q.confirm.as_deref());
+    let none = openlens_ui::FormErrors::new();
+    person_page(&state, &headers, &id, confirm, &none).await
+}
+
+/// The page of one person; with `errors`, what they were just refused.
+async fn person_page(
+    state: &AppState,
+    headers: &HeaderMap,
+    id: &str,
+    confirm: Option<openlens_ui::Confirm>,
+    errors: &openlens_ui::FormErrors,
+) -> Response {
+    let Some(u) = load(state, id).await else {
         return html_page(
             StatusCode::NOT_FOUND,
             openlens_ui::message("Not found", "No such user."),
         );
     };
-    let (s, _) = status(&state.meta, &u);
-    let ids: Vec<String> = state
-        .meta
-        .projects()
-        .unwrap_or_default()
-        .into_iter()
-        .map(|p| p.id)
-        .collect();
-    let confirm = openlens_ui::Confirm::parse(q.confirm.as_deref());
-    html_page(StatusCode::OK, openlens_ui::user_edit(&u, s, &ids, confirm))
-}
-
-#[derive(Deserialize)]
-pub(crate) struct UpdateForm {
-    #[serde(default)]
-    name: String,
-    email: String,
-    role: String,
-    #[serde(default)]
-    projects: String,
+    let (s, expires) = status(&state.meta, &u);
+    let page = openlens_ui::user_edit(&openlens_ui::UserView {
+        user: &u,
+        status: s,
+        expires,
+        projects: &named(&state.meta).unwrap_or_default(),
+        confirm,
+        errors,
+        tz: &auth::tz_for(state, headers),
+    });
+    let status = if errors.is_empty() {
+        StatusCode::OK
+    } else {
+        StatusCode::BAD_REQUEST
+    };
+    html_page(status, page)
 }
 
 /// `POST /users/{id}`: name, email, role and projects.
@@ -269,42 +339,29 @@ pub(crate) async fn update(
     State(state): State<AppState>,
     headers: HeaderMap,
     Path(id): Path<String>,
-    Form(f): Form<UpdateForm>,
+    Form(fields): Form<Vec<(String, String)>>,
 ) -> Response {
-    let projects = projects_list(&f.projects);
+    let f = Person::read(fields);
+    let typed = f.typed("user");
     let meta = state.meta.clone();
     let pid = id.clone();
     let res = tokio::task::spawn_blocking(move || {
-        // Left empty: every project. But a member whose last project was
-        // deleted sees none, and saving their name must not open the rest:
-        // `*` says every project in so many words.
-        let none_left = projects.is_empty()
-            && meta
-                .user(&pid)?
-                .is_some_and(|u| u.projects.is_some_and(|p| p.is_empty()));
-        let listed = if projects.iter().any(|p| p == "*") {
-            None
-        } else {
-            (!projects.is_empty() || none_left || f.role == "maintainer").then_some(&projects[..])
-        };
-        meta.update_user(&pid, Some(&f.name), &f.email, &f.role, listed)
+        let now = meta.user(&pid)?;
+        let none_left = now.is_some_and(|u| u.projects.is_some_and(|p| p.is_empty()));
+        meta.update_user(&pid, Some(&f.name), &f.email, &f.role, f.listed(none_left))
     })
     .await;
-    match res {
+    let errors = match res {
         Ok(Ok(Some(u))) => {
-            crate::privacy::audit(
-                &state,
-                &headers,
-                None,
-                "user.update",
-                &crate::audit_log::access(&u),
-            );
-            Redirect::to(&format!("/users/{id}")).into_response()
+            let what = crate::audit_log::access(&u);
+            crate::privacy::audit(&state, &headers, None, "user.update", &what);
+            return Redirect::to(&format!("/users/{id}")).into_response();
         }
-        Ok(Ok(None)) => oops("No such user."),
-        Ok(Err(e)) => oops(&e.to_string()),
-        Err(_) => oops("Try again."),
-    }
+        Ok(Ok(None)) => return oops("No such user."),
+        Ok(Err(e)) => refused(typed, "user", &e),
+        Err(_) => typed.with_form("Try again."),
+    };
+    person_page(&state, &headers, &id, None, &errors).await
 }
 
 #[derive(Deserialize, Default)]
@@ -332,22 +389,13 @@ pub(crate) async fn action(
                 return oops("Enable sign-in first.");
             }
             let pid = id.clone();
-            match tokio::task::spawn_blocking(move || {
-                meta.create_login_link_for(Some(&pid), 7 * 24 * 3600)
-            })
-            .await
-            {
+            let link = tokio::task::spawn_blocking(move || {
+                meta.create_login_link_for(Some(&pid), LINK_HOURS * 3600)
+            });
+            match link.await {
                 Ok(Ok(t)) => {
-                    let link = format!("{}/l/{t}", crate::public_url(&headers));
                     crate::privacy::audit(&state, &headers, None, "user.link", &u.email);
-                    render(
-                        &state,
-                        Some((u.email, link)),
-                        "",
-                        None,
-                        &openlens_ui::FormErrors::new(),
-                    )
-                    .await
+                    made(&state, &headers, u.email, &t, LINK_HOURS).await
                 }
                 _ => oops("Try again."),
             }
@@ -365,28 +413,20 @@ pub(crate) async fn action(
                 let had_totp = meta.totp_enabled(&pid)?;
                 meta.clear_password(&pid, chrono::Utc::now().timestamp())?;
                 Ok::<_, openlens_meta::MetaError>((
-                    meta.create_login_link_for(Some(&pid), 24 * 3600)?,
+                    meta.create_login_link_for(Some(&pid), RESET_HOURS * 3600)?,
                     had_totp,
                 ))
             })
             .await
             {
                 Ok(Ok((t, had_totp))) => {
-                    let link = format!("{}/l/{t}", crate::public_url(&headers));
                     let what = if had_totp {
                         format!("{} (second factor cleared)", u.email)
                     } else {
                         u.email.clone()
                     };
                     crate::privacy::audit(&state, &headers, None, "user.password_reset", &what);
-                    render(
-                        &state,
-                        Some((u.email, link)),
-                        "",
-                        None,
-                        &openlens_ui::FormErrors::new(),
-                    )
-                    .await
+                    made(&state, &headers, u.email, &t, RESET_HOURS).await
                 }
                 _ => oops("Try again."),
             }
@@ -399,7 +439,7 @@ pub(crate) async fn action(
             if action == "revoke" && !openlens_ui::Confirm::Revoke.typed(&f.confirm) {
                 return oops("Type revoke in the confirmation to revoke the invitation.");
             }
-            let act = action.clone();
+            let (act, pid) = (action.clone(), id.clone());
             let res = tokio::task::spawn_blocking(move || match act.as_str() {
                 "revoke" => meta.revoke_links(&id).map(|_| true),
                 "disable" => meta.set_user_disabled(&id, true),
@@ -423,7 +463,11 @@ pub(crate) async fn action(
                     );
                     Redirect::to(&back).into_response()
                 }
-                Ok(Err(e)) => oops(&e.to_string()),
+                // The last admin stays: said on their page.
+                Ok(Err(e)) => {
+                    let errors = openlens_ui::FormErrors::form(&e.to_string());
+                    person_page(&state, &headers, &pid, None, &errors).await
+                }
                 Err(_) => oops("Try again."),
             }
         }
