@@ -3,6 +3,7 @@
 //! classes, because the CSP forbids `style`.
 
 use maud::{Markup, html};
+use openlens_engine::goals::Standing;
 
 /// What a colour says. It never says it alone: an icon, a word or a shape
 /// says the same.
@@ -48,6 +49,19 @@ impl Tone {
             Self::Worse => "circle-alert",
             Self::Lost => "arrow-down-right",
             Self::Quiet => "minus",
+        }
+    }
+}
+
+/// How a value stands against its goal, as the engine says it. Without a
+/// goal a measure stays blue.
+impl From<Standing> for Tone {
+    fn from(s: Standing) -> Self {
+        match s {
+            Standing::None => Self::Use,
+            Standing::Better => Self::Better,
+            Standing::Close => Self::Close,
+            Standing::Worse => Self::Worse,
         }
     }
 }

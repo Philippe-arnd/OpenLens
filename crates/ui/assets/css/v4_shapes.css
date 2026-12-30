@@ -1,0 +1,12 @@
+/* UI v4: the range line, the day squares, the small day bars (#1302) */
+@layer components {
+  .rline { display: block; overflow: visible; }
+  .rline .track { fill: var(--line-2); } .rline .wanted { fill: var(--better); opacity: .18; }
+  .rline .range { stroke: var(--c); stroke-width: 12; stroke-linecap: round; opacity: .35; }
+  .rline .value { fill: var(--c); stroke: var(--surface); stroke-width: 2; }
+  .rline .before { fill: var(--surface); stroke: var(--muted); stroke-width: 2; }
+  .rline .expected { stroke: var(--muted); stroke-width: 2; stroke-dasharray: 3 3; } .rline .goal { stroke: var(--ink); stroke-width: 2; }
+  .dsquares, .dbars { display: inline-block; vertical-align: middle; max-width: 100%; }
+  .dsquares .came { fill: var(--use); } .dsquares .away { fill: none; stroke: var(--muted); }
+  .dsquares .none, .dbars .none { stroke: var(--muted); stroke-width: 1.5; } .dbars rect { fill: var(--c); } .dbars .base { stroke: var(--line); }
+}

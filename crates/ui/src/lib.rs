@@ -65,6 +65,7 @@ mod live_screens;
 mod maintainers;
 mod maintenance;
 mod manage;
+pub mod measure;
 mod replay_story;
 pub use replay_story::ReplayView;
 mod my_tokens;
@@ -111,6 +112,7 @@ mod tables;
 pub(crate) use tables::family_label;
 mod instance_status;
 pub mod rows;
+pub mod shapes;
 mod slo;
 mod status_page;
 pub use instance_status::{
