@@ -85,18 +85,6 @@ pub(crate) const KPI: &[(&str, &str)] = &[
         "Errors captured in the last 30 minutes, for everyone.",
     ),
     (
-        "Last 24 hours",
-        "Time up over time measured in the last 24 hours, as in the Availability section. Shown once half the window is measured.",
-    ),
-    (
-        "Last 7 days",
-        "Time up over time measured in the last 7 days, as in the Availability section. Shown once half the window is measured.",
-    ),
-    (
-        "Response time",
-        "Median (p50) response time of the uptime checks, last 24 hours.",
-    ),
-    (
         "Active accounts",
         "Of the accounts with 3 known users or more, those with a user active in the last 30 days, and the largest falls of the share of active users against the 30 days before. Smaller accounts are never named.",
     ),
@@ -635,7 +623,7 @@ mod tests {
                 );
             }
         }
-        assert!(seen >= 17, "found {seen} tiles");
+        assert!(seen >= 14, "found {seen} tiles");
     }
 
     /// No literal numeric header is left without a definition, and every

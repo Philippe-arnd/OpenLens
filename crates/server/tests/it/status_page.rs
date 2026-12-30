@@ -130,6 +130,8 @@ async fn the_page_shows_the_incident_and_the_bars_and_nothing_from_inside() {
     assert!(html.contains("Acme Shop") && html.contains("Web app"));
     assert!(html.contains("http-equiv=\"refresh\""));
     assert_eq!(html.matches("class=\"uptime-day ").count(), 90);
+    // An up day keeps its green here: the grey one is Uptime's (#1373).
+    assert!(!html.contains("calm"));
     assert!(html.contains("Detected incidents"), "the seeded incident");
     // The last 24 hours, in slots, with their outage in words (#1153).
     assert!(html.contains("Last 24 hours") && html.contains("class=\"slot down\""));

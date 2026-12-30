@@ -104,7 +104,7 @@ async fn a_write_token_posts_updates_in_order_and_readers_only_read() {
         serde_json::json!({"email": "viewer@example.com", "role": "viewer", "projects": ["default"]}),
     )
     .await;
-    let page = body_text(get(&h, "/p/default/uptime", Some(&viewer), false).await).await;
+    let page = body_text(get(&h, "/p/default/uptime?more=1", Some(&viewer), false).await).await;
     assert!(page.contains("Exports are slow"));
     assert!(page.contains("&lt;script&gt;alert(1)&lt;/script&gt;"));
     assert!(!page.contains("<script>alert(1)"));
@@ -137,7 +137,7 @@ async fn posted_markup_never_reaches_the_page_as_markup() {
     }
     assert!(accepted > 3, "plain markup is accepted as text");
     let owner = login_cookie(&h).await;
-    let page = body_text(get(&h, "/p/default/uptime", Some(&owner), false).await).await;
+    let page = body_text(get(&h, "/p/default/uptime?more=1", Some(&owner), false).await).await;
     for raw in [
         "<script>alert",
         "<img src=x",

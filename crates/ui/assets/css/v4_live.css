@@ -16,12 +16,13 @@
   .live-last li:first-child, .live-used li:first-child { border-top: 0; }
   .live-used li { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px 12px; padding: 10px 0; border-top: 1px solid var(--line-2); }
   .live-used .name { min-width: 0; font-weight: 500; overflow-wrap: anywhere; } .live-used .thin { flex: 1 0 100%; }
-  .live-fold { display: inline-flex; align-items: center; gap: 8px; min-height: 32px; color: var(--ink); font-weight: 600; }
-  .live-fold[aria-expanded=true] .icon { rotate: 180deg; }
+  /* A part folded by a link, its state in the address. */
+  .fold-link { display: inline-flex; align-items: center; gap: 8px; min-height: 32px; color: var(--ink); font-weight: 600; }
+  .fold-link[aria-expanded=true] .icon { rotate: 180deg; }
   .live-more .grid { margin-top: 12px; } .live-more h3 { margin: 0; font-size: var(--step-0); }
   @media (max-width: 640px) {
     .live-who { grid-template-columns: minmax(0, 1fr); }
-    .live-fold { min-height: 44px; }
+    .fold-link { min-height: 44px; }
     .live-checks a, .live-last a, .live-used a { display: inline-flex; align-items: center; min-height: 44px; }
   }
 }

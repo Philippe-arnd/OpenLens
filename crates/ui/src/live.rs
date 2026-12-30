@@ -367,7 +367,7 @@ fn roles_and_pages(p: &ProjectInfo<'_>, f: &Filters, l: &Live, open: bool) -> Ma
     let plain = |v: &str| html! { span.mono { (v) } };
     html! {
         section.card.wide.live-more #more aria-label="Roles and pages" {
-            a.live-fold href={ (detail_url(p.id, to, f)) "#more" } aria-expanded=(open) { (icon("chev")) "Roles and pages" }
+            (crate::page_parts::fold_link(&format!("{}#more", detail_url(p.id, to, f)), "Roles and pages", open))
             @if open {
                 div.grid {
                     div { h3 { "Roles" } @if l.roles.is_empty() { p.muted { "Nobody in the last 30 minutes." } } (used(&l.roles, &plain)) }

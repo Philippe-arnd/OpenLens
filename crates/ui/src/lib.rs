@@ -180,7 +180,7 @@ pub use heatmap::*;
 pub use icons::icon;
 pub use live::{LiveView, live};
 pub use maintainers::{MemberStart, SharedProject, invite_maintainers_page, member_start_page};
-pub use maintenance::{MaintenanceRow, MaintenanceView, maintenance_card};
+pub use maintenance::{MaintenanceRow, MaintenanceView};
 pub use manage::*;
 pub use my_tokens::{MyTokensView, my_tokens};
 pub use next_actions::next_actions;
