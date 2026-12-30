@@ -5,14 +5,12 @@
 
 use super::*;
 
-/// A column header: shown, numeric (right-aligned), a signal (a state or
-/// verdict in words, the one a phone keeps), or read by screen readers only
-/// (an icon or actions column).
+/// A column header: shown, numeric (right-aligned), or read by screen readers
+/// only (an icon or actions column).
 #[derive(Clone, Copy)]
 pub(crate) enum Col<'a> {
     Shown(&'a str),
     Num(&'a str),
-    Signal(&'a str),
     Hidden(&'a str),
 }
 
@@ -39,7 +37,7 @@ impl TableCard<'_> {
                 div.scroll { table.stacked {
                     thead { tr { @for c in self.cols {
                         @match c {
-                            Col::Shown(l) | Col::Signal(l) => th scope="col" { (l) },
+                            Col::Shown(l) => th scope="col" { (l) },
                             Col::Num(l) => (th_num(l)),
                             Col::Hidden(l) => th scope="col" { span.sr-only { (l) } },
                         }
@@ -61,19 +59,14 @@ fn opens(tag: &str, name: &str) -> bool {
 
 /// The columns a phone keeps when a table becomes stacked rows (#1028 B3,
 /// the mockup's rule): the name (the first), one number (the first
-/// numeric column), one signal, and the unlabelled icon and action
-/// columns. A table with neither a number nor a signal keeps them all.
+/// numeric column) and the unlabelled icon and action columns. A table
+/// without a number keeps them all.
 fn kept_on_phone(cols: &[Col<'_>]) -> Vec<bool> {
     let first_num = cols.iter().position(|c| matches!(c, Col::Num(_)));
-    let first_signal = cols.iter().position(|c| matches!(c, Col::Signal(_)));
     cols.iter()
         .enumerate()
         .map(|(i, c)| {
-            (first_num.is_none() && first_signal.is_none())
-                || i == 0
-                || Some(i) == first_num
-                || Some(i) == first_signal
-                || matches!(c, Col::Hidden(_))
+            first_num.is_none() || i == 0 || Some(i) == first_num || matches!(c, Col::Hidden(_))
         })
         .collect()
 }
@@ -118,7 +111,7 @@ fn label_cells(body: &str, cols: &[Col<'_>]) -> Markup {
             continue;
         }
         let name = match cols.get(here) {
-            Some(Col::Shown(l) | Col::Num(l) | Col::Signal(l)) => Some(*l),
+            Some(Col::Shown(l) | Col::Num(l)) => Some(*l),
             _ => None,
         };
         let inner = body.get(at + tag.len()..).unwrap_or("");
@@ -447,7 +440,7 @@ mod tests {
     }
 
     /// #1028 B3: on a phone a table card's rows stack, each cell named by
-    /// its column; a row keeps its name, one number and one signal, and
+    /// its column; a row keeps its name, one number and
     /// the actions; a day group row is left whole.
     #[test]
     fn table_cells_carry_their_column_name_and_a_phone_keeps_three() {
@@ -456,7 +449,7 @@ mod tests {
             Col::Shown("Environment"),
             Col::Num("Share"),
             Col::Num("Users"),
-            Col::Signal("Verdict"),
+            Col::Shown("Verdict"),
             Col::Hidden("Actions"),
         ];
         let html = TableCard {
@@ -498,7 +491,7 @@ mod tests {
             "{html}"
         );
         assert!(
-            html.contains(r#"<td data-label="Verdict">Better"#),
+            html.contains(r#"<td data-label="Verdict" data-more>Better"#),
             "{html}"
         );
         // The actions column has no visible name and is always kept.
@@ -516,7 +509,7 @@ mod tests {
         let odd = [Col::Shown("a\"b"), Col::Shown("c")];
         let body = label_cells(r#"<tr><td>1</td><td>2</td></tr>"#, &odd).into_string();
         assert!(body.contains(r#"data-label="a&quot;b""#), "{body}");
-        // With neither a number nor a signal, a phone keeps every column.
+        // Without a number, a phone keeps every column.
         assert!(!body.contains("data-more"), "{body}");
     }
 
