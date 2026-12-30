@@ -19,6 +19,7 @@ mod accounts;
 mod agent_views;
 mod agent_visitors;
 mod agents;
+mod ai_lines;
 mod ai_outcomes;
 mod ai_settings;
 mod alert_channel_lines;

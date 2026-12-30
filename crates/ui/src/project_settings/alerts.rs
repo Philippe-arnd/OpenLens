@@ -8,8 +8,14 @@ use crate::setting_line::{Line, LineForm, LinesOf, card_head, setting_lines};
 
 /// A switch that posts one setting: its button sends the other value.
 pub(crate) fn switch_button(action: &str, name: &str, label: &str, on: bool) -> Markup {
+    switch_form(action, name, label, on, html! {})
+}
+
+/// [`switch_button`] with other fields: where to go back to, for example.
+pub(crate) fn switch_form(action: &str, name: &str, label: &str, on: bool, more: Markup) -> Markup {
     html! {
         form.inline method="post" action=(action) {
+            (more)
             input type="hidden" name=(name) value=(if on { "off" } else { "on" });
             button.sw-btn type="submit" role="switch" aria-checked=(if on { "true" } else { "false" }) aria-label=(label) {}
         }

@@ -4,6 +4,7 @@
   .people { --cols: minmax(0, 1.6fr) 110px minmax(0, 1fr) 170px 44px; }
   .member { display: flex; align-items: center; gap: 12px; min-width: 0; } .member .ll-title > span { display: block; }
   .tokens { --cols: minmax(0, 1.6fr) minmax(0, 1fr) auto; }
+  .ai-form { display: grid; gap: 14px; } .ai-test { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin-top: 14px; } .ai-test :is(form, p) { margin: 0; }
   /* Choices with a line of explanation. */
   .picks { display: grid; gap: 4px; } .picks legend { margin-bottom: 6px; }
   .picks label { display: flex; align-items: flex-start; gap: 10px; padding: 6px 0; font-weight: 400; } .picks label input { flex: none; margin-top: 4px; }

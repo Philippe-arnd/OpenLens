@@ -12,7 +12,7 @@ mod install;
 mod sharing;
 
 use alerts::alerts;
-pub(crate) use alerts::switch_button;
+pub(crate) use alerts::{switch_button, switch_form};
 use data::data;
 pub use general::CountsAs;
 use general::general;
