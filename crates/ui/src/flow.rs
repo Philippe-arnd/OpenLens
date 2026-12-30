@@ -308,14 +308,13 @@ fn way_to_success(v: &FlowView<'_>) -> Markup {
                     "What people used in the day before they finished a feature for the first time. Always the last " (days) " days, whatever the period above. "
                     "Features and paths of fewer than 3 people are left out."
                 }))
-                span.muted.small { (days) " days" }
             }
             @if let Some(f) = v.first {
                 @if let Some(top) = f.features.first() {
-                    p.flow-said { strong { (compact(top.people)) " of " (compact(f.reached)) } " go through " (v.name(&top.feature)) "." }
+                    p.flow-said { strong { (compact(top.people)) " of " (compact(f.reached)) } " go through " (v.name(&top.feature)) ". " span.muted { "Over the last " (days) " days." } }
                 }
                 @if taken.is_empty() {
-                    p.muted { "No path yet. A path shows once 3 users took it to a first success; success events come from the feature map." }
+                    p.muted { "No path yet in the last " (days) " days. A path shows once 3 users took it to a first success; success events come from the feature map." }
                 } @else { (number_paths(&taken)) }
             } @else {
                 p.muted { (v.first_note.unwrap_or("The way to a first success could not be read.")) }
@@ -400,7 +399,7 @@ pub fn flows(p: &ProjectInfo<'_>, b: &Board, f: &Filters, v: &FlowView<'_>) -> M
                 form.flow-from method="get" action={ "/p/" (p.id) "/flows" } aria-label="After a feature" data-autosubmit {
                     label.field { "After the feature"
                         select name="from" {
-                            option value="" { "—" }
+                            option value="" { "Any feature" }
                             @for (k, n) in v.features { option value=(k) selected[asked.from.as_deref() == Some(k.as_str())] { (n) } }
                         }
                     }

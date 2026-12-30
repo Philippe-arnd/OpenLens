@@ -6,6 +6,7 @@
 // not answer is a problem, but a dialog or a row that is not there is only
 // said in the log: a mockup may be ahead of the product.
 import { mkdirSync } from "node:fs";
+import { asked } from "./screens-ask.mjs";
 
 const P = "/p/default";
 const FEW = "/p/first-days";
@@ -26,6 +27,14 @@ const follow = (start) => async (tab) => {
   const to = await tab.locator(`main a[href^="${start}"]`).evaluateAll((all) => all.map((a) => a.getAttribute("href")).find((h) => !/[?]|\/history$/.test(h)));
   if (!to) throw new Error(`no link to ${start}`);
   await tab.goto(new URL(to, tab.url()).href);
+};
+/** The handbook once its numbers are read in the background, one line open. */
+const written = async (tab) => {
+  for (let i = 0; i < 30 && (await tab.getByText("Being read", { exact: true }).count()); i++) {
+    await tab.waitForTimeout(1_000);
+    await tab.reload();
+  }
+  await press("#f-checkout > summary")(tab);
 };
 /** Drag the first decision to the left, as a thumb does. */
 const swipe = async (tab) => {
@@ -62,7 +71,7 @@ const SCREENS = [
   ["Replay", `${P}/replays/recorded-0`],
   ["Events", `${P}/events`],
   ["Pages", `${P}/pages`],
-  ["Heatmap", `${P}/heatmap`],
+  ["Heatmap", `${P}/heatmap?path=/checkout`],
   ["Forms", `${P}/forms`],
   ["Flow", `${P}/flows`],
   ["Audience", `${P}/audience`],
@@ -82,7 +91,7 @@ const SCREENS = [
   ["Flags", `${P}/flags`],
   ["Surveys", `${P}/surveys`],
   ["Feedback", `${P}/feedback`],
-  ["Handbook", `${P}/handbook`],
+  ["Handbook", `${P}/handbook`, written],
   ["Digest", `${P}/digest`],
   ["Settings", `${P}/settings`],
   ["SettingsInstall", `${P}/settings/install`],
@@ -139,6 +148,8 @@ export async function mockups(browser, server, token, out, problems) {
   await first.ctx.close();
   await each(browser, server, token, out, problems, SCREENS);
   const { ctx, tab } = await signedIn(browser, server, token, "wide");
+  // Ask with a model, against the mockup of an answer; then without, as before.
+  await asked(tab, server, P, problems, () => each(browser, server, token, out, problems, [["AskAnswer", `${P}/ask`]]));
   for (const theme of ["light", "dark"]) {
     await tab.goto(`${server}/theme/${theme}`);
     await tab.goto(`${server}${P}`);

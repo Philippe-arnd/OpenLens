@@ -253,7 +253,7 @@ fn heat_line(name: Markup, number: &str, share: f64) -> Markup {
 fn clicks_view(path: &str, r: &HeatmapRead<'_>) -> (Markup, Markup) {
     if r.elements.is_empty() && r.map.cells.is_empty() {
         let none =
-            html! { h2 { "What people click" } p { "Nobody clicked on this page in these days." } };
+            html! { h2 { "Most clicked" } p { "Nobody clicked on this page in these days." } };
         return (html! {}, none);
     }
     let mut by_people: Vec<&Element> = r.elements.iter().collect();
@@ -261,7 +261,7 @@ fn clicks_view(path: &str, r: &HeatmapRead<'_>) -> (Markup, Markup) {
     let max = by_people.first().map_or(1, |e| e.people).max(1) as f64;
     let viewers = r.scroll.map(|s| s.people).filter(|n| *n > 0);
     let list = html! {
-        h2 { "What people click" }
+        h2 { "Most clicked" }
         @if let Some(top) = by_people.first() {
             p {
                 @if let Some(n) = viewers.filter(|n| *n >= top.people) {
@@ -280,7 +280,7 @@ fn clicks_view(path: &str, r: &HeatmapRead<'_>) -> (Markup, Markup) {
                 }
             }
         }
-        p.muted.small { (compact(r.map.clicks)) " clicks with a position. The darker a dot, the more clicks; a ring marks rage clicks." }
+        p.muted.small { (compact(r.map.clicks)) " clicks with a position." @if r.map.cells.iter().any(|c| c.3 > 0) { " A ring marks rage clicks." } }
     };
     (clicks_sketch(path, r), list)
 }
@@ -412,7 +412,7 @@ pub fn heatmap(p: &ProjectInfo<'_>, v: &HeatmapView<'_>) -> Markup {
     let head = PageHead {
         title: "Heatmap",
         about: Some(html! {
-            "Where people click, and how far they go. The drawing is a sketch, not the page: a box is where people clicked an element, as wide as its name. "
+            "Where people click, and how far they go. The drawing is a sketch, not the page: a box is where people clicked an element, as wide as its name, and the darker a dot, the more clicks. "
             "Clicks from every screen width are drawn together at the median width. Above about 2,000 active people a day, the places come from a sample of the sessions."
         }),
         line,
@@ -482,11 +482,12 @@ fn drawn(p: &ProjectInfo<'_>, v: &HeatmapView<'_>, r: &HeatmapRead<'_>) -> Marku
     html! {
         div.heat-view {
             @if !sketch.0.is_empty() { section.card.heat-sketch aria-label="Sketch of the page" { (sketch) } }
-            section.card.heat-side { (list) }
+            section.card.heat-side {
+                (list)
+                @if let Some(href) = v.overlay { a.btn.ghost href=(href) { "See it on the real page" } }
+            }
         }
-        @if let Some(href) = v.overlay {
-            p { a.btn href=(href) { (icon("play")) "See it on the real page" } }
-        } @else {
+        @if v.overlay.is_none() {
             p.muted.small.no-replay { (icon("play")) " No recorded visit of this page yet: with session replays on, the map is also drawn over the page as it was recorded." }
         }
     }

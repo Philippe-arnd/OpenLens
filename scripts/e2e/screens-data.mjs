@@ -19,12 +19,12 @@ roles:
   - { key: admin, match: ["admin"] }
   - { key: viewer, match: ["viewer"] }
 features:
-  - { key: dashboard, name: Dashboard, entry: { routes: ["/home"] }, success: $pageview }
-  - { key: reports, name: Reports, purpose: "Read the numbers of the month.", entry: { routes: ["/reports"] }, success: report_read }
-  - { key: search, name: Search, purpose: "Find an order or a customer.", entry: { routes: ["/search"] }, success: result_opened }
-  - { key: export, name: Export, entry: { routes: ["/export"] }, success: export_done }
-  - { key: checkout, name: Checkout, purpose: "Pay for a cart in a few steps.", entry: { routes: ["/checkout"] }, success: order_paid }
-  - { key: billing, name: Billing, entry: { routes: ["/billing"] }, success: $pageview }
+  - { key: dashboard, name: Dashboard, area: Follow, purpose: "See the week at a glance.", entry: { routes: ["/home"] } }
+  - { key: reports, name: Reports, area: Follow, purpose: "Read the numbers of the month.", entry: { routes: ["/reports"] }, success: report_read }
+  - { key: search, name: Search, area: Buy, purpose: "Find an order or a customer.", entry: { routes: ["/search"] }, success: result_opened }
+  - { key: export, name: Export, area: Follow, purpose: "Take the numbers out.", entry: { routes: ["/export"] }, success: export_done }
+  - { key: checkout, name: Checkout, area: Buy, purpose: "Pay for a cart in a few steps.", says: [cart, payment, order], entry: { routes: ["/checkout"] }, success: order_paid }
+  - { key: billing, name: Billing, area: Buy, purpose: "Get the invoice of an order.", entry: { routes: ["/billing"] } }
 `;
 
 /** The same numbers on every run (mulberry32). */
@@ -41,6 +41,8 @@ function dice(seed) {
 /** A month of visits of people the demo knows, and a few new ones. */
 function visits(now) {
   const next = dice(4);
+  // Apart, so that the clicks on Checkout change no other number.
+  const spot = dice(9);
   const of = (list) => list[Math.floor(next() * list.length)];
   const lines = [];
   for (let u = 0; u < PEOPLE; u++) {
@@ -84,6 +86,11 @@ function visits(now) {
       if (next() < 0.6) {
         say("$pageview", "/checkout");
         for (const field of ["name", "street", "postcode"]) say("$field", "/checkout", { $form: "address", $field: field, $ms: 1500 + Math.floor(next() * 9000), $changed: true });
+        for (const [label, x, y, share] of [["Name", 0.2, 190, 0.8], ["Street", 0.22, 270, 0.75], ["Postcode", 0.2, 350, 0.8], ["Continue", 0.24, 480, 0.9], ["Order summary", 0.75, 190, 0.15], ["Back to the cart", 0.14, 560, 0.2]]) {
+          if (spot() > share) continue;
+          const there = { $tag: "button", $text: label, $x: Math.round((x + (spot() - 0.5) * 0.18) * 1000) / 1000, $y: Math.round(y + (spot() - 0.5) * 24), $vw: 1360 };
+          lines.push(JSON.stringify({ event: "$click", distinct_id: who, session_id: session, timestamp: new Date(at).toISOString(), properties: { ...about, $release: release, $pathname: "/checkout", ...there } }));
+        }
         const broken = release === "v2" && next() < 0.35;
         if (broken) say("$error", "/checkout", { $kind: "error", $message: "TypeError: cart.items is undefined", $source: "https://shop.example/app.js:12:4" });
         else if (next() < 0.8) {

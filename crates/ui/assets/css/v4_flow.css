@@ -1,13 +1,13 @@
 /* UI v4: Feature flow, three steps and the way to a first success (#1441) */
 @layer components {
-  .flow-ask { display: flex; flex-wrap: wrap; align-items: end; justify-content: space-between; gap: 12px; margin-bottom: 16px; }
+  .flow-ask { display: flex; flex-wrap: wrap; align-items: end; gap: 12px; margin-bottom: 16px; }
   .flow-from { display: flex; flex: 0 1 380px; align-items: end; gap: 8px; margin: 0; } .flow-from .field { flex: 1; min-width: 0; } .flow-from select { width: 100%; min-height: 38px; }
   .flow-top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 16px; } .flow-top + .flow-said, .title-row + .flow-said { margin: 2px 0 12px; }
   .flow-key { display: flex; gap: 14px; margin: 0; } .flow-key span::before { content: ""; display: inline-block; width: 10px; height: 10px; margin-right: 6px; border-radius: 3px; background: var(--use); }
-  .flow-key .stops::before { background: var(--field-line); }
+  .flow-key .stops::before { background: var(--line); box-shadow: inset 0 0 0 1px var(--field-line); }
   svg.flow { display: block; width: 100%; height: auto; }
   .flow text { font-size: 14px; fill: var(--ink-2); paint-order: stroke; stroke: var(--surface); stroke-width: 4; stroke-linejoin: round; } .flow .name { font-weight: 600; fill: var(--ink); }
-  .flow .step { font-size: 13px; fill: var(--muted); } .flow .goes { fill: var(--use); } .flow .stops { fill: var(--field-line); }
+  .flow .step { font-size: 13px; fill: var(--muted); } .flow .goes { fill: var(--use); } .flow .stops { fill: var(--line); stroke: var(--field-line); }
   .flow .move { fill: var(--use); opacity: .15; } .flow .move.most, .flow .move:hover { opacity: .42; }
   /* The drawing and the list say the same: one of the two is there. */
   .flow-list { display: none; } .flow-table .scroll { overflow-x: auto; }

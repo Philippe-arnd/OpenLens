@@ -32,6 +32,7 @@
   /* Empty state: the reason, what fills it, one or two actions. */
   .card.empty { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 18px 22px; align-items: center;
     max-width: none; margin-bottom: 16px; padding: 28px; }
+  .page-body > .card.empty:first-child:not(.message) { margin-top: 0; } .card.empty > p:only-child { margin: 0; }
   .card.empty .art { width: 96px; height: 72px; color: var(--muted); }
   .card.empty h2 { margin: 0; font-size: var(--step-2); }
   .card.empty p { margin: 6px 0 0; color: var(--muted); max-width: 62ch; }

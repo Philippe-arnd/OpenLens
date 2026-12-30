@@ -170,7 +170,13 @@ fn a_week_is_four_cards_and_the_rest_is_closed() {
     };
     let html = page(&week(), Some(&[quote]));
     assert!(!html.contains(" style="));
-    assert!(html.contains("229 active people, 15% fewer"));
+    assert!(html.contains("<strong>229 active people</strong>, 15% fewer"));
+    // The shell takes the title out, to put the tabs under it.
+    let main = part(&html, crate::PAGE_START, "</main>");
+    assert!(
+        main.starts_with("<!--page--><div class=\"heading\">"),
+        "{main}"
+    );
 
     let numbers = part(&html, "id=\"dg-numbers\"", "</section>");
     // People: an arrow and no colour. A share: a colour once it is clear,
@@ -224,6 +230,36 @@ fn a_week_is_four_cards_and_the_rest_is_closed() {
     ] {
         assert!(more.contains(has), "{has}: {more}");
     }
+}
+
+/// The same number twice is said in words, and a measure without a number
+/// has only its reason.
+#[test]
+fn a_number_that_did_not_move_is_no_change() {
+    let mut d = week();
+    d.measures = vec![
+        Measure {
+            kpi: "active_people".into(),
+            name: "Active people".into(),
+            now: Some(178.0),
+            before: Some(178.0),
+            change: Some(0.0),
+            ..Measure::default()
+        },
+        Measure {
+            name: "Retention".into(),
+            note: Some("not measured by week"),
+            ..Measure::default()
+        },
+    ];
+    let html = page(&d, Some(&[]));
+    let numbers = part(&html, "id=\"dg-numbers\"", "</section>");
+    assert!(
+        numbers.contains("No change") && !numbers.contains("+0"),
+        "{numbers}"
+    );
+    assert!(numbers.contains("not measured by week"), "{numbers}");
+    assert_eq!(numbers.matches("dg-value").count(), 1, "{numbers}");
 }
 
 #[test]
