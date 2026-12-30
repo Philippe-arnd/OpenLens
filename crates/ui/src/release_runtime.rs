@@ -11,7 +11,7 @@ use openlens_engine::runtime::RuntimeShown;
 
 /// Bytes as shown.
 fn mem(b: i64) -> String {
-    crate::settings::bytes(u64::try_from(b).unwrap_or(0))
+    crate::admin_storage::bytes(u64::try_from(b).unwrap_or(0))
 }
 
 /// A growth as a signed percentage, a real minus.
