@@ -12,6 +12,7 @@ use maud::{Markup, PreEscaped, html};
 mod admin_about;
 mod admin_ai;
 mod admin_audit;
+mod admin_status;
 mod admin_storage;
 mod admin_tokens;
 mod ai_outcomes;
@@ -134,9 +135,7 @@ pub mod shapes;
 mod slo;
 mod status_page;
 mod surveys_page;
-pub use instance_status::{
-    InstanceStatusRow, InstanceStatusSettings, instance_status_page, instance_status_settings,
-};
+pub use instance_status::instance_status_page;
 mod team;
 mod tickets_page;
 mod timeline_page;
@@ -151,6 +150,7 @@ mod world;
 pub use admin_about::*;
 pub use admin_ai::*;
 pub use admin_audit::*;
+pub use admin_status::*;
 pub use admin_storage::*;
 pub use admin_tokens::*;
 pub use alert_channels::{

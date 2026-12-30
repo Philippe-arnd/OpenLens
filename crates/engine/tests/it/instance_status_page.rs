@@ -4,8 +4,8 @@
 //! project that is not selected, or whose own page is off, never appears.
 
 use openlens_engine::commands::instance_status_page::{
-    self as isp, Entry, Get, GetInput, GetPublic, MAX_PROJECTS, PublicInput, Section, Set,
-    SetInput, summary,
+    self as isp, Entry, Get, GetInput, GetPublic, MAX_PROJECTS, OneProject, PublicInput, Section,
+    Set, SetInput, summary,
 };
 use openlens_engine::commands::status_page::{self, Component, STATES, rank, state_words};
 use openlens_engine::commands::{Caller, Command, Error, Host};
@@ -241,4 +241,140 @@ async fn an_edit_over_settings_that_cannot_be_read_changes_nothing() {
     );
     m.lose_table_for_tests("settings").unwrap();
     assert!(set(&h, rename()).await.is_err());
+}
+
+fn one(project: &str, change: OneProject) -> SetInput {
+    SetInput {
+        show: Some(OneProject {
+            project: project.into(),
+            ..change
+        }),
+        ..SetInput::default()
+    }
+}
+
+fn on(project: &str, on: bool) -> SetInput {
+    let change = OneProject {
+        on: Some(on),
+        ..OneProject::default()
+    };
+    one(project, change)
+}
+
+/// #1428: two switches used at the same moment both hold.
+#[test]
+fn projects_turned_on_at_the_same_moment_are_all_shown() {
+    let runtime = || {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+    };
+    let (h, _) = TestHost::new();
+    let ids: Vec<String> = (0..8)
+        .map(|k| {
+            let id = h
+                .meta()
+                .create_project(&format!("app {k}"), None)
+                .unwrap()
+                .id;
+            runtime().block_on(own_page(&h, &id, &format!("app-{k}"), true));
+            id
+        })
+        .collect();
+    let start = std::sync::Barrier::new(ids.len());
+    std::thread::scope(|s| {
+        for id in &ids {
+            let (h, start) = (&h, &start);
+            s.spawn(move || {
+                let rt = runtime();
+                start.wait();
+                rt.block_on(set(h, on(id, true))).unwrap();
+            });
+        }
+    });
+    let shown = isp::load(h.meta()).unwrap().projects;
+    let mut shown: Vec<String> = shown.into_iter().map(|e| e.project).collect();
+    shown.sort();
+    let mut ids = ids;
+    ids.sort();
+    assert_eq!(shown, ids);
+}
+
+#[tokio::test]
+async fn one_project_changes_alone() {
+    let (h, shop) = TestHost::new();
+    let (billing, other) = three(&h, &shop.id).await;
+    for id in [&shop.id, &billing, &other] {
+        set(&h, on(id, true)).await.unwrap();
+    }
+    let change = OneProject {
+        name: Some("Billing".into()),
+        link: Some(true),
+        place: Some(1),
+        ..OneProject::default()
+    };
+    let v = set(&h, one(&billing, change)).await.unwrap();
+    let order: Vec<&str> = v
+        .settings
+        .projects
+        .iter()
+        .map(|e| e.project.as_str())
+        .collect();
+    assert_eq!(order, [billing.as_str(), shop.id.as_str(), other.as_str()]);
+    assert_eq!(v.settings.projects[0].name, "Billing");
+    assert!(v.settings.projects[0].link && !v.settings.projects[1].link);
+    // Turned on again, it keeps what it has. A place past the end is the last.
+    let v = set(&h, on(&billing, true)).await.unwrap();
+    assert_eq!(v.settings.projects[0].name, "Billing");
+    let last = OneProject {
+        place: Some(usize::MAX),
+        ..OneProject::default()
+    };
+    let v = set(&h, one(&billing, last)).await.unwrap();
+    assert_eq!(v.settings.projects[2].project, billing);
+    let v = set(&h, on(&billing, false)).await.unwrap();
+    assert_eq!(v.settings.projects.len(), 2);
+    assert!(set(&h, on(&billing, false)).await.is_ok(), "off twice");
+    let shown = v.candidates.iter().find(|c| c.project == shop.id);
+    assert_eq!(shown.unwrap().environments, ["production"]);
+}
+
+#[tokio::test]
+async fn one_project_is_refused_like_the_list_is() {
+    let (h, shop) = TestHost::new();
+    own_page(&h, &shop.id, "shop", true).await;
+    let bare = h.meta().create_project("bare", None).unwrap().id;
+    let rename = || OneProject {
+        name: Some("Shop".into()),
+        ..OneProject::default()
+    };
+    let both = SetInput {
+        projects: Some(vec![]),
+        ..on(&shop.id, true)
+    };
+    let refused = [
+        on(&bare, true),
+        on("no-such-project", true),
+        one(&shop.id, rename()), // not on the page yet
+        both,
+    ];
+    for i in refused {
+        let r = set(&h, i).await;
+        assert!(matches!(r, Err(Error::Invalid(_))), "{r:?}");
+    }
+    let full: Vec<Entry> = (0..MAX_PROJECTS)
+        .map(|k| entry(&format!("gone-{k}"), ""))
+        .collect();
+    let kept = isp::Settings {
+        projects: full,
+        ..isp::Settings::default()
+    };
+    let json = serde_json::to_string(&kept).unwrap();
+    h.meta().set_setting(isp::SETTING, &json).unwrap();
+    let r = set(&h, on(&shop.id, true)).await;
+    assert!(
+        matches!(&r, Err(Error::Invalid(m)) if m.contains("take one off")),
+        "{r:?}"
+    );
 }
