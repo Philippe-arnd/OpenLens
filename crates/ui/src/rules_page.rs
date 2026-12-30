@@ -23,6 +23,8 @@ pub struct RulesPage<'a> {
     pub changes: &'a [ChangeView],
     /// The drafts, when they were asked for.
     pub drafts: Option<&'a Drafts>,
+    /// They are being read now.
+    pub reading: bool,
     /// The project said that it wants no rule.
     pub declined: Option<&'a Declined>,
     /// Drafts made from the alerts an upgrade stopped, still to review.
@@ -342,12 +344,20 @@ fn drafts(base: &str, v: &RulesPage<'_>, waiting: usize) -> Markup {
                     div.pad { @if waiting > 0 { a.btn.primary href={ (base) "?drafts=1#drafts" } { "Review the drafts" } } @else { (ask) } }
                 }
                 Some(d) => {
-                    p.muted.small.pad {
-                        "A draft never sends anything. Its value is the edge of what the last " (d.history_days) " days held, a place to start from. "
+                    @if v.reading {
+                        p.pad role="status" {
+                            @if d.at == 0 { "OpenLens is reading the last weeks of this app to propose rules. " }
+                            @else { "OpenLens is reading them again. " }
+                            "You can leave this page: what it finds is kept. "
+                            a href={ (base) "?drafts=1#drafts" } { "Look again" }
+                        }
+                    }
+                    @if d.at > 0 { p.muted.small.pad {
+                        "Read " (when(d.at, v.tz)) ". A draft never sends anything. Its value is the edge of what the last " (d.history_days) " days held, a place to start from. "
                         @if !d.complete { "Some drafts may be missing, as not everything could be read in time: ask again later. " }
                         @if !v.dismissed { a href={ (base) "?drafts=1&dismissed=1#drafts" } { "Show the dismissed ones too" } }
-                    }
-                    @if d.drafts.is_empty() { p.pad { "No draft: each one was already decided on." } }
+                    } }
+                    @if d.at > 0 && d.drafts.is_empty() { p.pad { "No draft: each one was already decided on." } }
                     ul.notice-list { @for x in &d.drafts { (draft(base, x, v)) } }
                 }
             }
@@ -542,6 +552,8 @@ mod tests {
             by: "token wiring".into(),
             reason: "office <hours>".into(),
             check: None,
+            gauge: None,
+            no_gauge: None,
             last_fired: None,
             firing: false,
         }
@@ -607,6 +619,31 @@ mod tests {
             !html.contains("/rules/silence/"),
             "a viewer changes nothing"
         );
+    }
+
+    #[test]
+    fn kept_drafts_say_their_date_and_what_could_not_be_read() {
+        let page = |d: &Drafts, reading| {
+            let v = RulesPage {
+                drafts: Some(d),
+                reading,
+                tz: "UTC",
+                ..RulesPage::default()
+            };
+            rules_page(&info(), &v).into_string()
+        };
+        let none = page(&Drafts::default(), true);
+        assert!(none.contains("is reading the last weeks"));
+        assert!(!none.contains("already decided on"), "{none}");
+        let kept = Drafts {
+            at: 1_774_000_000,
+            history_days: 28,
+            ..Drafts::default()
+        };
+        let html = page(&kept, false);
+        assert!(html.contains(&when(kept.at, "UTC")));
+        assert!(html.contains("Some drafts may be missing"));
+        assert!(!html.contains("OpenLens is reading"), "{html}");
     }
 
     #[test]

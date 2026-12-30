@@ -10,11 +10,13 @@ use super::*;
 use crate::routes_page::{ms, with_before};
 use crate::tables::Col;
 
-/// What the Errors page shows of the backend besides its error groups:
-/// the routes' line and the outgoing dependencies, each absent when it
-/// could not be read.
-#[derive(Clone, Copy, Default)]
+/// What the Errors page shows besides its error groups: the period they
+/// were read over, the routes' line and the outgoing dependencies, each
+/// absent when it could not be read.
+#[derive(Clone, Copy)]
 pub struct ErrorsBackend<'a> {
+    /// The period of the groups and of the failed requests (D-373).
+    pub period: &'a openlens_engine::PagePeriod,
     /// `routes.list`.
     pub routes: Option<&'a Routes>,
     /// `dependencies.list`.

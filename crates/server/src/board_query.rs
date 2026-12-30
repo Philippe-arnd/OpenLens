@@ -18,8 +18,9 @@ use serde_json::json;
 use crate::AppState;
 use crate::api::FilterQuery;
 
-/// The board's query: the filters, and `window=fixed` for the fixed 7-,
-/// 14- and 30-day windows instead of the last 7 days (D-161), or
+/// The board's query: the filters, and `window` for `7d`, `rolling` (the
+/// last 7 × 24 hours, D-161) or `fixed` (the fixed 7-, 14- and 30-day
+/// windows) instead of the last 28 whole days (D-373), or
 /// `since=<release>` or `from=&to=` (`YYYY-MM-DD`, the reader's days) for
 /// a past release or a date range (D-060). The board page reads the same.
 #[derive(Deserialize, Default)]
@@ -35,24 +36,20 @@ pub(crate) struct BoardQuery {
 }
 
 impl BoardQuery {
-    /// The board's filters: the window asked for, else the last 7 days
-    /// unless `window=fixed`.
+    /// The board's filters: the window asked for, else the last 28 days.
     pub(crate) fn filters(&self, tz: &str) -> Result<Filters, openlens_engine::EngineError> {
         let f = self.f.filters(tz);
-        let asked = openlens_engine::Window::asked(
-            self.since.as_deref(),
-            self.from.as_deref(),
-            self.to.as_deref(),
+        let window = Window::of_query(
+            self.window.as_deref(),
+            (
+                self.since.as_deref(),
+                self.from.as_deref(),
+                self.to.as_deref(),
+            ),
             &f.tz,
             chrono::Utc::now(),
         )?;
-        Ok(Filters {
-            window: asked.unwrap_or(match self.window.as_deref().map(str::trim) {
-                Some("fixed") => openlens_engine::Window::Fixed,
-                _ => openlens_engine::Window::Rolling,
-            }),
-            ..f
-        })
+        Ok(Filters { window, ..f })
     }
 
     /// Whether the query confirms a long window (`confirm=1`).
@@ -74,6 +71,7 @@ impl BoardQuery {
             since: self.since.clone(),
             from: self.from.clone(),
             to: self.to.clone(),
+            window: self.window.clone(),
         }
     }
 
@@ -91,6 +89,7 @@ impl BoardQuery {
             ("since", &self.since),
             ("from", &self.from),
             ("to", &self.to),
+            ("window", &self.window),
         ];
         pairs
             .iter()

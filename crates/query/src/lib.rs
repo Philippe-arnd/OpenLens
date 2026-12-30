@@ -594,6 +594,18 @@ impl QueryEngine {
         .map_err(|e| QueryError::Storage(format!("stored days task: {e}")))?
     }
 
+    /// The first UTC day `project` has data of (`openlens_storage::first_day`);
+    /// none without any. Listings only.
+    pub async fn first_day(&self, project: &str) -> Result<Option<chrono::NaiveDate>, QueryError> {
+        let (root, project) = (self.root.clone(), project.to_owned());
+        tokio::task::spawn_blocking(move || {
+            openlens_storage::first_day(&root, &project)
+                .map_err(|e| QueryError::Storage(e.to_string()))
+        })
+        .await
+        .map_err(|e| QueryError::Storage(format!("first day task: {e}")))?
+    }
+
     /// Run one read-only SQL query on `project`'s events.
     pub async fn sql(&self, project: &str, sql: &str) -> Result<QueryResult, QueryError> {
         let this = self.clone();

@@ -225,6 +225,32 @@ impl Meta {
         })
     }
 
+    /// For each incident with an id from `first` to `last` that an
+    /// announcement follows, the first one published: `(incident,
+    /// announcement, created_at)`. One read for them all.
+    pub fn first_announcements(
+        &self,
+        project: &str,
+        first: i64,
+        last: i64,
+    ) -> Result<Vec<(i64, i64, i64)>> {
+        self.read(|c| {
+            let mut st = c.prepare(
+                "SELECT incident, id, created_at FROM announcements \
+                 WHERE project = ?1 AND incident BETWEEN ?2 AND ?3 \
+                 ORDER BY created_at, id LIMIT ?4",
+            )?;
+            let mut rows = st
+                .query_map(params![project, first, last, MAX_ANNOUNCEMENTS], |r| {
+                    Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+                })?
+                .collect::<rusqlite::Result<Vec<(i64, i64, i64)>>>()?;
+            let mut seen = std::collections::HashSet::new();
+            rows.retain(|r| seen.insert(r.0));
+            Ok(rows)
+        })
+    }
+
     /// One announcement of the project, with its updates.
     pub fn announcement(&self, project: &str, id: i64) -> Result<Option<Announcement>> {
         self.read(|c| one(c, project, id))

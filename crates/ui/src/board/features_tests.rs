@@ -23,6 +23,8 @@ pub(super) fn used(key: &str, users: i64, completed_users: i64) -> openlens_engi
         success_rate: (users > 0).then(|| (completed_users as f64 / users as f64).min(1.0)),
         success_of: users,
         declared: true,
+        before: None,
+        no_before: None,
     }
 }
 

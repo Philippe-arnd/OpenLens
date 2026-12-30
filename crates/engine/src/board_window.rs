@@ -1,8 +1,8 @@
-//! The board's default window (#1030, D-161): the board pages read their
-//! period blocks (sessions, tasks, errors, the daily active series,
-//! features and roles) over the **last 7 × 24 hours**, and compare them
-//! with the 7 × 24 hours before, as the portfolio (D-149) and the digest
-//! count their week.
+//! The board's window (D-161, D-373): the board pages read their period
+//! blocks (sessions, tasks, errors, the daily active series, features and
+//! roles) over the last 28 whole days ([`crate::Window::Whole`]), and compare
+//! them with the 28 before. The **last 7 × 24 hours**, the default before
+//! that, are still there when asked for ([`window`]).
 //!
 //! Releases are markers on that axis, not its unit: a project that deploys
 //! on every merge has releases of a few minutes, and a window "since the
@@ -21,7 +21,7 @@ use chrono::{DateTime, NaiveDateTime, TimeZone, Utc};
 use super::*;
 use crate::releases::{Release, State, Traffic};
 
-/// The default window, in days of 24 hours (D-161, as D-149).
+/// The rolling window, in days of 24 hours (D-161, as D-149).
 pub const DAYS: i64 = 7;
 /// The longest window since one release, in days (D-060).
 pub const MAX_DAYS: i64 = 90;
@@ -53,7 +53,7 @@ pub struct ReleaseMarker {
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct BoardWindow {
     /// The release a window asked with `since` reads (D-060); none for
-    /// the last 7 days and for a date range.
+    /// any other window.
     pub release: Option<String>,
     /// When the window starts (UTC, `YYYY-MM-DD HH:MM`).
     pub since: String,
@@ -64,12 +64,14 @@ pub struct BoardWindow {
     /// The release is at least as old as the longest window (90 days),
     /// which the window was cut to.
     pub capped: bool,
-    /// As shown: "Last 7 days", "Since v1.2 (5 days)" or a date range.
+    /// As shown: "Last 28 days", "Since v1.2 (5 days)" or a date range.
     pub label: String,
     /// The window's numbers.
     pub current: Period,
-    /// The same length just before the window.
-    pub previous: Period,
+    /// The same length just before the window; none when the data do not go
+    /// back that far (D-373).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub previous: Option<Period>,
     /// The relative change of the users between the two, with anonymous users
     /// only: both numbers are then averages rounded to whole people, and it is
     /// made before that (D-322).
@@ -97,20 +99,28 @@ pub(crate) struct Resolved {
     /// From the window's start to its end (now, but for a past range or
     /// release).
     pub current: Span,
-    /// The same length before it.
+    /// The same length before it; empty when there is nothing to compare
+    /// with ([`Resolved::compared`]).
     pub previous: Span,
     /// The environment's [`NEWEST`] newest releases, newest first.
     pub newest: Vec<ReleaseMarker>,
+}
+
+impl Resolved {
+    /// Whether the data go back as far as the period before the window.
+    pub(crate) fn compared(&self) -> bool {
+        self.previous.start > self.previous.end
+    }
 }
 
 /// How many of the newest releases a board names.
 pub(crate) const NEWEST: usize = 5;
 
 /// The window of the period blocks `f` asks for at `now`; none: the
-/// fixed windows. The default window and a past release's need no
+/// fixed windows. The rolling window and a past release's need no
 /// release filter: a board filtered on one release already reads that
-/// release, and keeps the fixed windows (D-055). A date range applies
-/// with any filter (D-060).
+/// release, and keeps the fixed windows (D-055). Whole days and a date range
+/// apply with any filter (D-060, D-373).
 ///
 /// # Errors
 /// A failed query, an invalid time zone, a range that is not allowed or
@@ -122,12 +132,13 @@ pub(crate) async fn resolve(
     now: DateTime<Utc>,
 ) -> Result<Option<Resolved>> {
     let states = crate::releases::traffic(q, project, &f.tz, Some(&f.environment));
-    resolve_with(states, f, now).await
+    resolve_with((q, project), states, f, now).await
 }
 
 /// [`resolve`] with the releases that `states` reads, asked for only by a
 /// window that needs them: a board gives those it keeps (D-266).
 pub(crate) async fn resolve_with(
+    (q, project): (&QueryEngine, &str),
     states: impl Future<Output = Result<Traffic>>,
     f: &Filters,
     now: DateTime<Utc>,
@@ -137,6 +148,10 @@ pub(crate) async fn resolve_with(
         Window::Fixed => return Ok(None),
         Window::Rolling | Window::Since { .. } if f.release.is_some() => return Ok(None),
         Window::Range { from, to } => Some(crate::board_range::range(&f.tz, *from, *to, now)?),
+        Window::Whole { days } => {
+            let first = crate::period::first_day(q, project, &f.tz, now).await?;
+            Some(crate::period::whole(&f.tz, *days, first, now)?)
+        }
         Window::Rolling | Window::Since { .. } => None,
     };
     // The release states (D-049): the picker, a past release's bounds and
@@ -235,7 +250,7 @@ pub(crate) fn whole_seconds_up(d: Duration) -> i64 {
     whole + i64::from(d > Duration::seconds(whole))
 }
 
-/// The default window at `now`: the last [`DAYS`] × 24 hours against the
+/// The rolling window at `now`: the last [`DAYS`] × 24 hours against the
 /// [`DAYS`] × 24 hours before, whatever the releases (D-161). The same
 /// span as the fixed 7-day sessions block, so the portfolio's week
 /// (D-149) needs no read of its own.

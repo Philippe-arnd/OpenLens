@@ -155,3 +155,111 @@ async fn the_live_page_lists_the_day_only_when_nobody_came() {
     // Nobody, the server aside: the page still says since when.
     assert_eq!(who(vec![earlier, server]).await, ["$server", "ann"]);
 }
+
+/// The filters of a page read by somebody of the zone `tz`.
+fn in_zone(tz: &str) -> Filters {
+    Filters {
+        tz: tz.into(),
+        ..Filters::default()
+    }
+}
+
+#[tokio::test]
+async fn the_people_of_each_minute_do_not_add_up_to_the_people() {
+    // Ann stays for four minutes, Bob for one.
+    let evs = [
+        ev("ann", "$pageview", "s-ann", 12, "/home", "{}"),
+        ev("ann", "$click", "s-ann", 11, "/home", "{}"),
+        ev("ann", "$click", "s-ann", 10, "/home", "{}"),
+        ev("ann", "$click", "s-ann", 9, "/home", "{}"),
+        ev("bob", "$pageview", "s-bob", 12, "/home", "{}"),
+        ev("$server", "$error", "", 12, "/home", "{}"),
+    ];
+    let (_dir, q) = store(&evs);
+    let l = openlens_engine::live(&q, "p", None, &Filters::default())
+        .await
+        .unwrap();
+    assert_eq!(l.minutes.len(), 30, "a point for each minute");
+    let sum: i64 = l.minutes.iter().map(|m| m.all_visitors).sum();
+    assert_eq!((sum, l.all_visitors_30m), (5, 2));
+    let quiet = l.minutes.iter().filter(|m| m.all_visitors == 0).count();
+    assert_eq!(quiet, 26, "a minute without anybody is a zero");
+    let mut steps = l.minutes.windows(2);
+    assert!(steps.all(|w| w[1].start - w[0].start == 60));
+    let (last, before) = l.minutes.split_last().unwrap();
+    assert!(!last.over && before.iter().all(|m| m.over));
+}
+
+#[tokio::test]
+async fn today_is_read_once_for_all_the_pages_open() {
+    let evs = [
+        ev("ann", "$pageview", "s-ann", 0, "/home", "{}"),
+        ev("bob", "$pageview", "s-bob", 3 * 24 * 60, "/home", "{}"),
+    ];
+    let (_dir, q) = store(&evs);
+    let reads = Reads::default();
+    let q = q.noting(&reads);
+    let f = Filters::default();
+    let page = || openlens_engine::live(&q, "p", None, &f);
+    let (a, b) = futures::join!(page(), page());
+    let first = a.unwrap().today.unwrap();
+    assert_eq!(first.all_visitors, 1, "not the one of three days ago");
+    assert_eq!(b.unwrap().today.unwrap(), first);
+    assert_eq!(page().await.unwrap().today.unwrap(), first);
+    let days = |reads: Vec<openlens_query::QueryReads>| {
+        let of_a_day = |sql: &str| sql.contains(" AS u, ") && !sql.contains("GROUP BY");
+        reads.iter().filter(|r| of_a_day(&r.sql)).count()
+    };
+    assert_eq!(days(reads.take()), 1, "one read for the three");
+    // Other filters are another number.
+    let f = in_zone("Pacific/Auckland");
+    let other = openlens_engine::live(&q, "p", None, &f).await.unwrap();
+    assert!(other.today.is_some());
+    assert_eq!(days(reads.take()), 1);
+}
+
+#[tokio::test]
+async fn errors_on_no_feature_are_counted_apart() {
+    let on = |who: &str, feature: Option<&str>| {
+        let mut e = ev(who, "$error", &format!("s-{who}"), 3, "/x", "{}");
+        e.uuid = format!("{who}-{feature:?}");
+        e.feature = feature.map(Into::into);
+        e
+    };
+    let live = async |evs: Vec<Event>| {
+        let (_dir, q) = store(&evs);
+        openlens_engine::live(&q, "p", None, &Filters::default())
+            .await
+            .unwrap()
+    };
+    let all_on_one = live(vec![
+        on("ann", Some("checkout")),
+        on("bob", Some("checkout")),
+    ])
+    .await;
+    assert_eq!(all_on_one.error_sessions_30m, 2);
+    let [checkout] = all_on_one.errors_by_feature.as_slice() else {
+        panic!("one feature: {:?}", all_on_one.errors_by_feature);
+    };
+    assert_eq!(checkout.feature.as_deref(), Some("checkout"));
+    assert_eq!((checkout.errors, checkout.sessions), (2, 2));
+
+    // One more on no feature: they are not all on Checkout any more.
+    let mixed = live(vec![
+        on("ann", Some("checkout")),
+        on("ann", Some("search")),
+        on("bob", None),
+        on("cid", None),
+    ])
+    .await;
+    assert_eq!(mixed.error_sessions_30m, 3);
+    let names: Vec<_> = mixed
+        .errors_by_feature
+        .iter()
+        .map(|e| (e.feature.as_deref(), e.sessions))
+        .collect();
+    assert_eq!(
+        names,
+        [(Some("checkout"), 1), (Some("search"), 1), (None, 2)]
+    );
+}

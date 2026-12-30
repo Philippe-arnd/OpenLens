@@ -100,10 +100,10 @@ fn the_board_names_the_window_it_reads() {
             users: 12,
             ..Period::default()
         },
-        previous: Period {
+        previous: Some(Period {
             users: 10,
             ..Period::default()
-        },
+        }),
         ..BoardWindow::default()
     });
     assert_eq!(period(&b, "last 7 days"), "since v2.1 (4 days)");
@@ -123,7 +123,7 @@ fn the_board_names_the_window_it_reads() {
     );
 }
 
-/// The default window (D-161): the last 7 days, how many releases went
+/// A window of time (D-161): the last 7 days, how many releases went
 /// out in them with a link to the Releases page, and a marker per release
 /// on the day it was first seen.
 #[test]
@@ -143,6 +143,7 @@ fn the_last_7_days_count_and_mark_their_releases() {
     b.window = Some(BoardWindow {
         days: 7,
         label: "Last 7 days".into(),
+        previous: Some(Period::default()),
         releases_in_window: vec![
             marker("2026-11-17.1", "2026-11-17 09:12"),
             marker("2026-11-17.2", "2026-11-17 15:40"),
@@ -181,6 +182,8 @@ fn the_last_7_days_count_and_mark_their_releases() {
     });
     let head = subtitle("p1", &b, &Filters::default(), "everyone").into_string();
     assert!(head.contains("No release in this period."), "{head}");
+    // Nor does it name a period before when the data start with this one.
+    assert!(!head.contains("compared"), "{head}");
 }
 
 /// D-264: a board behind its data says when its numbers are from, in the
@@ -377,7 +380,7 @@ pub(super) fn full() -> Board {
                 users: 144,
                 sessions: now,
             },
-            previous: Period {
+            previous: Some(Period {
                 users: 150,
                 sessions: Sessions {
                     count: 700,
@@ -389,7 +392,7 @@ pub(super) fn full() -> Board {
                     value: TaskValue::new(700, 560, true),
                     ..Sessions::default()
                 },
-            },
+            }),
             ..BoardWindow::default()
         }),
         dau_series: vec![

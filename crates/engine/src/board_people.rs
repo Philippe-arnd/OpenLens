@@ -307,9 +307,21 @@ pub(crate) fn split(
     split_span(rolled, now, Span::days(days), f, role)
 }
 
+/// The first UTC day entirely inside `span` at `now`: the one it starts in
+/// when it starts at midnight, as whole days do (D-373), else the next.
+pub(crate) fn first_whole_day(now: DateTime<Utc>, span: Span) -> NaiveDate {
+    let start = now - Duration::seconds(span.start);
+    let day = start.date_naive();
+    if start.time() == chrono::NaiveTime::MIN {
+        day
+    } else {
+        day.succ_opt().unwrap_or(day)
+    }
+}
+
 /// [`split`] for any span of time (D-055): a rolled day is read from the
-/// rollup when it lies entirely inside the span, after the day the span
-/// starts in and before the day it ends in.
+/// rollup when it lies entirely inside the span, from its
+/// [`first_whole_day`] to the last one before the day it ends in.
 ///
 /// The events side names the days it reads (`date IN (…)`), never the
 /// ones it skips: the scan then lists only those days' partitions,
@@ -322,11 +334,12 @@ pub(crate) fn split_span(
     role: &str,
 ) -> (String, Option<String>) {
     let cutoff = (now - Duration::seconds(span.start)).date_naive();
+    let first = first_whole_day(now, span);
     let until = (now - Duration::seconds(span.end)).date_naive();
     let inside: std::collections::BTreeSet<NaiveDate> = rolled
         .iter()
         .copied()
-        .filter(|d| *d > cutoff && *d < until)
+        .filter(|d| *d >= first && *d < until)
         .collect();
     if inside.is_empty() {
         return (String::new(), None);
@@ -434,6 +447,25 @@ mod tests {
         assert!(named(&skip).contains(&gap.format("%Y-%m-%d").to_string()));
         // Nothing rolled: the events alone, with no day list.
         assert_eq!(split(&[], now, 90, &f, "role"), (String::new(), None));
+    }
+
+    /// Whole days of UTC come from the daily tables, the first one too.
+    #[test]
+    fn a_span_that_starts_at_midnight_reads_its_first_day_from_the_rollup() {
+        let noon = day("2026-03-31").and_hms_opt(12, 0, 0).unwrap_or_default();
+        let now = noon.and_utc();
+        let rolled: Vec<NaiveDate> = day("2026-03-01").iter_days().take(29).collect();
+        let f = Filters::default();
+        let of = |start: i64| {
+            let end = 12 * 3_600;
+            let span = Span { start, end };
+            named(&split_span(&rolled, now, span, &f, "role").0)
+        };
+        let week = 7 * 86_400 + 12 * 3_600;
+        // From the 24th: only the last day, not closed yet, is left.
+        assert_eq!(of(week), ["2026-03-30", "2026-03-31"]);
+        // A second later, the 24th is not whole.
+        assert_eq!(of(week - 1), ["2026-03-24", "2026-03-30", "2026-03-31"]);
     }
 
     #[test]
