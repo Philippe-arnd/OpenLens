@@ -263,6 +263,40 @@ async fn a_past_range_reuses_its_kept_period_blocks() {
     assert!(reused.users.mau > first.users.mau);
 }
 
+/// The recorded visits of the Heatmap page are looked for in the days of its
+/// clicks, not always in the last 30 (#1519).
+#[tokio::test]
+async fn the_visits_of_a_page_are_those_of_the_period() {
+    let (_dir, q) = store(&[
+        (None, 0..1, 2 * 24),
+        (None, 1..2, 10 * 24),
+        (None, 2..3, 40 * 24),
+    ]);
+    let src = openlens_engine::source(None);
+    let visits = async |window| {
+        let f = Filters {
+            window,
+            ..Filters::default()
+        };
+        openlens_engine::sessions_on_path(&q, "p", &src, &f, "/")
+            .await
+            .unwrap()
+    };
+    let today = Utc::now().date_naive();
+    let days = |from, to| Window::Range {
+        from: today - Duration::days(from),
+        to: today - Duration::days(to),
+    };
+    let of = async |window, user: &str| {
+        let all = visits(window).await;
+        assert_eq!(all.len(), 1, "{all:?}");
+        assert!(all[0].starts_with(user), "{all:?}");
+    };
+    of(days(12, 8), "s1-").await;
+    of(days(42, 38), "s2-").await;
+    assert_eq!(visits(Window::Fixed).await.len(), 2, "the last 30 days");
+}
+
 #[tokio::test]
 async fn the_portfolio_reads_the_last_7_days_right_after_a_release() {
     // An app in regular use on v1 over the last days, then v2 deployed an
