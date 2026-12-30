@@ -127,6 +127,31 @@ fn one(state: &AppState, id: &str, now: DateTime<Utc>) {
         Ok(n) => tracing::info!(project = id, recordings = n, "expired old recordings"),
         Err(err) => tracing::warn!(project = id, %err, "replay retention failed"),
     }
+    match drop_comments(state, id) {
+        Ok(0) => {}
+        Ok(n) => tracing::info!(
+            project = id,
+            comments = n,
+            "comments gone with their recording"
+        ),
+        Err(err) => tracing::warn!(project = id, %err, "comments of old recordings not deleted"),
+    }
+}
+
+/// Delete the comments pinned to a recording that is not there any more
+/// (D-334). Returns how many.
+fn drop_comments(state: &AppState, id: &str) -> Result<usize, String> {
+    let counts = state.meta.replay_comment_counts(id);
+    // Read before the recordings: one that starts meanwhile is not missing.
+    let on = counts.map_err(|e| e.to_string())?;
+    let on = on.into_iter().map(|(session, _)| session).collect();
+    let gone = openlens_replay::missing(&state.data_dir, id, on).map_err(|e| e.to_string())?;
+    let mut n = 0;
+    for session in gone {
+        let done = state.meta.delete_replay_comments(id, &session);
+        n += done.map_err(|e| e.to_string())?;
+    }
+    Ok(n)
 }
 
 #[cfg(test)]
@@ -168,6 +193,40 @@ mod tests {
             .unwrap();
         assert!(!openlens_replay::exists(dir.path(), &project, "ann"));
         assert!(openlens_replay::exists(dir.path(), &project, "bob"));
+    }
+
+    /// What the team wrote on a recording stays as long as it does (D-334).
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn the_comments_go_with_their_recording() {
+        let dir = tempfile::tempdir().unwrap();
+        let (state, project) = crate::jobs_tests::server_with(dir.path(), &[]).await;
+        let now = chrono::Utc::now();
+        let chunk = serde_json::value::RawValue::from_string("[]".into()).unwrap();
+        let record = |session: &str| {
+            openlens_replay::append(dir.path(), &project, session, "u1", 0, &chunk, now).unwrap();
+        };
+        let comment = |session: &str| {
+            let meta = &state.meta;
+            meta.add_replay_comment(&project, session, 10, "7", "Ana", "Stuck here")
+                .unwrap();
+        };
+        ["kept", "expired"].into_iter().for_each(record);
+        ["kept", "expired", "expired"].into_iter().for_each(comment);
+        let left = |st: &crate::AppState| st.meta.replay_comment_counts(&project).unwrap();
+        let pass = |st: crate::AppState, at| {
+            let id = project.clone();
+            tokio::task::spawn_blocking(move || super::one(&st, &id, at))
+        };
+        pass(state.clone(), now).await.unwrap();
+        assert_eq!(left(&state).len(), 2, "both recordings are there");
+        // As the retention does with one of them.
+        let folder = dir.path().join(format!("replay/project={project}/expired"));
+        std::fs::remove_dir_all(folder).unwrap();
+        pass(state.clone(), now).await.unwrap();
+        assert_eq!(left(&state), [("kept".to_owned(), 1)]);
+        let later = now + chrono::Duration::days(openlens_replay::RETENTION_DAYS + 1);
+        pass(state.clone(), later).await.unwrap();
+        assert!(left(&state).is_empty(), "{:?}", left(&state));
     }
 
     /// A flag may have been saved with someone who had left. Someone who

@@ -71,8 +71,12 @@ pub mod alert_rules;
 /// Status announcements and their updates (#562).
 pub mod announcements;
 mod collab;
+mod collected;
+use collected::{COLLECTED, SET_UP};
 mod config;
+pub use config::FlagDates;
 mod copies;
+pub use collab::{AuditFind, AuditRow};
 pub use copies::copy_store;
 /// Findings: recorded conclusions, every version kept (#1144, D-209).
 pub mod findings;
@@ -87,6 +91,7 @@ pub use identity::{Identified, IdentityTables, PersonIdentity};
 pub use projects::{Seen, plan_at};
 /// Deploys reported by the deploy hook, and its secret (#504).
 pub mod deploys;
+mod digest_readers;
 /// Job check-ins: cron and background jobs and their last runs (#609).
 pub mod jobs;
 /// Planned maintenance windows (#563, D-076).
@@ -119,6 +124,7 @@ pub mod status_page;
 pub mod subscriptions;
 mod team_growth;
 mod totp;
+mod traces;
 mod uptime;
 /// Uptime history: daily rows, and checks kept around incidents (#559).
 pub mod uptime_history;
@@ -143,6 +149,9 @@ pub struct Meta {
     /// Bumped by every forget, so a set read before it is not cached after
     /// it (review of v0.3.0).
     forgotten_gen: std::sync::atomic::AtomicU64,
+    /// 0 when the log has nothing to lose, else 1 and the tries to empty it
+    /// that failed ([`Meta::log_to_empty`]).
+    log_marks: std::sync::atomic::AtomicU32,
 }
 
 const SCHEMA: &str = "
@@ -293,7 +302,8 @@ CREATE TABLE IF NOT EXISTS share_links (
   embed TEXT,
   expires_at INTEGER,
   created_at INTEGER NOT NULL,
-  created_by TEXT NOT NULL
+  created_by TEXT NOT NULL,
+  note TEXT NOT NULL DEFAULT ''
 );
 CREATE TABLE IF NOT EXISTS notes (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -411,8 +421,11 @@ fn migrate(c: &Connection) -> rusqlite::Result<()> {
     if !has_first {
         c.execute_batch("ALTER TABLE deploys ADD COLUMN first_commit_at INTEGER")?;
     }
+    // Share links: what the link is for (#1408).
+    collab::migrate(c)?;
     // Deploys: a release recorded twice by its deploy step is one row (#1003).
     deploys::migrate(c)?;
+    config::migrate(c)?;
     // Users: name, time zone, disabled, last sign-in (#215, #216).
     for (col, ddl) in [
         ("name", "ALTER TABLE users ADD COLUMN name TEXT"),
@@ -629,6 +642,12 @@ pub struct NewShareLink<'a> {
     pub expires_at: Option<i64>,
     /// Who made it, for the audit log.
     pub created_by: &'a str,
+    /// What it is for, for the team: at most [`SHARE_NOTE_MAX`]
+    /// characters on one line, empty for none.
+    pub note: &'a str,
+    /// A random value of the form that asks for the link: the same one
+    /// never makes a second link.
+    pub once: Option<&'a str>,
 }
 
 /// A read-only share link (#229). The token itself is never stored.
@@ -652,6 +671,8 @@ pub struct ShareLink {
     pub created_at: i64,
     /// Who made it.
     pub created_by: String,
+    /// What it is for, for the team only: never on the shared page.
+    pub note: String,
 }
 
 fn share_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<ShareLink> {
@@ -665,11 +686,15 @@ fn share_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<ShareLink> {
         expires_at: r.get(6)?,
         created_at: r.get(7)?,
         created_by: r.get(8)?,
+        note: r.get(9)?,
     })
 }
 
 const SHARE_COLS: &str =
-    "id, project, scope, environment, release, embed, expires_at, created_at, created_by";
+    "id, project, scope, environment, release, embed, expires_at, created_at, created_by, note";
+
+/// The most characters a share link's note holds.
+pub const SHARE_NOTE_MAX: usize = 80;
 
 /// A timeline note: `(id, day, author, author_id, body)` (#267).
 pub type Note = (i64, String, String, String, String);
@@ -796,6 +821,8 @@ impl Meta {
         // `BEGIN IMMEDIATE` waits for it like any single statement does.
         conn.set_transaction_behavior(TransactionBehavior::Immediate);
         conn.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;")?;
+        // A deleted row leaves nothing behind ([`mod@traces`]).
+        conn.pragma_update(None, "secure_delete", true)?;
         conn.execute_batch(SCHEMA)?;
         conn.execute_batch(maintenance::SCHEMA)?;
         migrate(&conn)?;
@@ -815,6 +842,7 @@ impl Meta {
         conn.execute_batch(self_usage::SCHEMA)?;
         conn.execute_batch(board_visits::SCHEMA)?;
         subscriptions::migrate(&conn)?;
+        projects::migrate_first_payment(&conn)?;
         alert_channels::migrate(&conn)?;
         alert_rules::migrate(&conn)?;
         let readers = (0..READERS)
@@ -834,6 +862,7 @@ impl Meta {
             next_reader: Default::default(),
             forgotten: Mutex::default(),
             forgotten_gen: std::sync::atomic::AtomicU64::new(0),
+            log_marks: std::sync::atomic::AtomicU32::new(1),
         })
     }
 
@@ -860,6 +889,7 @@ impl Meta {
         conn.execute_batch(self_usage::SCHEMA)?;
         conn.execute_batch(board_visits::SCHEMA)?;
         subscriptions::migrate(&conn)?;
+        projects::migrate_first_payment(&conn)?;
         alert_channels::migrate(&conn)?;
         alert_rules::migrate(&conn)?;
         Ok(Self {
@@ -868,6 +898,7 @@ impl Meta {
             next_reader: Default::default(),
             forgotten: Mutex::default(),
             forgotten_gen: std::sync::atomic::AtomicU64::new(0),
+            log_marks: std::sync::atomic::AtomicU32::new(0),
         })
     }
 

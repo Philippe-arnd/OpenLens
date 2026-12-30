@@ -6,6 +6,7 @@
 //! tables, no script.
 
 use crate::*;
+use openlens_engine::WithAside;
 use openlens_engine::visitors::VisitorRow;
 
 /// One table: the entry pages or the channels.
@@ -38,8 +39,9 @@ fn table(id: &str, title: &str, first: &str, rows: &[VisitorRow], signups: bool)
 }
 
 /// The Visitors block, when the window has anonymous sessions.
-pub(super) fn visitors(b: &Board) -> Markup {
-    let Some(v) = b.visitors.as_ref() else {
+pub(super) fn visitors(w: &WithAside) -> Markup {
+    let b = &w.home;
+    let Some(v) = w.aside.visitors.as_ref() else {
         return html! {};
     };
     let period = super::period(b, "in the last 30 days");
@@ -89,9 +91,18 @@ pub(super) fn visitors(b: &Board) -> Markup {
 
 #[cfg(test)]
 mod tests {
-    use super::super::tests::{full, page, shared_page};
+    use super::super::tests::full;
     use super::*;
+    use openlens_engine::Aside;
     use openlens_engine::visitors::Visitors;
+
+    fn with(visitors: Visitors) -> WithAside {
+        let aside = Aside {
+            visitors: Some(visitors),
+            ..Aside::default()
+        };
+        WithAside::of(full(), aside)
+    }
 
     /// D-281: what a stranger with the link reads is how many came and from
     /// where, never which pages the app has.
@@ -105,21 +116,18 @@ mod tests {
             signed_up: 2,
             ..VisitorRow::default()
         };
-        let b = Board {
-            visitors: Some(Visitors {
-                sessions: 30,
-                bounces: 6,
-                pages: vec![row("/internal/margins")],
-                channels: vec![row("search")],
-            }),
-            ..full()
-        };
-        let html = page(&b);
+        let b = with(Visitors {
+            sessions: 30,
+            bounces: 6,
+            pages: vec![row("/internal/margins")],
+            channels: vec![row("search")],
+        });
+        let html = visitors(&b).into_string();
         assert!(
             html.contains("Entry pages") && html.contains("/internal/margins"),
             "{html}"
         );
-        let shared = shared_page(&b);
+        let shared = render_shared(|| visitors(&b)).into_string();
         assert!(
             shared.contains("visit-channels") && shared.contains(">search<"),
             "{shared}"
@@ -142,22 +150,19 @@ mod tests {
             signup_rate: Some(0.05),
             ..VisitorRow::default()
         };
-        let mut b = Board {
-            visitors: Some(Visitors {
-                sessions: 40,
-                channels: vec![row],
-                ..Visitors::default()
-            }),
-            ..full()
-        };
+        let mut b = with(Visitors {
+            sessions: 40,
+            channels: vec![row],
+            ..Visitors::default()
+        });
         let said = "Visitors are those of an average day.";
-        assert!(!page(&b).contains(said));
-        b.population = Some(openlens_engine::population::Population {
+        assert!(!visitors(&b).into_string().contains(said));
+        b.home.population = Some(openlens_engine::population::Population {
             people: Some(5),
             share_of_daily_users: None,
             note: String::new(),
         });
-        let html = page(&b);
+        let html = visitors(&b).into_string();
         assert!(html.contains(said), "{html}");
         assert!(html.contains("each counted once a day"), "{html}");
         assert!(html.contains(r#"title="2 signed up">5.0%<"#), "{html}");

@@ -197,6 +197,10 @@ async fn crawl(h: &Harness, who: &str, cookie: &str, depth: usize, max: usize) -
                     continue;
                 }
                 let link_path = link.split('?').next().unwrap_or(&link).to_owned();
+                // Its page went away (#1336): the address only redirects.
+                if link_path.ends_with("/tickets") {
+                    problems.push(format!("{who}: {url} links to {link}"));
+                }
                 if let Some(frag) = frag {
                     anchors.push((url.clone(), link_path, frag));
                 }
@@ -246,7 +250,14 @@ async fn every_link_from_the_menu_works_for_an_admin_and_a_viewer() {
 #[tokio::test]
 async fn the_uptime_refresh_keeps_the_page_of_incidents() {
     let h = harness();
-    let cookie = login_cookie(&h).await;
+    // An admin has forms on this page: the header would load it again over
+    // what they type, so its script does it.
+    let admin = login_cookie(&h).await;
+    let theirs = get(&h, "/p/default/uptime", Some(&admin), false).await;
+    assert!(theirs.headers().get("refresh").is_none());
+    assert!(body_text(theirs).await.contains("data-reload=\"60\""));
+    let who = serde_json::json!({"email": format!("vi{}example.com", '\u{40}'), "role": "viewer", "projects": ["default"]});
+    let cookie = invite(&h, who).await;
     let refresh = |r: &axum::response::Response| {
         r.headers()
             .get("refresh")
@@ -269,6 +280,9 @@ async fn the_uptime_refresh_keeps_the_page_of_incidents() {
         "{}",
         refresh(&older)
     );
+    // *More* stays as it is (#1373).
+    let more = get(&h, "/p/default/uptime?more=1", Some(&cookie), false).await;
+    assert!(refresh(&more).ends_with("/p/default/uptime?more=1"));
     // And on the period of the response times (#1154), never on an
     // unknown one.
     let period = |r: &axum::response::Response| {

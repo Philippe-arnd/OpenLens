@@ -4,7 +4,9 @@
 //! serves, its stage, expected use and the users' words, its targets, its
 //! health in numbers (`features.health`, as the feature page says it),
 //! the open finding on it in its author's words (#1148, D-212),
-//! the latest releases that touched its code and the tickets that name it.
+//! the latest releases that touched its code and the tickets that name it,
+//! and its pages, its goals, the decisions that wait on it and who uses and
+//! finishes it on Home (#1442).
 //!
 //! Every feature's health is read by the host in the background, two at
 //! a time, and kept for an hour ([`read_health`]): the handbook answers at
@@ -19,6 +21,9 @@
 //!
 //! The page and the Markdown are both written from one [`Handbook`].
 
+mod facts;
+pub use facts::{Used, Uses, goals_words, use_words, waiting_words, without_owner_words};
+
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
@@ -29,6 +34,7 @@ use serde::Serialize;
 
 use crate::analysed::Noted;
 use crate::app_text::inert;
+use crate::brief::GoalLine;
 use crate::commands::tickets::Ticket;
 use crate::commands::{Caller, Command, Host};
 use crate::feature_health::{FeatureHealth, TargetCheck, targets};
@@ -87,6 +93,9 @@ pub struct Read {
     pub version: i64,
     /// Per feature key; a feature missing could not be read.
     pub features: BTreeMap<String, HealthBrief>,
+    /// Who uses and finishes each feature, from the board of Home; none when
+    /// it could not be read.
+    pub uses: Option<Uses>,
 }
 
 /// Every feature's health in `environment`, as `features.health` judges
@@ -101,6 +110,14 @@ pub async fn read_health<H: Host>(
 ) -> Read {
     use crate::commands::features::{Health, HealthInput};
     let caller = Caller::default();
+    // The board of Home, which the host keeps: the same numbers.
+    let home = crate::Filters {
+        environment: environment.to_owned(),
+        window: crate::Window::DEFAULT_PAGE,
+        ..crate::Filters::default()
+    };
+    let board = Box::pin(host.board(project, &home, Some((map, version)))).await;
+    let uses = board.ok().map(|b| Uses::of(&b, map));
     let mut features = BTreeMap::new();
     for chunk in map.features.chunks(READ_AT_ONCE) {
         let runs: Vec<_> = chunk
@@ -124,6 +141,7 @@ pub async fn read_health<H: Host>(
         at: Utc::now(),
         version,
         features,
+        uses,
     }
 }
 
@@ -137,6 +155,24 @@ pub struct Owner {
     pub member: Option<String>,
     /// Why it is not routed, when it is not.
     pub not_routed: Option<&'static str>,
+}
+
+impl Owner {
+    /// Who it is, in words, and why it is not routed. An address the map
+    /// writes is never in them: the page and the Markdown go further than
+    /// the map does.
+    #[must_use]
+    pub fn words(&self) -> String {
+        let who = match &self.member {
+            Some(member) => member.as_str(),
+            None if self.written.contains('@') => "An email address in the map",
+            None => self.written.as_str(),
+        };
+        self.not_routed.map_or_else(
+            || who.to_owned(),
+            |why| format!("{who} (not routed: {why})"),
+        )
+    }
 }
 
 /// Whether `u` may see `project`.
@@ -287,6 +323,17 @@ pub struct Entry {
     pub cadence: Option<String>,
     /// What its users call it (D-172).
     pub says: Vec<String>,
+    /// The pages it is on, as the map writes them.
+    pub routes: Vec<String>,
+    /// The goals that name it and still run, 5 at most; none when they could
+    /// not be read.
+    pub goals: Option<Vec<GoalLine>>,
+    /// The recommendations on it that wait for a decision; none when they
+    /// could not be read.
+    pub waiting: Option<usize>,
+    /// Who uses and finishes it, as Home shows it, read with the health.
+    #[serde(rename = "use")]
+    pub usage: Option<Used>,
     /// Its success event.
     pub success: Option<String>,
     /// Its quality targets (D-173).
@@ -328,10 +375,20 @@ pub struct Handbook {
     pub owners_routed: usize,
     /// See [`Self::owners_routed`].
     pub owners_not_routed: usize,
+    /// The features whose `owner` the map leaves empty. An owner who is no
+    /// team member is one all the same: see [`Self::owners_not_routed`].
+    pub without_owner: Vec<crate::outcomes::Named>,
+    /// The period of each `use`, as Home names it, once read.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub use_period: Option<String>,
     /// When the numbers were read (RFC 3339); none while being read.
     pub health_read_at: Option<String>,
     /// What to know before reading it, in sentences.
     pub notes: Vec<String>,
+    /// Those of the notes that only explain the page: nothing is missing and
+    /// there is nothing to do.
+    #[serde(skip)]
+    pub asides: Vec<String>,
     /// The areas, in the map's order; the features without one last.
     pub areas: Vec<Area>,
     /// The same, in Markdown.
@@ -350,6 +407,11 @@ pub struct Sources<'a> {
     pub version: i64,
     /// Every feature's health, once read.
     pub health: Option<&'a Read>,
+    /// The project's goals that still run; none when they could not be read.
+    pub goals: Option<&'a [crate::goals::Goal]>,
+    /// The decisions that wait on each feature with some; none when they
+    /// could not be read.
+    pub waiting: Option<&'a BTreeMap<String, usize>>,
     /// The project's tickets, oldest first.
     pub tickets: &'a [Ticket],
     /// The open finding on each feature, or why they could not be read
@@ -368,6 +430,8 @@ pub struct Sources<'a> {
 pub fn build(s: &Sources<'_>) -> Handbook {
     let mut areas: Vec<Area> = Vec::new();
     let (mut routed, mut not_routed) = (0, 0);
+    let mut without_owner = Vec::new();
+    let uses = s.health.and_then(|r| r.uses.as_ref());
     for f in &s.map.features {
         let owner = f
             .owner
@@ -387,7 +451,10 @@ pub fn build(s: &Sources<'_>) -> Handbook {
         match &owner {
             Some(o) if o.member.is_some() => routed += 1,
             Some(_) => not_routed += 1,
-            None => {}
+            None => without_owner.push(crate::outcomes::Named {
+                key: f.key.clone(),
+                name: one_line(&f.name, 120),
+            }),
         }
         let mut releases = crate::release_features::touched_by(s.history, &f.key, Some(f));
         releases.truncate(MAX_RELEASES);
@@ -405,6 +472,10 @@ pub fn build(s: &Sources<'_>) -> Handbook {
             stage: f.stage.clone().unwrap_or_else(|| "live".to_owned()),
             cadence: f.cadence.clone(),
             says: f.says.clone(),
+            routes: f.entry.routes.clone(),
+            goals: s.goals.map(|all| crate::brief::goals_of(f, all)),
+            waiting: s.waiting.map(|n| n.get(&f.key).copied().unwrap_or(0)),
+            usage: uses.and_then(|u| u.features.get(&f.key)).cloned(),
             success: f.success.clone(),
             targets: f.targets,
             health: s.health.and_then(|r| r.features.get(&f.key)).cloned(),
@@ -427,19 +498,30 @@ pub fn build(s: &Sources<'_>) -> Handbook {
     }
     // The features without an area last.
     areas.sort_by_key(|a| a.name.is_none());
-    let mut notes = Vec::new();
+    let (mut notes, mut asides) = (Vec::new(), Vec::new());
     match s.health {
         None => notes.push(
             "The health numbers are being read in the background, two features at a time: reload in a minute."
                 .to_owned(),
         ),
-        Some(r) => notes.push(format!(
+        Some(r) => asides.push(format!(
             "Health read {} UTC, as each feature's page says it; it is read again after an hour.",
             r.at.format("%Y-%m-%d %H:%M")
         )),
     }
+    if let Some(p) = uses.and_then(|u| u.period.as_ref()) {
+        asides.push(format!(
+            "“Used by” covers the period of Home ({p}); the health covers the last 30 days."
+        ));
+    }
     if s.findings.is_err() {
         notes.push(format!("{}.", crate::analysed::UNREAD));
+    }
+    if s.goals.is_none() {
+        notes.push("The goals could not be read now.".to_owned());
+    }
+    if s.waiting.is_none() {
+        notes.push("What waits for a decision could not be read now.".to_owned());
     }
     if not_routed > 0 {
         notes.push(format!(
@@ -447,10 +529,11 @@ pub fn build(s: &Sources<'_>) -> Handbook {
             if not_routed == 1 { " is" } else { "s are" }
         ));
     }
-    notes.push(
+    asides.push(
         "Tickets are listed under a feature when their metric or subject names it, so a list may be partial."
             .to_owned(),
     );
+    notes.extend(asides.iter().cloned());
     let mut h = Handbook {
         project: s.project.to_owned(),
         environment: s.environment.to_owned(),
@@ -458,8 +541,11 @@ pub fn build(s: &Sources<'_>) -> Handbook {
         features: s.map.features.len(),
         owners_routed: routed,
         owners_not_routed: not_routed,
+        without_owner,
+        use_period: uses.and_then(|u| u.period.clone()),
         health_read_at: s.health.map(|r| r.at.to_rfc3339()),
         notes,
+        asides,
         areas,
         markdown: String::new(),
     };
@@ -480,10 +566,10 @@ pub fn health_words(h: &Handbook, e: &Entry) -> String {
 /// Its numbers in words: who used it, its tasks, its feedback.
 #[must_use]
 pub fn numbers(x: &HealthBrief) -> Vec<String> {
-    let mut out = vec![format!("used by {} of {} active users", x.users, x.active)];
+    let mut out = vec![format!("used by {} of {} active people", x.users, x.active)];
     if let Some((done, n)) = x.completion.filter(|(_, n)| *n > 0) {
         out.push(format!(
-            "task completion {} ({done} of {n} sessions)",
+            "finished {} ({done} of {n} sessions)",
             targets::show("completion", done as f64 / n as f64)
         ));
     }
@@ -531,6 +617,9 @@ pub fn markdown(h: &Handbook) -> String {
         "{} features · map version {} · {}\n",
         h.features, h.map_version, h.environment
     );
+    if let Some(w) = without_owner_words(&h.without_owner) {
+        let _ = writeln!(s, "{w}\n");
+    }
     for n in &h.notes {
         let _ = writeln!(s, "> {n}");
     }
@@ -545,19 +634,21 @@ pub fn markdown(h: &Handbook) -> String {
             if let Some(x) = &e.health {
                 let _ = writeln!(s, "- **Numbers:** {}", numbers(x).join(" · "));
             }
+            let _ = writeln!(s, "- **Used by:** {}", use_words(h, e));
             if let Some(n) = &e.finding {
                 let _ = writeln!(s, "- **Finding:** {}", n.line());
+            }
+            if let Some(w) = waiting_words(e) {
+                let _ = writeln!(s, "- **To decide:** {w}");
+            }
+            if let Some(g) = goals_words(e) {
+                let _ = writeln!(s, "- **Goals:** {g}");
             }
             if let Some(o) = &e.owner {
                 let _ = writeln!(
                     s,
-                    "- **Owner:** {}{}{}",
-                    o.written,
-                    match (&o.member, o.not_routed) {
-                        (Some(m), _) => format!(" ({m})"),
-                        (None, Some(why)) => format!(" (not routed: {why})"),
-                        (None, None) => String::new(),
-                    },
+                    "- **Owner:** {}{}",
+                    o.words(),
                     e.owner_news.map_or_else(String::new, |n| format!(", {n}"))
                 );
             }
@@ -576,6 +667,10 @@ pub fn markdown(h: &Handbook) -> String {
             if !e.says.is_empty() {
                 let words: Vec<String> = e.says.iter().map(|w| format!("“{w}”")).collect();
                 let _ = writeln!(s, "- **Users call it:** {}", words.join(", "));
+            }
+            if !e.routes.is_empty() {
+                let r: Vec<String> = e.routes.iter().map(|r| format!("`{r}`")).collect();
+                let _ = writeln!(s, "- **Pages:** {}", r.join(", "));
             }
             if let Some(ok) = &e.success {
                 let _ = writeln!(s, "- **Success:** `{ok}`");

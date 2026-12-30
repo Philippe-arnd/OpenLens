@@ -1,0 +1,22 @@
+/* UI v4: columns, steps, pairs, paths and the limit bar (#1308) */
+@layer components {
+  .colbars { display: block; overflow: visible; }
+  .colbars rect { fill: var(--c); }
+  .colbars .zero { stroke: var(--line); } .colbars .join { stroke: var(--muted); stroke-dasharray: 3 3; }
+  .colbars text { font-size: 12px; fill: var(--muted); } .colbars .v { font-size: 13px; font-weight: 600; fill: var(--ink); }
+  .as-table ul { margin: 8px 0 0; padding: 0; list-style: none; font-size: 13px; } .as-table li { padding: 4px 0; overflow-wrap: anywhere; }
+  .cmp-row { padding: 9px 0; border-top: 1px solid var(--line-2); }
+  .cmp-top { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 12px; }
+  .cmp-row .name { min-width: 0; font-weight: 500; overflow-wrap: anywhere; }
+  .cmp-row svg { display: block; overflow: visible; } .cmp-row p { margin: 0; }
+  .cmp-row .track { stroke: var(--line); stroke-width: 2; } .cmp-row .band { stroke: var(--c); stroke-width: 6; opacity: .3; }
+  .cmp .full { fill: var(--c, var(--ink-2)); } .cmp .hollow { fill: var(--surface); stroke: var(--muted); stroke-width: 2; }
+  .paths-list { margin: 0; padding: 0; list-style: none; }
+  .paths-list li { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; padding: 10px 0; border-top: 1px solid var(--line-2); } .paths-list li:first-child { border-top: 0; }
+  .steps-of { flex: 1 1 260px; min-width: 0; font-weight: 500; overflow-wrap: anywhere; } .steps-of .icon { width: 14px; height: 14px; color: var(--muted); }
+  .paths-list strong { flex: 0 0 48px; } .paths-list .thin { flex: 1 1 180px; }
+  .limit-bar { display: block; overflow: visible; }
+  .limit-bar .track { fill: var(--line-2); } .limit-bar .on { fill: var(--c); } .limit-bar .mark { stroke: var(--ink); stroke-width: 2; }
+  /* A phone: the first and the last value only, the others are in the table. */
+  @media (max-width: 640px) { .steps-of { flex-basis: 100%; } .colbars .v.mid { display: none; } .colbars .ax { font-size: 11px; } }
+}

@@ -235,7 +235,10 @@ pub(crate) fn badge_parts(v: &Public, window: &str) -> Option<(String, String, &
         return None;
     }
     let a = v.availability(window);
-    let value = a.map_or_else(|| "no data".to_owned(), |a| format!("{:.2}%", a * 100.0));
+    let value = a.map_or_else(
+        || "no data".to_owned(),
+        |a| format!("{}%", openlens_engine::shares::availability(a, 2)),
+    );
     // One colour whatever the number (D-253): the page has no target to hold
     // it to. Grey without data.
     let fill = a.map_or_else(|| colour("unknown"), |_| MEASURED);
@@ -436,10 +439,10 @@ fn saved(state: &AppState, headers: &HeaderMap, project: &str, v: &View) {
     crate::privacy::audit(state, headers, Some(project), "status_page.set", &detail(v));
 }
 
-/// The settings form as `status_page.set`'s input: `enabled`, `slug`,
-/// `link`, and per environment `show:<env>`, `name:<env>`, `rt:<env>`. Only the
-/// project's own environments are read, so the form's size bounds
-/// nothing but itself.
+/// The part of the settings a form sends, as `status_page.set`'s input:
+/// `enabled` or `link` (`on` or `off`), `slug`, or, with `shows`, per
+/// environment `show:<env>`, `name:<env>`, `rt:<env>`. Only the project's own
+/// environments are read, so the form's size bounds nothing but itself.
 fn form_input(project: &str, monitored: &[String], f: &HashMap<String, String>) -> SetInput {
     let field = |k: String| f.get(&k).map(|v| v.trim().to_owned()).unwrap_or_default();
     let mut components = vec![Component {
@@ -456,13 +459,13 @@ fn form_input(project: &str, monitored: &[String], f: &HashMap<String, String>) 
             });
         }
     }
-    let slug = field("slug".into());
+    let on = |k: &str| f.get(k).map(|v| v == "on");
     SetInput {
         project: project.to_owned(),
-        enabled: Some(f.contains_key("enabled")),
-        slug: (!slug.is_empty()).then_some(slug),
-        components: Some(components),
-        link: Some(f.contains_key("link")),
+        enabled: on("enabled"),
+        slug: f.get("slug").cloned(),
+        components: f.contains_key("shows").then_some(components),
+        link: on("link"),
     }
 }
 
@@ -486,6 +489,19 @@ pub(crate) async fn page_save(
             saved(&state, &headers, &id, &v);
             Redirect::to(&format!("/p/{id}/settings/sharing?done=status")).into_response()
         }
+        // Refused: its line comes back open with what was typed.
+        Err(Error::Invalid(m)) => {
+            let (line, errors) = match f.get("slug") {
+                Some(slug) => {
+                    let errors = openlens_ui::FormErrors::field("status-slug", &m);
+                    ("address", errors.keep("status-slug", slug))
+                }
+                None if f.contains_key("shows") => ("shows", openlens_ui::FormErrors::form(&m)),
+                // A switch: it needs the address.
+                None => ("address", openlens_ui::FormErrors::form(&m)),
+            };
+            crate::settings::sharing_failed(state, headers, id, line, errors).await
+        }
         Err(e) => html_page(
             StatusCode::BAD_REQUEST,
             openlens_ui::message("Can't do that", &e.to_string()),
@@ -499,7 +515,7 @@ pub(crate) async fn card(
     p: &openlens_meta::Project,
     host: &str,
     admin: bool,
-) -> Option<maud::Markup> {
+) -> Option<openlens_ui::StatusPageCard> {
     let input = ProjectInput {
         project: p.id.clone(),
     };
@@ -523,12 +539,7 @@ pub(crate) async fn card(
             });
         }
     }
-    let info = openlens_ui::ProjectInfo {
-        id: &p.id,
-        name: &p.name,
-        key: &p.api_key,
-    };
-    let view = openlens_ui::StatusPageCard {
+    Some(openlens_ui::StatusPageCard {
         enabled: v.settings.enabled,
         slug: v.settings.slug.clone().unwrap_or_default(),
         url: v.path.as_ref().map(|path| format!("{host}{path}")),
@@ -536,8 +547,7 @@ pub(crate) async fn card(
         link: v.settings.link,
         address: v.address.clone(),
         admin,
-    };
-    Some(openlens_ui::status_page_card(&info, &view))
+    })
 }
 
 fn failed(e: Error) -> Response {

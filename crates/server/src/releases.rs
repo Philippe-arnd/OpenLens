@@ -1,9 +1,10 @@
-//! Releases (#500, D-049): the Releases page and `GET
-//! /api/projects/{id}/releases`. Both run the engine's `releases.list`
-//! command; these handlers adapt it to HTML and JSON.
+//! Releases (#500, D-049): `GET /api/projects/{id}/releases` runs the
+//! engine's `releases.list` command. The page (#1368, [`page`]) reads the
+//! same list, and the report of two releases.
 //!
-//! The deploy hook's URL (#504, D-053) is made and rotated here too, on
-//! the page (`POST /p/{id}/releases/hook`) and the API (`POST
+//! The deploy hook's URL (#504, D-053) is made and rotated here too, from
+//! the Install page of the settings (`POST /p/{id}/releases/hook`, which
+//! answers with that page, #1369) and the API (`POST
 //! /api/projects/{id}/deploy-hook`): the engine's `deploys.rotate_hook`.
 //! The URL is shown once, in the response, never in a redirect.
 //!
@@ -16,12 +17,11 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use openlens_engine::commands::delivery::{DeliveryInput, with_releases};
 use openlens_engine::commands::deploys::{
     ProjectInput, RecordRelease, RecordReleaseInput, RotateHook,
 };
 use openlens_engine::commands::releases::{List, ListInput, ReleaseReport, ReportInput};
-use openlens_engine::commands::{Caller, Command, Error, Host};
+use openlens_engine::commands::{Caller, Command, Error};
 use serde::Deserialize;
 
 use crate::web::html_page;
@@ -29,10 +29,12 @@ use crate::{AppState, auth};
 
 /// The impact of a change, before and after its merge (#1089).
 mod impact;
+/// The page.
+mod page;
 
 pub(crate) fn routes() -> Router<AppState> {
     Router::new()
-        .route("/p/{project}/releases", get(page))
+        .route("/p/{project}/releases", get(page::page))
         .route(
             "/api/projects/{project}/releases",
             get(api).post(record_api),
@@ -51,72 +53,6 @@ pub(crate) struct EnvQuery {
     /// One environment only.
     #[serde(default)]
     env: Option<String>,
-}
-
-/// `GET /p/{id}/releases` (`?confirm=rotate`: the dialog rotating the
-/// deploy hook URL, #681).
-pub(crate) async fn page(
-    crate::access::Signed(viewer): crate::access::Signed,
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Path(id): Path<String>,
-    Query(q): Query<EnvQuery>,
-    Query(c): Query<crate::explore::ConfirmQuery>,
-) -> Response {
-    let hook = openlens_ui::HookView {
-        admin: viewer.can_wire(),
-        new_url: None,
-        confirm: c.action(),
-    };
-    render(&state, &headers, &id, q.env, &hook).await
-}
-
-/// The Releases page, with its deploy hook part (a URL just made is shown
-/// once).
-async fn render(
-    state: &AppState,
-    headers: &HeaderMap,
-    id: &str,
-    env: Option<String>,
-    hook: &openlens_ui::HookView<'_>,
-) -> Response {
-    let Some(p) = state.project(id).await else {
-        return html_page(
-            StatusCode::NOT_FOUND,
-            openlens_ui::message("Not found", "No such project."),
-        );
-    };
-    let caller = crate::commands::caller(state, headers);
-    let input = ListInput {
-        project: p.id.clone(),
-        environment: env.clone(),
-    };
-    // The delivery card (#523), read from the same list so the findings
-    // that fail its changes (#611) are read once: left out when it cannot
-    // be computed.
-    let delivery = DeliveryInput {
-        project: p.id.clone(),
-        environment: env,
-        days: None,
-    };
-    match List::run(state, &caller, input).await {
-        Ok(r) => {
-            let delivery = with_releases(state, delivery, &r).await.ok();
-            let info = openlens_ui::ProjectInfo {
-                id: &p.id,
-                name: &p.name,
-                key: &p.api_key,
-            };
-            html_page(
-                StatusCode::OK,
-                openlens_ui::releases(&info, &r, delivery.as_ref(), hook),
-            )
-        }
-        Err(e) => html_page(
-            StatusCode::BAD_REQUEST,
-            openlens_ui::message("Can't show that", &e.to_string()),
-        ),
-    }
 }
 
 /// `GET /api/projects/{id}/releases[?env=]` (bearer): `releases.list`.
@@ -186,15 +122,28 @@ pub(crate) struct RotateForm {
 
 /// `POST /p/{id}/releases/hook`: make the deploy hook URL, or rotate it
 /// (`rotate` must be typed in its dialog, #681: the old URL stops working
-/// at once). The page comes back with the new URL, shown once.
+/// at once). The Install page comes back with the new URL, shown once.
 pub(crate) async fn rotate_page(
     _: crate::access::ProjectWire,
+    viewer: crate::access::Signed,
     State(state): State<AppState>,
     headers: HeaderMap,
     Path(id): Path<String>,
     Form(f): Form<RotateForm>,
 ) -> Response {
-    let had = state.meta.deploy_hook_since(&id).ok().flatten().is_some();
+    let had = match state.meta.deploy_hook_since(&id) {
+        Ok(since) => since.is_some(),
+        // Not known: the old URL would stop without the confirmation.
+        Err(e) => {
+            return html_page(
+                StatusCode::SERVICE_UNAVAILABLE,
+                openlens_ui::message(
+                    "The deploy hook could not be read now, so nothing was changed",
+                    &e.to_string(),
+                ),
+            );
+        }
+    };
     if had && !openlens_ui::Confirm::Rotate.typed(&f.confirm) {
         return html_page(
             StatusCode::BAD_REQUEST,
@@ -216,12 +165,7 @@ pub(crate) async fn rotate_page(
         Ok(s) => {
             crate::privacy::audit(&state, &headers, Some(&id), "deploys.rotate_hook", "");
             let url = crate::hooks::url(&headers, &s.secret);
-            let hook = openlens_ui::HookView {
-                admin: true,
-                new_url: Some(&url),
-                confirm: None,
-            };
-            render(&state, &headers, &id, None, &hook).await
+            crate::settings::hook_made(viewer, state, headers, id, url).await
         }
         Err(Error::NotFound) => html_page(
             StatusCode::NOT_FOUND,

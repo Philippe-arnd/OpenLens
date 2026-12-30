@@ -66,6 +66,13 @@ pub struct Check {
     pub base: Option<f64>,
     /// The sample of the figure.
     pub sample: i64,
+    /// The change it was judged on, in percent, for a rule that compares.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub change: Option<f64>,
+    /// The time watched since the last thing counted, in seconds, for a rule
+    /// on silence that does not fire.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub silence: Option<i64>,
     /// The same, in words.
     pub text: String,
     /// The feature it watches, or its success event, left the map.
@@ -209,6 +216,7 @@ pub(crate) fn judge(rule: &Rule, got: &Got, base: Option<&Got>) -> Check {
                 return c;
             }
             let change = (exact - before) * 100.0 / before;
+            c.change = Some(change);
             c.text = format!(
                 "{} now, {} before ({change:+.0}%){from}",
                 show(v),
@@ -430,7 +438,24 @@ pub async fn run<H: Host>(
             Measure::ErrorBudget => budget(meta, &p.id, r, now),
             Measure::JobGap | Measure::JobTime => super::jobs::check(meta, &p.id, r, now),
             _ => match figures.get(*key) {
-                Some((got, base)) => judge(r, got, base.as_ref()),
+                Some((got, _)) if got.unread => Check {
+                    text: "too many routes or hosts to read at once: name one".into(),
+                    ..not_read()
+                },
+                Some((got, base)) => {
+                    let mut c = judge(r, got, base.as_ref());
+                    if r.condition == Condition::Nothing && c.outcome == Outcome::Ok {
+                        let last = match r.measure {
+                            Measure::RouteRequests => {
+                                Box::pin(super::gauge::last_request(host.query(), &p.id, r, now))
+                                    .await
+                            }
+                            _ => got.last,
+                        };
+                        c.silence = last.and_then(|t| super::gauge::silence(r, t, now));
+                    }
+                    c
+                }
                 None => not_read(),
             },
         };
@@ -468,6 +493,12 @@ pub(crate) fn not_read() -> Check {
     }
 }
 
+/// Whether the project has a feature map, or may have one: for a caller
+/// that was given none.
+pub(super) fn has_map(meta: &Meta, project: &str) -> bool {
+    !matches!(meta.feature_map(project), Ok(None))
+}
+
 /// The figures of the rules, by key: one read per measure. A measure that
 /// could not be read is absent.
 async fn read_all<H: Host>(
@@ -477,16 +508,22 @@ async fn read_all<H: Host>(
     now: DateTime<Utc>,
 ) -> HashMap<String, (Got, Option<Got>)> {
     let mut out = HashMap::new();
-    let map = if rules
+    let by_feature = rules
         .iter()
-        .any(|(_, r, _)| r.measure.subject() == Subject::Feature)
-    {
+        .any(|(_, r, _)| r.measure.subject() == Subject::Feature);
+    let map = if by_feature {
         host.feature_map(&p.id).await.map(|(m, _)| m)
     } else {
         None
     };
+    // A map that could not be read is not a map without the feature: that
+    // would end the incident, and announce it again at the next pass.
+    let unread = by_feature && map.is_none() && has_map(host.meta(), &p.id);
     for &m in super::MEASURES {
         if m == Measure::NewError || m.at_once() {
+            continue;
+        }
+        if unread && m.subject() == Subject::Feature {
             continue;
         }
         // Each rule's asks, with where they start in the list.
@@ -666,10 +703,13 @@ async fn announce_new<H: Host>(
         .into_iter()
         .map(|(r, started, _)| (r, started))
         .collect();
-    let fresh: Vec<&read::NewError> = list
+    let mut fresh: Vec<&read::NewError> = list
         .iter()
-        .filter(|e| e.first >= slot.from.timestamp() && e.users as f64 > limit)
+        .filter(|e| e.first >= slot.from.timestamp())
         .collect();
+    // The one most people met, over the limit or not.
+    let most = fresh.iter().map(|e| e.users).max().unwrap_or(0);
+    fresh.retain(|e| e.users as f64 > limit);
     let mut told = 0;
     let mut others: Vec<String> = Vec::new();
     for e in &fresh {
@@ -713,14 +753,13 @@ async fn announce_new<H: Host>(
         ))
         .await;
     }
-    let most = fresh.iter().map(|e| e.users).max();
     Check {
         outcome: if fresh.is_empty() {
             Outcome::Ok
         } else {
             Outcome::Firing
         },
-        value: most.map(|n| n as f64),
+        value: Some(most as f64),
         text: match fresh.len() {
             0 => format!("no new error in the last {}", duration(rule.window_minutes)),
             1 => "1 new error".into(),

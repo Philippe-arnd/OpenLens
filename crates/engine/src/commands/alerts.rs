@@ -27,6 +27,8 @@ use super::{Access, Caller, Command, Error, Host};
 use crate::environments::{NOTIFY, incident_rule, split_incident_rule};
 use crate::maintenance::{PRODUCTION, counted, overlap_seconds, running_at};
 
+pub mod change;
+pub mod email;
 pub mod health;
 mod quiet;
 mod unwatched;
@@ -94,11 +96,18 @@ impl Settings {
     /// # Errors
     /// They cannot be read: that is not a project that set none.
     pub fn read(meta: &Meta, project: &str) -> Result<Self, MetaError> {
-        match meta.project_setting(project, "alerts")? {
-            None => Ok(Self::default()),
-            Some(j) => serde_json::from_str(&j)
-                .map_err(|_| MetaError::Invalid("the stored alert settings cannot be read")),
-        }
+        Self::parse(meta.project_setting(project, "alerts")?)
+    }
+
+    /// The settings from what is stored.
+    fn parse(stored: Option<String>) -> Result<Self, MetaError> {
+        stored.map_or_else(
+            || Ok(Self::default()),
+            |j| {
+                serde_json::from_str(&j)
+                    .map_err(|_| MetaError::Invalid("the stored alert settings cannot be read"))
+            },
+        )
     }
 
     /// [`Self::read`] for the passes, which go on with the defaults.
@@ -167,16 +176,6 @@ pub async fn status_now<H: Host>(host: &H, project: &str) -> Status {
     Status {
         last_event,
         ..status(host.meta(), project)
-    }
-}
-
-/// [`status`] for a page of a kept board, with the last event `kept` with
-/// it: the state is read now, no event is.
-#[must_use]
-pub fn status_kept(m: &Meta, project: &str, kept: Option<&Status>) -> Status {
-    Status {
-        last_event: kept.and_then(|s| s.last_event),
-        ..status(m, project)
     }
 }
 
@@ -308,6 +307,28 @@ pub struct Uptime {
     pub incidents: Vec<UptimeIncident>,
     /// The last 15 checks, latest first.
     pub last: Vec<Check>,
+    /// What could not be read, so that nobody takes it for fine: `checks`,
+    /// `incidents`.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub unread: Vec<&'static str>,
+}
+
+impl Uptime {
+    /// Since when the app answers again (Unix seconds): the end of the last
+    /// time it was down, over the last 30 days. None when it is not up, or
+    /// when nothing says it was down.
+    #[must_use]
+    pub fn up_since(&self) -> Option<i64> {
+        (self.status.state == "up")
+            .then(|| {
+                self.incidents
+                    .iter()
+                    .filter(|i| i.rule == "down")
+                    .filter_map(|i| i.end)
+                    .max()
+            })
+            .flatten()
+    }
 }
 
 /// `alerts.uptime`: the status, availability, response times, incidents
@@ -322,104 +343,142 @@ impl Command for GetUptime {
 
     async fn run<H: Host>(host: &H, _: &Caller, input: ProjectInput) -> Result<Uptime, Error> {
         let p = project(host, &input.project).await?;
-        let meta = host.meta();
-        let at = chrono::Utc::now();
-        let now = at.timestamp();
-        let st = status_now(host, &p.id).await;
-        let settings = Settings::load(meta, &p.id);
-        let url = meta
-            .project_setting(&p.id, "app_url")
-            .ok()
-            .flatten()
-            .filter(|_| settings.down)
-            .map(|o| format!("{o}{}", health::probe_path(meta, &p.id, &settings)));
-        let all = meta.checks(&p.id, now - 7 * 86400).unwrap_or_default();
-        // Planned maintenance is not counted (#563, D-076).
-        let windows = meta
-            .maintenance_windows(
-                &p.id,
-                now - 7 * 86400,
-                now + super::maintenance::MAX_AHEAD_DAYS * 86400,
-            )
-            .unwrap_or_default();
-        let week_refs = counted(&all, &windows, PRODUCTION);
-        let day: Vec<&Check> = week_refs
-            .iter()
-            .copied()
-            .filter(|c| c.0 >= now - 86400)
-            .collect();
-        let incident_windows = meta
-            .maintenance_windows(&p.id, now - 30 * 86400, now)
-            .unwrap_or_default();
-        // One definition on the page (D-145): the tiles read the
-        // Availability block's figures (job check-ins in them when the
-        // project says so, #609, D-086).
-        let figures: Vec<crate::slo::WindowFigure> =
-            crate::slo::day_and_week(meta, &p.id, PRODUCTION, at)
-                .map(|(d, w)| vec![d, w])
-                .unwrap_or_default();
-        let of = |label: &str| {
-            figures
-                .iter()
-                .find(|w| w.label == label)
-                .and_then(|w| w.availability)
-        };
-        let avail = (of("24h"), of("7d"));
-        let mut ms: Vec<i64> = day.iter().filter_map(|c| c.3).collect();
-        ms.sort_unstable();
-        let pct = |q: f64| {
-            (!ms.is_empty())
-                .then(|| {
-                    ms.get(((ms.len() - 1) as f64 * q).round() as usize)
-                        .copied()
-                })
-                .flatten()
-        };
-        Ok(Uptime {
-            status: st,
-            url,
-            avail,
-            windows: figures,
-            maintenance_left_out: (
-                overlap_seconds(&windows, PRODUCTION, now - 86400, now),
-                overlap_seconds(&windows, PRODUCTION, now - 7 * 86400, now),
-            ),
-            maintenance: windows
-                .iter()
-                .map(|w| MaintenanceWindow::of(w, now, "UTC"))
-                .collect(),
-            ms: (pct(0.5), pct(0.95)),
-            incidents: meta
-                .incidents(&p.id, now - 30 * 86400)
-                .unwrap_or_default()
-                .into_iter()
-                .map(|(rule, start, end, cause, _)| UptimeIncident {
-                    minutes: (end.unwrap_or(now) - start).max(0) / 60,
-                    planned: crate::maintenance::held_component(&rule)
-                        .is_some_and(|c| running_at(&incident_windows, c, start).is_some()),
-                    rule,
-                    start,
-                    end,
-                    cause,
-                })
-                .collect(),
-            last: all.iter().rev().take(15).cloned().collect(),
-        })
+        let status = status_now(host, &p.id).await;
+        Ok(uptime(host.meta(), &p.id, status))
     }
 }
 
+/// What the Uptime page shows of a project whose state is `status`: what is
+/// stored, no event is read.
+#[must_use]
+pub fn uptime(meta: &Meta, project: &str, status: Status) -> Uptime {
+    let at = chrono::Utc::now();
+    let now = at.timestamp();
+    let settings = Settings::load(meta, project);
+    let url = meta
+        .project_setting(project, "app_url")
+        .ok()
+        .flatten()
+        .filter(|_| settings.down)
+        .map(|o| format!("{o}{}", health::probe_path(meta, project, &settings)));
+    let mut unread = Vec::new();
+    let all = meta.checks(project, now - 7 * 86400).unwrap_or_else(|_| {
+        unread.push("checks");
+        Vec::new()
+    });
+    let incidents = meta
+        .incidents(project, now - 30 * 86400)
+        .unwrap_or_else(|_| {
+            unread.push("incidents");
+            Vec::new()
+        });
+    // Planned maintenance is not counted (#563, D-076).
+    let windows = meta
+        .maintenance_windows(
+            project,
+            now - 7 * 86400,
+            now + super::maintenance::MAX_AHEAD_DAYS * 86400,
+        )
+        .unwrap_or_default();
+    let week_refs = counted(&all, &windows, PRODUCTION);
+    let day: Vec<&Check> = week_refs
+        .iter()
+        .copied()
+        .filter(|c| c.0 >= now - 86400)
+        .collect();
+    let incident_windows = meta
+        .maintenance_windows(project, now - 30 * 86400, now)
+        .unwrap_or_default();
+    // One definition on the page (D-145): the tiles read the
+    // Availability block's figures (job check-ins in them when the
+    // project says so, #609, D-086).
+    let figures: Vec<crate::slo::WindowFigure> =
+        crate::slo::day_and_week(meta, project, PRODUCTION, at)
+            .map(|(d, w)| vec![d, w])
+            .unwrap_or_default();
+    let of = |label: &str| {
+        figures
+            .iter()
+            .find(|w| w.label == label)
+            .and_then(|w| w.availability)
+    };
+    let avail = (of("24h"), of("7d"));
+    let mut ms: Vec<i64> = day.iter().filter_map(|c| c.3).collect();
+    ms.sort_unstable();
+    let pct = |q: f64| {
+        (!ms.is_empty())
+            .then(|| {
+                ms.get(((ms.len() - 1) as f64 * q).round() as usize)
+                    .copied()
+            })
+            .flatten()
+    };
+    Uptime {
+        status,
+        url,
+        avail,
+        windows: figures,
+        maintenance_left_out: (
+            overlap_seconds(&windows, PRODUCTION, now - 86400, now),
+            overlap_seconds(&windows, PRODUCTION, now - 7 * 86400, now),
+        ),
+        maintenance: windows
+            .iter()
+            .map(|w| MaintenanceWindow::of(w, now, "UTC"))
+            .collect(),
+        ms: (pct(0.5), pct(0.95)),
+        incidents: incidents
+            .into_iter()
+            .map(|(rule, start, end, cause, _)| UptimeIncident {
+                minutes: (end.unwrap_or(now) - start).max(0) / 60,
+                planned: crate::maintenance::held_component(&rule)
+                    .is_some_and(|c| running_at(&incident_windows, c, start).is_some()),
+                rule,
+                start,
+                end,
+                cause,
+            })
+            .collect(),
+        last: all.iter().rev().take(15).cloned().collect(),
+        unread,
+    }
+}
+
+/// What `alerts.settings` answers: the settings, and how the last email went.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct SettingsAnswer {
+    /// The settings.
+    #[serde(flatten)]
+    pub settings: Settings,
+    /// The last alert email of the project (#1407). It is read, never set.
+    pub email_delivery: email::LastEmail,
+}
+
 /// `alerts.settings`: a project's alert settings (the defaults when it
-/// set none).
+/// set none), and its last alert email.
 pub struct GetSettings;
 
 impl Command for GetSettings {
     const NAME: &'static str = "alerts.settings";
     const ACCESS: Access = Access::Read;
     type Input = ProjectInput;
-    type Output = Settings;
+    type Output = SettingsAnswer;
 
-    async fn run<H: Host>(host: &H, _: &Caller, input: ProjectInput) -> Result<Settings, Error> {
-        Settings::read(host.meta(), &input.project).map_err(|e| Error::Storage(e.to_string()))
+    async fn run<H: Host>(
+        host: &H,
+        _: &Caller,
+        input: ProjectInput,
+    ) -> Result<SettingsAnswer, Error> {
+        let settings = Settings::read(host.meta(), &input.project)
+            .map_err(|e| Error::Storage(e.to_string()))?;
+        let sent = host
+            .meta()
+            .alert_emails(&input.project)
+            .map_err(|e| Error::Storage(e.to_string()))?;
+        Ok(SettingsAnswer {
+            settings,
+            email_delivery: email::last(host.instance_facts().smtp, sent.into_iter().next()),
+        })
     }
 }
 
@@ -428,28 +487,28 @@ impl Command for GetSettings {
 pub struct SetSettingsInput {
     /// Project id.
     pub project: String,
-    /// The new settings.
+    /// The settings to change, by name; the others stay as they are.
     #[serde(flatten)]
-    pub settings: Settings,
+    pub change: serde_json::Map<String, serde_json::Value>,
 }
 
-/// `alerts.set`: store a project's alert settings, once checked.
+/// `alerts.set`: change some of a project's alert settings, once checked,
+/// and answer them all.
 pub struct SetSettings;
 
 impl Command for SetSettings {
     const NAME: &'static str = "alerts.set";
     const ACCESS: Access = Access::Write;
     type Input = SetSettingsInput;
-    type Output = ();
+    type Output = Settings;
 
-    async fn run<H: Host>(host: &H, _: &Caller, input: SetSettingsInput) -> Result<(), Error> {
+    async fn run<H: Host>(
+        host: &H,
+        _: &Caller,
+        input: SetSettingsInput,
+    ) -> Result<Settings, Error> {
         let p = project(host, &input.project).await?;
-        input.settings.validate().map_err(Error::Invalid)?;
-        let j =
-            serde_json::to_string(&input.settings).map_err(|e| Error::Storage(e.to_string()))?;
-        host.meta()
-            .set_project_setting(&p.id, "alerts", &j)
-            .map_err(|e| Error::Storage(e.to_string()))
+        change::store(host.meta(), &p.id, &input.change)
     }
 }
 

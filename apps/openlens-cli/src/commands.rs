@@ -201,6 +201,9 @@ pub(super) enum UsersCmd {
     Disable { id: String },
     /// Allow sign-in again.
     Enable { id: String },
+    /// Forget the single sign-on account linked to a user (their sessions
+    /// end): the next one that signs in with their email is linked.
+    Unlink { id: String },
     /// Remove a user (never the last admin).
     Delete { id: String },
 }
@@ -223,6 +226,17 @@ pub(super) enum Command {
         /// The same id again.
         #[arg(long)]
         confirm: String,
+    },
+    /// Erase what a project collected (events, recordings, people, uptime…)
+    /// and keep the project, its key and its settings. There is no undo.
+    /// Backups made before still hold the data. Needs a token with the
+    /// `admin` scope.
+    EraseData {
+        /// Project id.
+        id: String,
+        /// The project's name. Asked for when it is not given.
+        #[arg(long)]
+        confirm: Option<String>,
     },
     /// Feature map commands.
     Features {
@@ -305,6 +319,9 @@ pub(super) enum Command {
         #[arg(long, default_value = "default")]
         project: String,
     },
+    /// Change a goal that runs: its target, deadline, owner or guardrails.
+    /// It stays the same goal; what you leave out keeps its value.
+    UpdateGoal(crate::goals::UpdateGoal),
     /// The candidates: every comparison made, with its numbers and no
     /// verdict; paths to value, readiness and role gaps (JSON).
     Insights(crate::views::InsightsArgs),
@@ -315,6 +332,15 @@ pub(super) enum Command {
     /// One recorded session as a short timeline of moments (#961, JSON):
     /// pages, clicks, dead and rage clicks, fields, idle, errors, the end.
     SessionDigest(crate::session_digest::SessionDigestArgs),
+    /// How many events match (#1402, JSON): in all, on each day and since the
+    /// latest release.
+    EventsSummary(crate::events_summary::EventsSummaryArgs),
+    /// What changes with each feature flag (#1395, JSON): finished tasks and
+    /// errors with it and without it, with the range. No verdict.
+    FlagEffects(crate::flag_effects::FlagEffectsArgs),
+    /// The recorded sessions of the last days (#1388, JSON), each with its
+    /// person, browser, moments, features used and how they ended.
+    Replays(crate::replays::ReplaysArgs),
     /// Where people struggle across recorded sessions (#961, JSON): dead
     /// and rage clicks, U-turns, corrected fields, idle, errors and failed
     /// requests grouped by page and element, with example sessions.
@@ -323,6 +349,9 @@ pub(super) enum Command {
     /// targets met or missed, its signals with their samples, its pages'
     /// speed and where people struggle on it. No verdict.
     FeatureHealth(crate::frictions::FeatureHealthArgs),
+    /// One feature day by day (#1362, JSON): its users, their share, who
+    /// finishes and its sessions with an error, with as many days before.
+    FeatureTrend(crate::frictions::FeatureTrendArgs),
     /// The product handbook (#1081, JSON; --markdown for its Markdown):
     /// every feature of the map by area, with its purpose, owner, outcomes,
     /// targets, health, the releases that touched it and its tickets.
@@ -345,6 +374,10 @@ pub(super) enum Command {
         #[command(subcommand)]
         action: crate::evidence::EvidenceCmd,
     },
+    /// The errors of a period (JSON): 20 groups at most, when each was first
+    /// seen, whether it came back since the newest release, and the share of
+    /// the sessions with an error against the period before.
+    Errors(crate::errors::ErrorsArgs),
     /// How often people come back to the app and to each feature (#1098,
     /// JSON): daily, weekly, monthly or not known, with the range, the
     /// sample and the windows that fit. It changes nothing by itself.
@@ -353,6 +386,9 @@ pub(super) enum Command {
     /// … N days of the last period, and per period how many are new, back,
     /// stayed or left.
     UseShape(crate::usage::ShapeArgs),
+    /// The people of a period (JSON), 50 per page: the days each was active,
+    /// their role and account, and who is new, back or left.
+    People(crate::people::PeopleArgs),
     /// The sessions browsing agents made (#1094, JSON), apart from people,
     /// with their task success, and the clicked controls with no
     /// accessible name.
@@ -400,6 +436,22 @@ pub(super) enum Command {
         /// Only the actions in this state.
         #[arg(long, value_parser = ["new", "proposed", "needs_evidence", "approved", "shipped", "learned", "dismissed"])]
         state: Option<String>,
+        /// The daily curve of the action with this id, instead of the list.
+        #[arg(long, conflicts_with = "state")]
+        curve: Option<String>,
+    },
+    /// What was decided on the next actions (#1324, JSON): the value before,
+    /// the one expected and the one since the release, newest first.
+    ActionHistory {
+        /// Project id.
+        #[arg(long, default_value = "default")]
+        project: String,
+        /// Only the decisions in this state.
+        #[arg(long, value_parser = ["all", "under_way", "shipped", "dismissed", "dropped"])]
+        state: Option<String>,
+        /// The page, 50 decisions each.
+        #[arg(long, default_value_t = 1)]
+        page: usize,
     },
     /// What the agents and the owner concluded (#1144): list the findings,
     /// record or revise one, close one.
@@ -428,6 +480,15 @@ pub(super) enum Command {
     Storage {
         #[command(subcommand)]
         action: crate::storage::StorageCmd,
+    },
+    /// Who changed what on this instance, newest first (JSON, admin token).
+    Audit(crate::audit::AuditArgs),
+    /// What arrived in the last 24 hours, by kind, with the last time of
+    /// each (JSON).
+    Arrivals {
+        /// Project id.
+        #[arg(long, default_value = "default")]
+        project: String,
     },
     /// Is the app up? (`up`, `down`, `maintenance`, `unknown`, `off`, with
     /// open incidents and maintenance windows.) Exits non-zero when down:
@@ -535,6 +596,12 @@ pub(super) enum Command {
         /// Days of the period, 1 to 90.
         #[arg(long)]
         days: Option<i64>,
+        /// One theme of the feature, by its id: only its texts.
+        #[arg(long)]
+        theme: Option<String>,
+        /// `next` of the answer before, for the texts after it.
+        #[arg(long)]
+        cursor: Option<String>,
     },
     /// Account health (#719), when the app sends `account`: per account
     /// its users, active users and their share, weekly return, churned
@@ -560,6 +627,9 @@ pub(super) enum Command {
         #[arg(long)]
         limit: Option<u32>,
     },
+    /// Email me this project's weekly digest every Monday, or stop: for
+    /// the person your token belongs to, and nobody else (#1446).
+    DigestEmail(crate::digest_email::DigestEmailArgs),
     /// Recurring revenue (#1102, JSON), when the app's server records its
     /// subscriptions: per month what was new, resurrected, expanded,
     /// contracted and churned, the quick ratio, net and gross retention,
@@ -578,7 +648,9 @@ pub(super) enum Command {
         #[arg(long)]
         env: Option<String>,
     },
-    /// How sessions move between features (Sankey data, last 30 days).
+    /// How sessions move between features (Sankey data) and start, over the
+    /// last 28 whole days, and what people did in the day before they first
+    /// finished a feature, over 90 days.
     Flows {
         /// Project id.
         #[arg(long, default_value = "default")]
@@ -589,6 +661,10 @@ pub(super) enum Command {
         /// Only sessions that reached a success event.
         #[arg(long)]
         to_success: bool,
+        /// 7d (whole days) or rolling (the last 7 x 24 hours) instead of the
+        /// last 28 whole days.
+        #[arg(long)]
+        window: Option<String>,
     },
     /// Comments pinned to moments of a replay: list them, or add one with
     /// --at and --add.
@@ -721,6 +797,9 @@ pub(super) enum SurveysCmd {
         /// Project id.
         #[arg(long, default_value = "default")]
         project: String,
+        /// The last days of answers read, 1 to 90 (default 30).
+        #[arg(long)]
+        days: Option<u32>,
     },
     /// Create a survey, or change the given settings of an existing one:
     /// those left out keep their value.
@@ -801,10 +880,17 @@ pub(super) enum FlagsCmd {
         #[arg(long)]
         description: Option<String>,
         /// A property rule, repeatable, all must match: `plan in pro,team`,
-        /// `country not in FR`. A user who did not send the property is out.
+        /// `country not in FR`. Values with a comma go in a JSON list after a
+        /// colon: `account in: ["Acme, Inc"]`. A user who did not send the
+        /// property is out.
         /// The rules given replace those of the flag ("" for none).
         #[arg(long = "rule")]
         rules: Vec<String>,
+        /// The `mark` of the flag you read with `flags list`: when somebody
+        /// changed it since, nothing is saved. Without it, the flag is
+        /// changed as it is now.
+        #[arg(long)]
+        seen: Option<String>,
     },
     /// Delete a flag.
     Delete {
@@ -852,6 +938,19 @@ pub(super) enum FeaturesCmd {
         /// Why this version (kept in the map's history).
         #[arg(long, short)]
         message: Option<String>,
+    },
+    /// Change one value of the pushed map: the days without use after which
+    /// a person counts as gone. Write the same value in the file, or its
+    /// next push puts the old one back.
+    ChurnWindow {
+        /// Days, 1 to 365.
+        days: u32,
+        /// The version you read: refused when there is a newer one.
+        #[arg(long)]
+        seen: Option<i64>,
+        /// Project id.
+        #[arg(long, default_value = "default")]
+        project: String,
     },
     /// One feature in depth: definition, health, numbers by role, top
     /// pages, adoption ladder (JSON).

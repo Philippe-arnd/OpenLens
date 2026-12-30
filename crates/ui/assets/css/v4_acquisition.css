@@ -1,0 +1,13 @@
+/* UI v4: People › Acquisition (#1355) */
+@layer components {
+  /* A few numbers side by side: the steps, a person in short. */
+  :is(.acq-steps, .p-facts) { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 20px 0; padding: 0; list-style: none; } .acq-steps { margin: 16px 0 0; }
+  :is(.acq-steps, .p-facts) > * { display: flex; flex-direction: column; gap: 4px; padding: 0 20px; } :is(.acq-steps, .p-facts) > * + * { border-left: 1px solid var(--line-2); } :is(.acq-steps, .p-facts) > :first-child { padding-left: 0; }
+  :is(.acq-steps, .p-facts) > * > :first-child { font-weight: 500; } :is(.acq-steps, .p-facts) strong { font-size: var(--step-4); font-weight: 600; line-height: 1.2; text-align: left; white-space: normal; }
+  .acq-n { flex: 0 1 300px; display: flex; align-items: center; gap: 12px; } .acq-n strong { flex: 0 0 56px; text-align: right; font-size: 17px; } .err-heads .acq-n { padding-left: 68px; }
+  .acq-ring { flex: 0 0 130px; } .acq-back { flex: 0 0 90px; text-align: right; }
+  @media (max-width: 640px) {
+    :is(.acq-steps, .p-facts) { grid-template-columns: repeat(2, minmax(0, 1fr)); } :is(.acq-steps, .p-facts) > :nth-child(3) { padding-left: 0; border-left: 0; } .p-facts strong { font-size: var(--step-3); }
+    .acq-n { flex: 1 0 100%; } .acq-n strong { flex: none; } .acq-ring, .acq-back { flex: 1 1 40%; text-align: left; }
+  }
+}

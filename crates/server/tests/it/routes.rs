@@ -211,15 +211,12 @@ async fn the_errors_page_tells_the_origin_and_links_a_server_error_to_its_replay
     .unwrap();
 
     let cookie = login_cookie(&h).await;
-    let page = |q: &'static str| {
-        let (h, cookie) = (&h, cookie.clone());
-        async move {
-            body_text(get(h, &format!("/p/default/errors{q}"), Some(&cookie), false).await).await
-        }
+    let page = async |q: &str| {
+        body_text(get(&h, &format!("/p/default/errors{q}"), Some(&cookie), false).await).await
     };
     let (server_tag, browser_tag, replay) = (
-        "tag tone-accent",
-        "tag tone-info",
+        "On a server",
+        "In the browser",
         "title=\"Replay this session\"",
     );
     let all = page("").await;
@@ -237,6 +234,38 @@ async fn the_errors_page_tells_the_origin_and_links_a_server_error_to_its_replay
     let browser = page("?origin=browser").await;
     assert!(browser.contains("x is undefined") && !browser.contains("db down"));
     assert!(!browser.contains(server_tag) && !browser.contains(replay));
+
+    // The period is picked as on the board (D-373); this project started
+    // today, so today is its period, and it is offered no other today.
+    assert!(all.contains("Today so far") && all.contains(r#"name="from""#));
+    assert!(!all.contains(">See today<"));
+    let earlier = (chrono::Utc::now() - chrono::Duration::days(3)).format("%Y-%m-%d");
+    let query = format!("?origin=server&from={earlier}&to={earlier}");
+    let past = page(&query).await;
+    assert!(!past.contains("db down") && past.contains("No server errors in this period."));
+    let kept = format!(r#"<input type="hidden" name="from" value="{earlier}">"#);
+    assert!(past.contains(&kept), "another filter keeps the period");
+    let api = async |q: &str| {
+        let r = get(&h, &format!("/api/projects/default/errors{q}"), None, true).await;
+        let status = r.status();
+        let v: serde_json::Value = serde_json::from_str(&body_text(r).await).unwrap();
+        (status, v)
+    };
+    let (status, v) = api(&query).await;
+    assert_eq!(
+        (status, v["groups"].as_array().unwrap().len()),
+        (StatusCode::OK, 0)
+    );
+    assert_eq!(v["period"]["from"], earlier.to_string());
+    assert_eq!(v["period"]["from"], v["period"]["to"]);
+    for refused in [
+        "?from=2026-02-01&to=2026-01-01",
+        "?from=2020-01-01&to=2022-01-01",
+    ] {
+        let (status, v) = api(refused).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{v}");
+        assert!(page(refused).await.contains("t show that"), "{refused}");
+    }
 
     let hostile = page("?origin=%27%3Cscript%3E").await;
     assert!(hostile.contains("db down") && hostile.contains("x is undefined"));

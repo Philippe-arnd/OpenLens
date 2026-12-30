@@ -26,6 +26,7 @@ fn served(profile: Profile) -> Vec<&'static str> {
 const TOOL_OF: &[(&str, &str)] = &[
     ("goals.list", "goals"),
     ("goals.set", "set_goal"),
+    ("goals.change", "update_goal"),
     ("releases.list", "releases"),
     ("releases.report", "release_report"),
     // `release_report` carries the release's notes (#574).
@@ -38,6 +39,7 @@ const TOOL_OF: &[(&str, &str)] = &[
     // The S3 destination (#1227).
     ("storage.get", "s3_storage"),
     ("storage.delete_leftovers", "delete_s3_leftovers"),
+    ("audit.list", "audit_log"),
     ("storage.bring_back", "bring_back_cold_days"),
     // The portfolio across projects (#717).
     ("portfolio.get", "portfolio"),
@@ -46,6 +48,7 @@ const TOOL_OF: &[(&str, &str)] = &[
     // What the agent did on a project, and its status lines (#805).
     ("setup.activity", "onboarding"),
     ("setup.note", "post_onboarding_note"),
+    ("setup.arrivals", "arrivals"),
     ("tickets.list", "tickets"),
     ("tickets.draft", "ticket_draft"),
     // OpenLens files no issue (D-166): the agent records the one it filed.
@@ -96,9 +99,14 @@ const TOOL_OF: &[(&str, &str)] = &[
     ("findings.close", "close_finding"),
     // Next actions (#715, D-114).
     ("actions.next", "next_actions"),
+    ("actions.curve", "next_actions"),
+    ("actions.history", "action_history"),
     ("actions.propose", "propose_action"),
     ("flags.list", "flags"),
     ("flags.update", "update_flag"),
+    ("flags.effects", "flag_effects"),
+    ("events.summary", "events_summary"),
+    ("surveys.list", "surveys"),
     ("explore.person", "user_timeline"),
     ("explore.breakdown", "kpi_report"),
     // The trimmed reads the agent tools return (#690).
@@ -167,6 +175,7 @@ const TOOL_OF: &[(&str, &str)] = &[
     ("ai.outcomes", "ai_outcomes"),
     // Account health (#719).
     ("accounts.list", "accounts"),
+    ("errors.list", "errors"),
     // Recurring revenue (#1102).
     ("subscriptions.report", "recurring_revenue"),
     // API tokens and their owners (#807, D-127).
@@ -180,18 +189,24 @@ const TOOL_OF: &[(&str, &str)] = &[
     // Pages and their heatmap (#961).
     ("pages.list", "pages"),
     ("pages.click_map", "pages"),
+    // The recorded sessions with their moments (#1388).
+    ("replays.list", "replays"),
     // One recorded session as moments (#961).
     ("replays.digest", "session_digest"),
     // Frictions across recorded sessions (#961).
     ("frictions.list", "frictions"),
     // A feature's health in words (#1062).
     ("features.health", "feature_health"),
+    // A feature day by day (#1362).
+    ("features.trend", "feature_trend"),
     // The product handbook (#1081).
     ("features.handbook", "handbook"),
     // The subtraction review (#1082).
     ("features.subtraction", "subtraction_review"),
     // The change brief (#1088).
     ("features.brief", "change_brief"),
+    // One value of the map (D-420).
+    ("features.set_churn_window", "set_churn_window"),
     // What the data allow to say (#1095).
     ("evidence.compare", "evidence_compare"),
     ("evidence.chart", "evidence_chart"),
@@ -200,9 +215,14 @@ const TOOL_OF: &[(&str, &str)] = &[
     ("use.rhythm", "rhythm"),
     // The shape of use (#1105).
     ("use.shape", "use_shape"),
+    // The people of a period.
+    ("people.list", "people"),
     // The impact of a change (#1089).
     ("releases.impact", "change_impact"),
     ("releases.arm", "arm_release"),
+    // The weekly digest by email, for the token's person (#1446).
+    ("digest.subscribe", "set_digest_email"),
+    ("digest.unsubscribe", "set_digest_email"),
     // The journeys people really take (#1093).
     ("journeys.export", "real_journeys"),
 ];
@@ -218,13 +238,17 @@ const PENDING: &[&str] = &[
     "subscriptions.record",
     // Ask's own lookups, in Ask's fixed filters (D-057). Agents get the same
     // data from `board`/`insights`, `feature_context`, `errors`, `vitals`,
-    // `goals` and `sql`, whose routes run other code.
+    // `goals` and `sql`, whose routes run other code; the clicks of a page
+    // from `pages` and `frictions`, the feedback from `feedback`.
     "ask.board",
     "ask.feature",
     "ask.errors",
     "ask.vitals",
     "ask.goals",
     "ask.sql",
+    "ask.trend",
+    "ask.page",
+    "ask.feedback",
     // The SQL page's query. The `sql` tool runs the same query through
     // `POST /api/projects/{id}/sql`, which answers a busy engine with a 503
     // and `Retry-After` where the command only has an error text.
@@ -240,6 +264,11 @@ const PENDING: &[&str] = &[
     // and answers with `propose_action`.
     "actions.ask_more",
     "actions.dismiss",
+    // The person takes back their own decision (D-382): no agent does.
+    "actions.undo",
+    // The prediction of a person (#1325): an agent gives its own with
+    // `propose_action` and `record_ticket`.
+    "actions.predict",
     // A person approves or declines a request on the project's Setup
     // progress page (#804, D-130): no agent decides.
     "approvals.decide",
@@ -256,6 +285,9 @@ const PENDING: &[&str] = &[
     "orders.set",
     "orders.revoke",
     "orders.undo",
+    // Erases what a project collected, with no undo (#1412, D-424): a person
+    // does it with the API or the command line. No agent does.
+    "projects.erase_data",
 ];
 
 /// Tools that are not engine commands yet: their logic still sits behind
@@ -273,10 +305,8 @@ const NOT_COMMANDS: &[&str] = &[
     "verify",
     "digest",
     "run_board_job",
-    "errors",
     "sql",
     "set_flag",
-    "surveys",
     "set_survey",
     "create_login_link",
     // The agent kit (#524, D-069): map health's findings as entries, one
@@ -461,8 +491,9 @@ fn every_tool_says_what_it_changes_and_describes_every_parameter() {
 }
 
 /// Commands open to a `read` token that store something all the same: an
-/// agent that only reads may propose, and its proposal is kept (#715).
-const STORES: &[&str] = &["actions.propose"];
+/// agent that only reads may propose, and its proposal is kept (#715); and a
+/// viewer chooses to get the digest by email (#1446).
+const STORES: &[&str] = &["actions.propose", "digest.subscribe", "digest.unsubscribe"];
 
 /// A tool that runs a command needing write access is not read-only, and
 /// one whose commands all only read (or are public) is read-only, unless
@@ -504,12 +535,12 @@ fn a_tool_is_read_only_exactly_when_the_commands_it_runs_only_read() {
     }
 }
 
-/// A client may run a read-only tool without asking its user. These two
-/// store something: test events, a proposal.
+/// A client may run a read-only tool without asking its user. These
+/// store something: test events, a proposal, a choice.
 #[test]
 fn a_tool_that_stores_something_is_not_announced_as_read_only() {
     let tools = listed_tools();
-    for name in ["verify", "propose_action"] {
+    for name in ["verify", "propose_action", "set_digest_email"] {
         let t = tools.iter().find(|t| t["name"] == name).unwrap();
         assert_eq!(t["annotations"]["readOnlyHint"], false, "{name}");
         assert_eq!(t["annotations"]["destructiveHint"], false, "{name}");

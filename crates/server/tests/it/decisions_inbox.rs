@@ -32,8 +32,15 @@ async fn ask_for_more_reaches_the_agent_and_its_answer_comes_back() {
         .unwrap();
     let id = openlens_engine::commands::actions::id_of("default", "finding", "1");
     let admin = login_cookie(&h).await;
+    // The menu of every page says how many decisions wait (#1305), also when
+    // nobody opened the page that lists them.
+    let other = "/p/default/settings/install";
+    let badge = "Next actions, 1 decision waits";
+    let html = body_text(get(&h, other, Some(&admin), false).await).await;
+    assert!(html.contains(badge), "{html}");
     let page = body_text(get(&h, PAGE, Some(&admin), false).await).await;
     assert!(page.contains("Half of them leave."), "{page}");
+    assert!(page.contains(badge), "{page}");
     let ask = format!("/p/default/actions/{id}/ask");
     assert!(page.contains(&ask) && page.contains("No recommendation yet"));
 
@@ -106,16 +113,53 @@ async fn ask_for_more_reaches_the_agent_and_its_answer_comes_back() {
         said.contains("Read it again") && said.contains(PAGE),
         "{said}"
     );
+    // On the card it is about, each form with the mark of that card (#1329).
+    assert!(said.contains(&format!(r#"class="ncard on" id="card-{id}""#)));
+    let marks = said
+        .matches(&format!(r#"name="seen" value="{mark}""#))
+        .count();
+    assert_eq!(marks, 4, "{said}");
     let expect = &format!("seen={mark}&direction=improve&confidence=60&size=");
     assert_eq!(
         post_form(&h, &approve, &admin, expect).await,
         StatusCode::SEE_OTHER
     );
     let page = body_text(get(&h, PAGE, Some(&admin), false).await).await;
-    assert!(page.contains("Already decided (1)"), "{page}");
+    assert!(page.contains("Nothing left to decide"), "{page}");
     let (_, v) = api_as(&h, "GET", "/api/projects/default/learnings", &token, "").await;
     assert_eq!(v["decided"][0]["decision"], "approved", "{v}");
     assert_eq!(v["decided"][1]["reason"], "Which browsers?", "{v}");
     let log = format!("{:?}", h.state.meta.audit_log(20).unwrap());
     assert!(log.contains("action.ask_more"));
+}
+
+/// Approved while the product memory cannot be written: the page says that
+/// it is saved. It said "Can't approve it" (#1277).
+#[tokio::test]
+async fn an_approval_that_is_stored_is_not_called_a_failure() {
+    let h = harness();
+    let said = r#"{"conclusion":"problem","reason":"Half of them leave.","priority":"high"}"#;
+    let app = FindingSubject {
+        kind: "app",
+        subject: "",
+        environment: "production",
+        alone: false,
+    };
+    let version = FindingVersion {
+        at: chrono::Utc::now().timestamp(),
+        author: "weekly review".into(),
+        json: said.into(),
+    };
+    let meta = &h.state.meta;
+    meta.record_finding("default", app, &version).unwrap();
+    let id = openlens_engine::commands::actions::id_of("default", "finding", "1");
+    let admin = login_cookie(&h).await;
+    meta.lose_table_for_tests("decisions").unwrap();
+    let approve = format!("/p/default/actions/{id}/approve");
+    let (s, html) = post_form_body(&h, &approve, &admin, "seen=").await;
+    assert_eq!(s, StatusCode::OK, "{html}");
+    assert!(html.contains("Your decision is saved"), "{html}");
+    assert!(html.contains(PAGE) && !html.contains("Can't approve"));
+    let log = format!("{:?}", meta.audit_log(20).unwrap());
+    assert!(log.contains("action.approve"), "{log}");
 }

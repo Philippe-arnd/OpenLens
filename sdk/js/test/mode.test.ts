@@ -298,6 +298,38 @@ test("a logout in the anonymous mode is one in the other tabs too", async () => 
   b.sdk.shutdown();
 });
 
+test("a logout just before the anonymous mode is one in the other tabs too", async () => {
+  // The browser tells the removal before or after the tabs tell the mode, and
+  // the other tab has sent its `$identify` or not.
+  for (const first of ["storage", "mode"]) {
+    for (const sent of [true, false]) {
+      const a = await open();
+      a.sdk.init(DETAILED);
+      a.sdk.identify("user-1");
+      const b = await open({ kept: a.kept });
+      b.sdk.init(DETAILED);
+      b.sdk.identify("user-1", { role: "admin" });
+      if (sent) await b.events();
+      const emptied = () => b.fire("storage", undefined, { key: KEY, newValue: null });
+
+      a.sdk.reset();
+      a.sdk.setMode("anonymous");
+      if (first === "storage") emptied();
+      await settled();
+      if (first === "mode") emptied();
+      b.sdk.track("left");
+      assert.equal((await b.events("left"))[0]?.distinct_id, "$cookieless", `${first} ${sent}`);
+      // Nor does the detailed mode find them again.
+      b.sdk.setMode("detailed");
+      b.sdk.track("after");
+      assert.doesNotMatch(String((await b.events("after"))[0]?.distinct_id), /user-1|cookieless/);
+      assert.equal(JSON.parse(b.kept[KEY]!).uid, undefined);
+      a.sdk.shutdown();
+      b.sdk.shutdown();
+    }
+  }
+});
+
 test("the other open tabs follow, both ways", async () => {
   // The browser tells the removal before or after the tabs tell the mode.
   for (const first of ["storage", "mode"]) {

@@ -33,6 +33,14 @@ pub fn ran_for(d: Duration) {
     let _ = RAN.try_with(|ran| ran.fetch_add(micros, Ordering::Relaxed));
 }
 
+/// `work`, and for how long its queries ran, without their wait for a slot
+/// nor the queries of the results it had computed to keep ([`Kept::get`]).
+pub async fn timed<F: Future>(work: F) -> (F::Output, Duration) {
+    let ran = Arc::<AtomicU64>::default();
+    let out = RAN.scope(ran.clone(), work).await;
+    (out, Duration::from_micros(ran.load(Ordering::Relaxed)))
+}
+
 /// `query`, to run on another task, counted for the result computed on this
 /// one.
 pub(crate) fn counted<F: Future>(query: F) -> impl Future<Output = F::Output> {
@@ -70,6 +78,8 @@ impl Held {
 #[derive(Default)]
 struct Slot {
     held: Mutex<Option<Held>>,
+    /// When the computation under way started.
+    started: Mutex<Option<DateTime<Utc>>>,
     /// Locked while a page computes the result.
     page: tokio::sync::Mutex<()>,
     /// Locked while the server's own work does.
@@ -92,6 +102,27 @@ impl Slot {
             && !held.as_ref().is_some_and(Held::given)
         {
             *held = Some(new);
+        }
+    }
+}
+
+/// Says that a slot's result is being computed, for as long as it lives: a
+/// computation that fails or is dropped ends too.
+struct UnderWay<'a>(&'a Slot);
+
+impl<'a> UnderWay<'a> {
+    fn since(slot: &'a Slot, at: DateTime<Utc>) -> Self {
+        if let Ok(mut started) = slot.started.lock() {
+            *started = Some(at);
+        }
+        Self(slot)
+    }
+}
+
+impl Drop for UnderWay<'_> {
+    fn drop(&mut self) {
+        if let Ok(mut started) = self.0.started.lock() {
+            *started = None;
         }
     }
 }
@@ -163,6 +194,7 @@ impl Kept {
             return Ok(kept);
         }
         let (at, ran) = (Utc::now(), Arc::<AtomicU64>::default());
+        let _under_way = UnderWay::since(&slot, at);
         let value = RAN.scope(ran.clone(), compute).await?;
         slot.keep(Held {
             value: Box::new(value.clone()),
@@ -171,6 +203,35 @@ impl Kept {
             keep: keep(Duration::from_micros(ran.load(Ordering::Relaxed))),
         });
         Ok(Dated { value, at })
+    }
+
+    /// The result `what` of `project` for `key` when it is kept: nothing is
+    /// computed, nor waited for. For a page that says that a long result is
+    /// on its way.
+    pub fn peek<T: Clone + 'static>(
+        &self,
+        project: &str,
+        what: &'static str,
+        key: String,
+    ) -> Option<Dated<T>> {
+        let mut slots = self.slots.lock().ok()?;
+        let (asked, slot) = slots.get_mut(&(project.to_owned(), what, key))?;
+        *asked = Instant::now();
+        slot.given()
+    }
+
+    /// Since when the result `what` of `project` for `key` is being computed;
+    /// none when it is not.
+    pub fn under_way(
+        &self,
+        project: &str,
+        what: &'static str,
+        key: String,
+    ) -> Option<DateTime<Utc>> {
+        let slots = self.slots.lock().ok()?;
+        let (_, slot) = slots.get(&(project.to_owned(), what, key))?;
+        let started = slot.started.lock().ok()?;
+        *started
     }
 
     /// Events of `project` were erased, moved to another environment or
@@ -273,7 +334,10 @@ mod tests {
     #[tokio::test]
     async fn a_result_is_given_again_for_as_long_as_it_is_kept() {
         let kept = Kept::default();
+        let peek = |project: &str| kept.peek::<i64>(project, "n", String::new());
+        assert!(peek("p").is_none(), "looking computes nothing");
         assert_eq!(ask(&kept, "p", HOUR, 1).await, 1);
+        assert_eq!(peek("p").map(|d| d.value), Some(1));
         assert_eq!(ask(&kept, "p", HOUR, 2).await, 1, "kept");
         assert_eq!(ask(&kept, "q", HOUR, 3).await, 3, "another project's");
         let other = kept
@@ -287,6 +351,22 @@ mod tests {
         // One not worth keeping is computed each time.
         assert_eq!(ask(&kept, "light", Duration::ZERO, 1).await, 1);
         assert_eq!(ask(&kept, "light", Duration::ZERO, 2).await, 2);
+    }
+
+    #[tokio::test]
+    async fn a_result_says_since_when_it_is_computed_until_it_ends() {
+        let kept = Kept::default();
+        let since = || kept.under_way("p", "n", String::new());
+        assert!(since().is_none());
+        for end in [Err(()), Ok(1_i64)] {
+            let seen = async {
+                assert!(since().is_some());
+                end
+            };
+            let got = kept.get("p", "n", String::new(), |_| HOUR, seen).await;
+            assert_eq!(got.map(|d| d.value), end);
+            assert!(since().is_none(), "over, whatever its end");
+        }
     }
 
     #[tokio::test]

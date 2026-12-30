@@ -1,0 +1,47 @@
+/* UI v4: the menu, wide, as a narrow rail, and as a drawer on a phone (#1305) */
+@layer components {
+  :is(.side, .drawer) .switch { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 40px; margin: 0; padding: 6px 10px; border: 1px solid transparent;
+    border-radius: var(--r-s); background: none; color: var(--ink); font-size: var(--step-0); font-weight: 500; text-align: left; cursor: pointer; list-style: none; }
+  .switch::-webkit-details-marker { display: none; }
+  :is(.side, .drawer) .switch:hover { background: var(--line-2); }
+  .switch .label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .switch .chev { display: flex; color: var(--muted); }
+  .switch-list[open] .chev { rotate: 180deg; }
+  .switch-list a { padding-left: 12px; }
+  .switch-menu[popover] { max-height: 70dvh; overflow-y: auto; }
+  @supports (position-area: block-end) {
+    .switch-menu[popover] { position-anchor: auto; position-area: block-end span-inline-end; margin: 6px 0 0; }
+  }
+  .side-nav a { position: relative; }
+  .side-low { flex: none; margin-bottom: 10px; }
+  .nav-count { min-width: 20px; margin-left: auto; padding: 0 6px; border-radius: var(--r-pill); background: color-mix(in oklab, var(--accent) var(--tint), transparent);
+    color: var(--use-text); font-size: 12px; font-weight: 600; line-height: 20px; text-align: center; font-variant-numeric: tabular-nums; }
+
+  /* The rail: icons, a dot for what waits, and the name of an entry beside it when the keyboard is on it (the title says it to a mouse). */
+  html[data-nav="collapsed"] .side { width: 64px; align-items: center; }
+  html[data-nav="collapsed"] .side :is(.label, .switch .chev) { display: none; }
+  html[data-nav="collapsed"] .side .collapse { display: none; }
+  html[data-nav="collapsed"] .side .expand { display: flex; }
+  html[data-nav="collapsed"] .side .switch { justify-content: center; padding: 7px; }
+  html[data-nav="collapsed"] .side-nav a { justify-content: center; width: 40px; min-height: 40px; padding: 0; }
+  html[data-nav="collapsed"] .nav-count { position: absolute; top: 7px; right: 7px; width: 9px; min-width: 0; height: 9px; padding: 0; border-radius: 50%;
+    background: var(--accent); box-shadow: 0 0 0 2px var(--bg); font-size: 0; line-height: 0; }
+  @supports (position-area: inline-end) {
+    html[data-nav="collapsed"] .side-nav a:focus-visible { anchor-name: --rail; }
+    html[data-nav="collapsed"] .side-nav a:focus-visible .label { display: block; position: fixed; position-anchor: --rail; position-area: inline-end; align-self: center; z-index: 5;
+      margin-left: 8px; padding: 6px 10px; border-radius: var(--r-s); background: var(--ink); color: var(--bg); font-size: 13px; }
+  }
+
+  /* The drawer: 44 px lines, the same marks as the sidebar, its close button beside it. */
+  .drawer[popover] { --drawer: min(316px, 100vw - 64px); inset: 0 auto 0 0; margin: 0; width: var(--drawer); max-height: none; height: 100dvh; padding: 12px;
+    border-width: 0 1px 0 0; border-radius: 0; background: var(--bg); overflow-y: auto; }
+  .drawer .brand { flex: none; padding: 4px 10px 12px; font-weight: 600; }
+  .drawer button[popovertarget="palette"] { margin: 4px 0 8px; border: 1px solid var(--line); background: var(--surface); color: var(--muted); }
+  .drawer :is(a, button, .switch) { flex: none; min-height: 44px; }
+  .drawer .label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .drawer a[aria-current="page"] { color: var(--ink); background: var(--surface); box-shadow: 0 0 0 1px var(--line), var(--shadow); font-weight: 550; }
+  .drawer .drawer-x { position: fixed; top: 8px; left: calc(var(--drawer) + 10px); justify-content: center; width: 44px; padding: 0; border: 1px solid var(--line); border-radius: 50%;
+    background: var(--surface); color: var(--ink); }
+  .drawer > nav { display: flex; flex-direction: column; gap: 2px; }
+  .drawer .drawer-foot { flex: none; margin-top: auto; padding-top: 8px; border-top: 1px solid var(--line-2); }
+}

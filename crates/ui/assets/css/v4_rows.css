@@ -1,0 +1,57 @@
+/* UI v4: lines of a list, settings, choices, switches (#1303) */
+@layer components {
+  .state-words { display: inline-flex; align-items: center; gap: 6px; font-weight: 500; color: var(--c-text); }
+  .state-words .icon { width: 18px; height: 18px; color: var(--c); }
+  /* A line: its cells side by side, the title takes the room. */
+  .lline { display: block; border-top: 1px solid var(--line-2); }
+  :is(.lline:first-child, h2 + .lline) { border-top: 0; }
+  :is(.lline > summary, a.lline, .ll-row) { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 24px; min-height: 56px; padding: 8px 26px 8px 0;
+    position: relative; color: inherit; list-style: none; } .lline > summary { cursor: pointer; }
+  .lline > summary::-webkit-details-marker { display: none; }
+  :is(.lline > summary, a.lline):hover { background: var(--raised); text-decoration: none; }
+  :is(.lline > summary, a.lline) > .icon:last-child { position: absolute; right: 2px; top: calc(50% - 8px); color: var(--muted); }
+  .lline[open] > summary > .icon:last-child { rotate: 180deg; }
+  .ll-title { flex: 1 1 260px; min-width: 0; overflow-wrap: anywhere; }
+  .ll-title strong { display: block; font-weight: 600; }
+  .ll-more { margin: 0 0 14px; padding: 8px 18px 16px; border-radius: var(--r); background: var(--raised); }
+  .ll-facts { margin: 0; } .ll-facts div { display: flex; gap: 12px; padding: 7px 0; border-top: 1px solid var(--line); }
+  .ll-facts div:first-child { border-top: 0; }
+  .ll-facts dt { flex: 0 0 96px; color: var(--muted); } .ll-facts dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+  .ll-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding-top: 10px; }
+  /* A setting: label, value, one action; the note is under the value. */
+  .srows { margin: 0; }
+  .srow { display: grid; grid-template-columns: 200px minmax(0, 1fr) auto; place-content: center stretch; align-items: center; gap: 0 24px; min-height: 58px; padding: 12px 0; border-top: 1px solid var(--line-2); }
+  .srow:first-child { border-top: 0; } .srows + .srows { border-top: 1px solid var(--line-2); }
+  .srow dt { color: var(--muted); } .srow dd { margin: 0; min-width: 0; font-weight: 500; overflow-wrap: anywhere; }
+  .srow .srow-note { grid-column: 2; font-weight: 400; font-size: var(--step--1); color: var(--muted); }
+  .srow .srow-act { grid-area: 1 / 3; }
+  /* A setting that is on or off: its name in bold, what it does below, the switch on the right. */
+  .srow.srow-sw { grid-template-columns: minmax(0, 1fr) auto; } .srow-sw > dt { color: var(--ink); font-weight: 600; }
+  .srow-sw > dd:not(.srow-act) { grid-column: 1; font-weight: 400; } .srow.srow-sw > .srow-act { grid-area: 1 / 2; }
+  .srow:has(> .srow-note) > .srow-act { grid-row: 1 / span 2; }
+  @media (min-width: 641px) { .srow:not(.srow-sw):has(> .srow-note) > dt { grid-row: span 2; } }
+  /* Choices. */
+  .pills { display: flex; flex-wrap: wrap; gap: 8px; }
+  :is(.pills a, .pill-off) { display: inline-flex; align-items: center; gap: 6px; min-height: 34px; padding: 0 13px; border: 1px solid var(--line); border-radius: var(--r-pill);
+    background: var(--surface); color: var(--ink-2); font-size: 13px; font-weight: 500; white-space: nowrap; }
+  :is(.pills a, .pill-off, .segs a):hover { text-decoration: none; border-color: var(--field-line); }
+  :is(.pills, .segs) a[aria-current] { background: var(--ink); border-color: var(--ink); color: var(--bg); }
+  .segs { display: inline-flex; max-width: 100%; }
+  .segs a { display: inline-flex; align-items: center; justify-content: center; gap: 6px; flex: 1; min-height: 38px; padding: 0 14px; margin-left: -1px; text-align: center; white-space: nowrap;
+    border: 1px solid var(--field-line); background: var(--surface); color: var(--ink); font-weight: 500; }
+  .segs a:first-child { margin-left: 0; border-radius: var(--r-s) 0 0 var(--r-s); } .segs a:last-child { border-radius: 0 var(--r-s) var(--r-s) 0; }
+  label.swrow { padding: 8px 0; } label.swrow:has(:disabled) { cursor: default; color: var(--muted); }
+  .sw-word { flex: 0 0 24px; } .sw-word .on, .swrow :checked + .sw-word .off { display: none; } .swrow :checked + .sw-word .on { display: inline; }
+  input[role=switch]:disabled { opacity: .5; cursor: default; }
+  .search-row { display: flex; gap: 8px; margin: 0; } .search-row:has(select) { flex-wrap: wrap; } .search-row select { min-height: 36px; } .search-row input { flex: 1 1 220px; min-width: 0; max-width: 340px; min-height: 36px; }
+  .show-more { margin: 12px 0 0; }
+  .danger-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 24px; padding: 14px 0; border-top: 1px solid var(--line-2); }
+  .card.danger { margin-top: 16px; } .card.danger > h2 { margin: 0 0 6px; font-size: var(--step-1); } h2 + .danger-row { border-top: 0; }
+  @media (max-width: 640px) {
+    .srow { grid-template-columns: minmax(0, 1fr) auto; min-height: 0; } .srow:not(.srow-sw) > dt { font-size: var(--step--1); }
+    .srow > :not(.srow-act) { grid-area: auto / 1; } .srow .srow-act { grid-area: 1 / 2 / span 2; }
+    :is(.pills a, .pill-off, .segs a, .search-row :is(input, select), .swrow, .srow-act .btn) { min-height: 44px; }
+    .search-row :is(input, select) { flex: 1 1 130px; font-size: 16px; } .search-row:has(select) input { flex-basis: 100%; max-width: none; }
+    .segs a { flex: 1 1 auto; padding: 0 6px; white-space: normal; }
+  }
+}

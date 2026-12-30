@@ -1,5 +1,5 @@
 //! Feedback themes (#1127, D-184). Once a day, while a project admin has
-//! them on and a model is set (Settings → AI), each feature's new texts go
+//! them on and a model is set (Administration → AI), each feature's new texts go
 //! to the configured fast model, which groups them into themes. The
 //! engine writes the prompt and checks the answer, whole or not at all
 //! ([`openlens_engine::feedback_themes`]).
@@ -64,7 +64,15 @@ pub(crate) async fn pass(state: &AppState) {
 async fn project(state: &AppState, cfg: Option<&llm::Config>, id: &str) {
     let now = chrono::Utc::now();
     let today = now.format("%Y-%m-%d").to_string();
-    let mut store = themes::load(&state.meta, id);
+    let mut store = match themes::read(&state.meta, id) {
+        Ok(s) => s,
+        Err(err) => {
+            // Read again at the next tick: from an empty one, every text
+            // would be sent again and the themes there replaced.
+            tracing::warn!(project = id, %err, "feedback themes: the themes could not be read");
+            return;
+        }
+    };
     if store.day == today || (cfg.is_none() && store.features.is_empty()) {
         return;
     }
@@ -223,7 +231,13 @@ pub(crate) fn forgotten(state: &AppState, project: &str) {
 /// Drop what was last sent, and let the next pass run today.
 fn reset(state: &AppState, project: &str) {
     state.caches.themes_last_sent.remove(&project.to_owned());
-    let mut s = themes::load(&state.meta, project);
+    let mut s = match themes::read(&state.meta, project) {
+        Ok(s) => s,
+        Err(err) => {
+            tracing::warn!(project, %err, "feedback themes not reset after an erasure");
+            return;
+        }
+    };
     if !s.day.is_empty() && themes::is_on(&state.meta, project) {
         s.day.clear();
         if let Err(err) = themes::save(&state.meta, project, &s) {
@@ -234,12 +248,21 @@ fn reset(state: &AppState, project: &str) {
 
 /// The switch and the last pass, as an admin sees them.
 pub(crate) fn status(state: &AppState, project: &str) -> Status {
-    let s = themes::load(&state.meta, project);
+    let (Ok(on), Ok(s)) = (
+        themes::switched(&state.meta, project),
+        themes::read(&state.meta, project),
+    ) else {
+        return Status {
+            unread: true,
+            ..Status::default()
+        };
+    };
     Status {
-        on: themes::is_on(&state.meta, project),
+        on,
         model: llm::config(state).map(|c| c.fast_model),
         day: s.day,
         note: s.note,
+        unread: false,
     }
 }
 
@@ -247,6 +270,9 @@ pub(crate) fn status(state: &AppState, project: &str) -> Status {
 pub(crate) struct SwitchForm {
     #[serde(default)]
     on: Option<String>,
+    /// `ai`: posted from the AI page, which it returns to (#1426).
+    #[serde(default)]
+    back: String,
 }
 
 /// `POST /p/{id}/feedback/themes` (admins): turn the themes on (`on=on`,
@@ -285,6 +311,9 @@ pub(crate) async fn switch(
         "feedback.themes",
         if on { "on" } else { "off" },
     );
+    if f.back == "ai" {
+        return Redirect::to("/settings/ai?edit=themes#line-themes").into_response();
+    }
     Redirect::to(&format!("/p/{id}/feedback")).into_response()
 }
 

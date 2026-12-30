@@ -42,7 +42,8 @@ pub(super) struct Entry {
     /// How long it took to compute.
     pub(super) took: Duration,
     /// What it rests for ([`rest_of`]): what a computation costs, without
-    /// what slowed down this one ([`cost_of`]).
+    /// what slowed down this one ([`cost_of`]) nor what it counted for the
+    /// next ones too ([`own_part`]).
     pub(super) cost: Duration,
     pub(super) board: Arc<Board>,
     /// Computed with the board, so a page that shows both is served from
@@ -73,6 +74,19 @@ impl Entry {
         }
         chrono::Utc::now().checked_sub_signed(chrono::Duration::from_std(age).ok()?)
     }
+}
+
+/// The part of `took` that a board spent on its own queries, which ran for
+/// `own`, and not on the numbers it counted for the next boards too, whose
+/// queries ran for `kept` (D-360). These rest by themselves, for a hundred
+/// times what they cost (D-266). Queries run side by side: each side takes
+/// its share of the time.
+pub(super) fn own_part(took: Duration, own: Duration, kept: Duration) -> Duration {
+    let all = own.saturating_add(kept);
+    if kept.is_zero() || all.is_zero() {
+        return took;
+    }
+    took.mul_f64(own.as_secs_f64() / all.as_secs_f64())
 }
 
 /// What computing a board costs, when it took `took` this time and `last`
@@ -138,6 +152,8 @@ pub(super) struct Attempt {
     /// How long the last one that gave a board ran (D-073), so a cold page
     /// can show the wait to expect.
     pub(super) took: Option<Duration>,
+    /// The part of it that every board pays ([`own_part`]).
+    pub(super) own: Option<Duration>,
 }
 
 impl Attempt {
@@ -383,15 +399,21 @@ impl BoardCache {
         self.attempt(key).is_some_and(|a| a.rests(Instant::now()))
     }
 
+    /// The part of [`Self::took`] that every board pays ([`own_part`]).
+    pub(super) fn own(&self, key: &Key) -> Option<Duration> {
+        self.attempt(key)?.own
+    }
+
     /// Remember that an attempt at the board of `key` ended now, after
-    /// `ran`. The oldest one makes room.
-    pub(super) fn attempted(&self, key: Key, ran: Duration, end: End) {
+    /// `ran`, of which `own` is the part that every board pays. The oldest
+    /// one makes room.
+    pub(super) fn attempted(&self, key: Key, (ran, own): (Duration, Duration), end: End) {
         let Ok(mut m) = self.inner.attempts.lock() else {
             return;
         };
-        let took = match end {
-            End::Whole | End::Lacks(_) => Some(ran),
-            End::Failed(_) => m.get(&key).and_then(|a| a.took),
+        let (took, own) = match end {
+            End::Whole | End::Lacks(_) => (Some(ran), Some(own)),
+            End::Failed(_) => m.get(&key).map_or((None, None), |a| (a.took, a.own)),
         };
         if m.len() >= CAPACITY * 4
             && !m.contains_key(&key)
@@ -400,7 +422,14 @@ impl BoardCache {
             m.remove(&oldest);
         }
         let at = Instant::now();
-        m.insert(key, Attempt { at, ran, end, took });
+        let attempt = Attempt {
+            at,
+            ran,
+            end,
+            took,
+            own,
+        };
+        m.insert(key, attempt);
     }
 
     pub(super) fn flight(&self, key: &Key) -> Arc<tokio::sync::Mutex<()>> {

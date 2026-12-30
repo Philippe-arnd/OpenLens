@@ -46,13 +46,16 @@ pub struct Detail {
     pub resurrected: i64,
 }
 
-/// The whole board: what its home page shows, and [`Detail`]. As JSON, one
-/// object with the fields of both (`GET /api/projects/{id}/board`).
+/// The whole board: what its home page shows, [`Aside`] and [`Detail`]. As
+/// JSON, one object with the fields of all (`GET /api/projects/{id}/board`).
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct FullBoard {
     /// What the home page shows.
     #[serde(flatten)]
     pub home: Board,
+    /// The blocks that other pages show.
+    #[serde(flatten)]
+    pub aside: Aside,
     /// The rest.
     #[serde(flatten)]
     pub detail: Detail,
@@ -61,9 +64,14 @@ pub struct FullBoard {
 impl FullBoard {
     /// The whole board of `home` and the parts computed for it.
     #[must_use]
-    pub fn of(mut home: Board, detail: Detail) -> Self {
+    pub fn of(home: Board, aside: Aside, detail: Detail) -> Self {
+        let WithAside { mut home, aside } = WithAside::of(home, aside);
         home.users.resurrected = Some(detail.resurrected);
-        Self { home, detail }
+        Self {
+            home,
+            aside,
+            detail,
+        }
     }
 }
 
@@ -81,12 +89,14 @@ impl std::ops::Deref for FullBoard {
 pub struct ReadAt {
     /// The board's clock.
     pub(crate) now: chrono::DateTime<Utc>,
-    /// Its window; none: the fixed windows.
-    pub(crate) window: Option<Span>,
+    /// Its window and the one before; none: the fixed windows.
+    pub(crate) window: Option<(Span, Span)>,
+    /// Whether the project has events of browsing agents.
+    pub(crate) agents: bool,
 }
 
-/// The parts of the board `home` computed on demand: `home` is the board of
-/// the same project, filters and map.
+/// The [`Detail`] of the board `home`: `home` and `aside` are those of the
+/// same project, filters and map.
 ///
 /// # Errors
 /// A failed query, or a filter that is not acceptable.
@@ -96,13 +106,14 @@ pub async fn board_detail(
     f: &Filters,
     map: Option<(&FeatureMap, i64)>,
     home: &Board,
+    aside: &Aside,
 ) -> Result<Detail> {
     let q = &q.with_params(&f.params()?);
     let (m, version) = (map.map(|(m, _)| m), map.map(|(_, v)| v));
     let (now, window) = home
         .read
         .map_or_else(|| (Utc::now(), None), |r| (r.now, r.window));
-    let period = window.unwrap_or_else(|| Span::days(30));
+    let period = window.map_or_else(|| Span::days(30), |(current, _)| current);
     let churn = m.map_or(14, |m| i64::from(m.churn_days()));
     let returns = tasks::days_for_returns(churn);
     // As far back as the 90 days of the comparisons, the window, or a churn
@@ -174,7 +185,7 @@ pub async fn board_detail(
         })
         .unwrap_or_default();
     let away = people.rows(&tasks::wherever(f), returns)?;
-    let conversion = home.plans.as_ref().and_then(|p| p.conversion.as_ref());
+    let conversion = aside.plans.as_ref().and_then(|p| p.conversion.as_ref());
     let (
         (readiness, mut compared),
         journeys,
@@ -202,7 +213,7 @@ pub async fn board_detail(
     // Every comparison made, for `insights` (#1149).
     compared.extend(converted);
     compared.extend(insights::found::funnel_steps(&funnels));
-    compared.extend(insights::found::flags(&home.flag_cohorts));
+    compared.extend(insights::found::flags(&aside.flag_cohorts));
     compared.extend(insights::found::vitals(&home.vitals));
     Ok(Detail {
         vitals_why,
@@ -252,7 +263,7 @@ fn release_row(r: &Map<String, Value>) -> ReleaseRow {
         bounce_rate: float(r, "bounce_rate"),
         bounce_rate_range: Range::of_share(float(r, "bounce_rate"), int(r, "sessions")),
         tasks_per_session: float(r, "tasks_per_session"),
-        value: board::value_of(r),
+        value: board_rows::value_of(r),
     }
 }
 
@@ -385,7 +396,8 @@ mod tests {
     #[test]
     fn the_parts_have_their_keys_in_the_whole_board_only() {
         let home = json(&Board::default());
-        let whole = json(&FullBoard::of(Board::default(), Detail::default()));
+        let (aside, detail) = (Aside::default(), Detail::default());
+        let whole = json(&FullBoard::of(Board::default(), aside, detail));
         for part in [
             "vitals_why",
             "retention",
@@ -396,6 +408,7 @@ mod tests {
             "readiness",
             "journeys",
             "funnels",
+            "flag_cohorts",
         ] {
             assert!(whole.contains_key(part), "{part} left the whole board");
             assert!(!home.contains_key(part), "{part} looks read, and empty");
@@ -403,5 +416,53 @@ mod tests {
         assert!(home.keys().all(|k| whole.contains_key(k)));
         assert!(whole["users"]["resurrected"].is_i64());
         assert!(home["users"].get("resurrected").is_none());
+    }
+
+    /// The keys of `GET /api/projects/{id}/board` when there is nothing to
+    /// say: those it had before its blocks were read apart (#1318), whatever
+    /// part of the board holds them. The others come with their numbers.
+    #[test]
+    fn the_whole_board_keeps_its_keys() {
+        let whole = json(&FullBoard::default());
+        let mut keys: Vec<&str> = whole.keys().map(String::as_str).collect();
+        let mut wanted = vec![
+            "audience",
+            "filters",
+            "total_events",
+            "users",
+            "sessions",
+            "dau_series",
+            "vitals",
+            "features",
+            "roles",
+            "churn",
+            "analysed",
+            "environments",
+            "role_gaps",
+            "map_version",
+            "window",
+            "unavailable_days",
+            "flag_cohorts",
+            "vitals_why",
+            "retention",
+            "retention_trend",
+            "task_times",
+            "role_features",
+            "releases",
+            "readiness",
+            "journeys",
+            "funnels",
+        ];
+        keys.sort_unstable();
+        wanted.sort_unstable();
+        assert_eq!(keys, wanted);
+        let mut full = FullBoard::default();
+        full.aside.plans = Some(plans::PlanMoves::default());
+        full.aside.visitors = Some(visitors::Visitors::default());
+        full.aside.agent_visitors = Some(agent_visitors::AgentVisitors::default());
+        let full = json(&full);
+        for key in ["plans", "visitors", "agent_visitors"] {
+            assert!(full[key].is_object(), "{key}");
+        }
     }
 }

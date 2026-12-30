@@ -47,7 +47,7 @@ pub struct Ask<'a> {
 /// The change in active people, or accounts, from one period to the next.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Growth {
-    /// First day of the period (UTC).
+    /// First day of the period (UTC; on the board, the reader's).
     pub from: String,
     /// Its last day, included.
     pub to: String,
@@ -67,6 +67,27 @@ pub struct Growth {
     pub change: i64,
     /// (`new` + `back`) ÷ `left`; none when nobody left.
     pub quick_ratio: Option<f64>,
+}
+
+impl Growth {
+    /// The accounting of the period of `days` (its first and last), from the
+    /// people active in it, `now`, and in the one before, `before`.
+    pub(crate) fn between((from, to): (String, String), now: Change, before: Change) -> Self {
+        let new = now.active - now.stayed - now.back;
+        let (came, left) = (new + now.back, before.gone);
+        Self {
+            from,
+            to,
+            active: now.active,
+            before: before.active,
+            new,
+            back: now.back,
+            stayed: now.stayed,
+            left,
+            change: now.active - before.active,
+            quick_ratio: (left > 0).then_some(came as f64 / left.max(1) as f64),
+        }
+    }
 }
 
 /// The active days of the people of one role or feature.
@@ -111,6 +132,11 @@ pub struct Shape {
     /// Closed days that could not be counted: in the curves of the features
     /// only, unless a feature or an account was asked for (D-070, D-328).
     pub unavailable_days: Vec<String>,
+    /// Closed days that count for nobody in the curves and the growth of
+    /// everyone: an old version rolled them up without the time people were
+    /// active (D-148). Empty for a feature or an account, whose
+    /// `unavailable_days` hold them.
+    pub uncounted_days: Vec<String>,
     /// What to know before reading it.
     pub notes: Vec<String>,
 }
@@ -154,11 +180,11 @@ impl Short {
     }
 }
 
-/// Periods whose change is given: two months of weeks, five times four
-/// weeks, or twice twelve. One more is read before them.
-fn periods(c: Cadence) -> i64 {
+/// Periods whose change is given: twelve weeks, five times four weeks, or
+/// twice twelve. One more is read before them.
+pub(crate) fn periods(c: Cadence) -> i64 {
     match c {
-        Cadence::Daily => 8,
+        Cadence::Daily => 12,
         Cadence::Weekly => 5,
         Cadence::Monthly => 2,
     }
@@ -174,13 +200,13 @@ pub(crate) fn days_read(c: Cadence) -> i64 {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) struct Change {
     /// Active in it.
-    active: i64,
+    pub active: i64,
     /// Also active in the period before.
-    stayed: i64,
+    pub stayed: i64,
     /// Not in the one before, but earlier.
-    back: i64,
+    pub back: i64,
     /// Not active in the next one.
-    gone: i64,
+    pub gone: i64,
 }
 
 /// Add someone to `changes`, one per period of `c` and one before them, the
@@ -346,6 +372,7 @@ pub async fn read(
         } else {
             days.unavailable
         },
+        uncounted_days: used.uncounted,
         notes,
     }))
 }
@@ -363,6 +390,8 @@ struct Used {
     roles: Vec<Group>,
     /// The same per feature.
     features: Vec<Group>,
+    /// [`Shape::uncounted_days`].
+    uncounted: Vec<String>,
 }
 
 /// The use of the whole app, from the scans that the other blocks of People ›
@@ -383,6 +412,7 @@ async fn everyone(
         today: people.today,
         changes: people.changes.get(&period).cloned().unwrap_or_default(),
         active_days: people.all.active_days(period),
+        uncounted: people.uncounted(days_read(period)),
         ..Used::default()
     };
     if groups {
@@ -552,7 +582,7 @@ fn changes_of(rows: &[Map<String, Value>], period: Cadence) -> Vec<Change> {
 /// The growth accounting of the periods `changes`, the last one first, on
 /// the day `today`: the oldest first, from the first period with someone in
 /// it or in the one before.
-fn growth(changes: &[Change], today: i64, period: Cadence) -> Vec<Growth> {
+pub(crate) fn growth(changes: &[Change], today: i64, period: Cadence) -> Vec<Growth> {
     let n = period.period_days();
     let at = |p: i64| {
         let change = usize::try_from(p).ok().and_then(|p| changes.get(p));
@@ -561,21 +591,8 @@ fn growth(changes: &[Change], today: i64, period: Cadence) -> Vec<Growth> {
     (0..periods(period))
         .rev()
         .map(|p| {
-            let (now, before) = (at(p), at(p + 1));
-            let new = now.active - now.stayed - now.back;
-            let (came, left) = (new + now.back, before.gone);
-            Growth {
-                from: date(today - n * (p + 1)),
-                to: date(today - n * p - 1),
-                active: now.active,
-                before: before.active,
-                new,
-                back: now.back,
-                stayed: now.stayed,
-                left,
-                change: now.active - before.active,
-                quick_ratio: (left > 0).then_some(came as f64 / left.max(1) as f64),
-            }
+            let days = (date(today - n * (p + 1)), date(today - n * p - 1));
+            Growth::between(days, at(p), at(p + 1))
         })
         .skip_while(|g| g.active == 0 && g.before == 0)
         .collect()

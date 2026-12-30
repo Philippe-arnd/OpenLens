@@ -6,7 +6,7 @@
 //! (`invite_accepted`, #1103), activated when the map declares success events,
 //! paid when someone pays (their plan resolves to a paid plan of the
 //! map's `plans:`, #714; without `plans:`, a success event carries
-//! revenue), retention when the window ends now. An internal tool,
+//! revenue), retention when the window ends now or yesterday. An internal tool,
 //! where everyone is identified, sees account → activated → retained
 //! with no setting (D-014).
 //!
@@ -21,7 +21,7 @@
 use chrono::{DateTime, Utc};
 use openlens_event::invite::ACCEPTED;
 use openlens_featuremap::FeatureMap;
-use openlens_query::QueryEngine;
+use openlens_query::{Daily, QueryEngine};
 use serde::Serialize;
 
 use crate::board_people::People;
@@ -76,7 +76,8 @@ impl By {
 pub struct Stage {
     /// `visitor`, `account`, `invited`, `activated`, `paid` or `retained`.
     pub key: &'static str,
-    /// People at this stage.
+    /// People at this stage. Of the visitors, with anonymous users, those of
+    /// an average day (D-341).
     pub people: i64,
 }
 
@@ -89,7 +90,9 @@ pub struct VisitorRate {
     /// Why it is not available.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub why: Option<String>,
-    /// Anonymous visitors of the window never linked to a user.
+    /// Anonymous visitors of the window never linked to a user, each id once:
+    /// what the rates are made from. In cookieless mode with anonymous users,
+    /// where there is no rate, those of an average day.
     pub visitors: i64,
     /// Accounts created in the window with a linked anonymous visit in it.
     pub linked_accounts: i64,
@@ -135,10 +138,10 @@ pub struct LifecycleLine {
     /// When the window has anonymous traffic.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub visitor_rate: Option<VisitorRate>,
-    /// When the window ends now.
+    /// When the window ends now, or as today starts (D-373).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub retention: Option<Retention>,
-    /// The existing base (#1006, D-159), when the window ends now.
+    /// The existing base (#1006, D-159), when there is a retention.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub existing: Option<Existing>,
 }
@@ -178,9 +181,16 @@ impl Lifecycle {
 /// The raw counts of one group.
 #[derive(Debug, Clone, Default)]
 struct Counts {
+    /// Never-linked visitors: each id once, or, with anonymous users, each
+    /// person once a day.
     visitors: i64,
+    /// The ids of these visitors, each one once.
+    ids: i64,
     cookieless: i64,
     linked: i64,
+    /// The days on which the `linked` accounts came logged out, one per
+    /// account and day.
+    linked_days: i64,
     accounts: i64,
     invited: i64,
     activated: i64,
@@ -196,8 +206,10 @@ struct Counts {
 impl Counts {
     fn add(&mut self, o: &Counts) {
         self.visitors += o.visitors;
+        self.ids += o.ids;
         self.cookieless += o.cookieless;
         self.linked += o.linked;
+        self.linked_days += o.linked_days;
         self.accounts += o.accounts;
         self.invited += o.invited;
         self.activated += o.activated;
@@ -220,6 +232,9 @@ struct Present {
     activated: bool,
     paid: bool,
     retention: bool,
+    /// How the visitors are counted over the window.
+    daily: Daily,
+    span: Span,
 }
 
 fn ratio(n: i64, of: i64) -> f64 {
@@ -231,10 +246,18 @@ const COOKIELESS: &str = "not available in cookieless mode: anonymous visitors g
 
 fn line(value: String, c: &Counts, p: Present) -> LifecycleLine {
     let mut stages = Vec::new();
+    // Visitors come before the first user, so the days are those of all.
+    let visitors = |n: i64| p.span.mean(p.daily.of_all(), n);
     if p.visitors {
+        // Counted like `visitors`: once, or once a day.
+        let linked = if p.daily.on() {
+            c.linked_days
+        } else {
+            c.linked
+        };
         stages.push(Stage {
             key: "visitor",
-            people: c.visitors + c.linked,
+            people: visitors(c.visitors + linked),
         });
     }
     stages.push(Stage {
@@ -268,18 +291,22 @@ fn line(value: String, c: &Counts, p: Present) -> LifecycleLine {
     let visitor_rate = p.visitors.then(|| VisitorRate {
         available: !p.cookieless,
         why: p.cookieless.then(|| COOKIELESS.to_owned()),
-        visitors: c.visitors,
+        visitors: if p.cookieless {
+            visitors(c.visitors)
+        } else {
+            c.ids
+        },
         linked_accounts: c.linked,
         accounts: c.accounts,
         rate: if p.cookieless {
             0.0
         } else {
-            ratio(c.linked, c.visitors + c.linked)
+            ratio(c.linked, c.ids + c.linked)
         },
         upper: if p.cookieless {
             0.0
         } else {
-            ratio(c.accounts, c.visitors + c.accounts)
+            ratio(c.accounts, c.ids + c.accounts)
         },
     });
     let retention = p.retention.then_some(Retention {
@@ -339,8 +366,11 @@ pub(crate) async fn compute(
     } else {
         String::new()
     };
-    let churn_cut = before(now, r.churn_days * 86_400);
-    let week = before(now, 7 * 86_400);
+    // Retention is judged where the window ends: now, or, for whole days,
+    // the start of today (D-373). A window in the past has none.
+    let judged = span.end == 0 || matches!(f.window, crate::Window::Whole { .. });
+    let churn_cut = before(now, span.end + r.churn_days * 86_400);
+    let week = before(now, span.end + 7 * 86_400);
     // Each person's group: from the people rows, or from the events for
     // what they do not hold (the plan, the landing channel).
     let (in_rows, keyed, key) = match by {
@@ -394,50 +424,68 @@ pub(crate) async fn compute(
             amount = crate::revenue::AMOUNT,
         )
     };
+    // The people who signed up in the window (`fresh`), and in the same read
+    // the existing base (#1006, D-159): those who signed up before it and have
+    // an event in it, with the cohort's 7-day and churn rules. The latter only
+    // for a window that ends now, like retention.
+    let whom = if judged {
+        format!("s.signup IS NOT NULL{until}")
+    } else {
+        format!("s.signup >= {start}{until}")
+    };
     let accounts_sql = format!(
         "WITH x AS (SELECT distinct_id, max(last_ts) AS last_ts, sum(successes) AS successes{in_rows} \
          FROM {rows} WHERE {FOLLOWED} GROUP BY distinct_id){keyed}, \
          s AS (SELECT person, COALESCE(signed_up, first_seen) AS signup FROM persons), \
-         l AS (SELECT DISTINCT a.person FROM (SELECT DISTINCT distinct_id FROM raw_events \
+         l AS (SELECT a.person, count(DISTINCT r.date) AS days \
+               FROM (SELECT DISTINCT distinct_id, date FROM raw_events \
                WHERE {w} AND distinct_id IN (SELECT anon FROM person_aliases)) r \
-               JOIN person_aliases a ON a.anon = r.distinct_id), \
+               JOIN person_aliases a ON a.anon = r.distinct_id GROUP BY a.person), \
          pay AS ({payers}), \
          inv AS (SELECT DISTINCT distinct_id FROM {src} WHERE {w} AND event = '{ACCEPTED}') \
-         SELECT {key} AS g, count(*) AS accounts, \
+         SELECT {key} AS g, s.signup >= {start} AS fresh, count(*) AS accounts, \
          sum(CASE WHEN inv.distinct_id IS NOT NULL THEN 1 ELSE 0 END) AS invited, \
          sum(CASE WHEN x.successes > 0 THEN 1 ELSE 0 END) AS activated, \
          sum(CASE WHEN pay.distinct_id IS NOT NULL THEN 1 ELSE 0 END) AS paid, \
          sum(CASE WHEN l.person IS NOT NULL THEN 1 ELSE 0 END) AS linked, \
+         sum(coalesce(l.days, 0)) AS linked_days, \
          sum(CASE WHEN s.signup < {churn_cut} THEN 1 ELSE 0 END) AS judged, \
          sum(CASE WHEN s.signup < {churn_cut} AND x.last_ts >= {week} THEN 1 ELSE 0 END) AS retained, \
-         sum(CASE WHEN s.signup < {churn_cut} AND x.last_ts < {churn_cut} THEN 1 ELSE 0 END) AS churned \
+         sum(CASE WHEN s.signup < {churn_cut} AND x.last_ts < {churn_cut} THEN 1 ELSE 0 END) AS churned, \
+         sum(CASE WHEN x.last_ts >= {week} THEN 1 ELSE 0 END) AS week, \
+         sum(CASE WHEN x.last_ts < {churn_cut} THEN 1 ELSE 0 END) AS gone \
          FROM x JOIN s ON s.person = x.distinct_id{join_k} \
          LEFT JOIN pay ON pay.distinct_id = x.distinct_id LEFT JOIN l ON l.person = x.distinct_id \
          LEFT JOIN inv ON inv.distinct_id = x.distinct_id \
-         WHERE s.signup >= {start}{until} GROUP BY 1"
+         WHERE {whom} GROUP BY 1, 2"
     );
-    // The existing base (#1006, D-159): people who signed up before the
-    // window and have an event in it, with the cohort's 7-day and churn
-    // rules. Only for a window that ends now, like retention.
-    let existing_sql = (span.end == 0).then(|| {
-        format!(
-            "WITH x AS (SELECT distinct_id, max(last_ts) AS last_ts{in_rows} \
-             FROM {rows} WHERE {FOLLOWED} GROUP BY distinct_id){keyed}, \
-             s AS (SELECT person, COALESCE(signed_up, first_seen) AS signup FROM persons) \
-             SELECT {key} AS g, count(*) AS active, \
-             sum(CASE WHEN x.last_ts >= {week} THEN 1 ELSE 0 END) AS retained, \
-             sum(CASE WHEN x.last_ts < {churn_cut} THEN 1 ELSE 0 END) AS churned \
-             FROM x JOIN s ON s.person = x.distinct_id{join_k} \
-             WHERE s.signup < {start} GROUP BY 1"
-        )
-    });
     // Visitors never linked to a user (the `events` view gives a linked
     // anonymous id its user); the server's daily cookieless ids start
-    // with `ck_` (#273).
+    // with `ck_` (#273). With anonymous users, a visitor counts once a day,
+    // and not on the day they signed in (D-341), as in the Visitors block.
+    let daily = q.daily(project).await?;
+    let (never, ids) = if daily.on() {
+        (
+            format!(
+                "SELECT * FROM (SELECT max(distinct_id) AS distinct_id, \
+                 max(CASE WHEN {USER} THEN 1 ELSE 0 END) AS signed_in{in_rows} \
+                 FROM {rows} WHERE {NOT_SERVER} GROUP BY on_day(distinct_id, day)) AS d \
+                 WHERE signed_in = 0"
+            ),
+            "count(DISTINCT x.distinct_id)",
+        )
+    } else {
+        (
+            format!(
+                "SELECT distinct_id{in_rows} FROM {rows} WHERE NOT ({USER}) AND {NOT_SERVER} \
+                 GROUP BY distinct_id"
+            ),
+            "count(*)",
+        )
+    };
     let visitors_sql = format!(
-        "WITH x AS (SELECT distinct_id{in_rows} FROM {rows} WHERE NOT ({USER}) AND {NOT_SERVER} \
-         GROUP BY distinct_id){keyed} \
-         SELECT {key} AS g, count(*) AS visitors, \
+        "WITH x AS ({never}){keyed} \
+         SELECT {key} AS g, count(*) AS visitors, {ids} AS ids, \
          sum(CASE WHEN starts_with(x.distinct_id, 'ck_') THEN 1 ELSE 0 END) AS cookieless \
          FROM x{join_k} GROUP BY 1"
     );
@@ -458,28 +506,25 @@ pub(crate) async fn compute(
             None => Ok(0),
         }
     };
-    let existing = async {
-        match &existing_sql {
-            Some(sql) => Ok::<_, crate::EngineError>(Some(q.sql(project, sql).await?.rows)),
-            None => Ok(None),
-        }
-    };
-    let (accounts, visitors, paid_any, existing) = futures::join!(
-        q.sql(project, &accounts_sql),
-        q.sql(project, &visitors_sql),
-        paid_any,
-        existing,
-    );
+    let (accounts, visitors) =
+        futures::join!(q.sql(project, &accounts_sql), q.sql(project, &visitors_sql),);
     let mut groups: std::collections::BTreeMap<String, Counts> = Default::default();
     for row in &accounts?.rows {
         let c = groups
             .entry(text(row, "g").unwrap_or_default())
             .or_default();
+        if row.get("fresh") != Some(&serde_json::Value::Bool(true)) {
+            c.existing += int(row, "accounts");
+            c.existing_retained += int(row, "week");
+            c.existing_churned += int(row, "gone");
+            continue;
+        }
         c.accounts += int(row, "accounts");
         c.invited += int(row, "invited");
         c.activated += int(row, "activated");
         c.paid += int(row, "paid");
         c.linked += int(row, "linked");
+        c.linked_days += int(row, "linked_days");
         c.judged += int(row, "judged");
         c.retained += int(row, "retained");
         c.churned += int(row, "churned");
@@ -489,28 +534,25 @@ pub(crate) async fn compute(
             .entry(text(row, "g").unwrap_or_default())
             .or_default();
         c.visitors += int(row, "visitors");
+        c.ids += int(row, "ids");
         c.cookieless += int(row, "cookieless");
-    }
-    for row in &existing?.unwrap_or_default() {
-        let c = groups
-            .entry(text(row, "g").unwrap_or_default())
-            .or_default();
-        c.existing += int(row, "active");
-        c.existing_retained += int(row, "retained");
-        c.existing_churned += int(row, "churned");
     }
     let mut total = Counts::default();
     for c in groups.values() {
         total.add(c);
     }
+    // One payer among the new accounts is enough to know.
+    let paid = total.paid > 0 || paid_any.await? > 0;
     let present = Present {
         visitors: total.visitors + total.linked > 0,
         // Most never-linked visitors carry the server's daily ids.
-        cookieless: total.cookieless * 2 > total.visitors,
+        cookieless: total.cookieless * 2 > total.ids,
         invited: total.invited > 0,
         activated: !r.success_list.is_empty(),
-        paid: paid_any? > 0,
-        retention: span.end == 0,
+        paid,
+        retention: judged,
+        daily,
+        span,
     };
     // Say why the cohort is empty (#1006): the existing users are not in
     // it, and a funnel of zeros must not read as nobody.
@@ -563,7 +605,7 @@ pub async fn lifecycle(
     by: By,
 ) -> Result<Lifecycle> {
     let q = &q.with_params(&f.params()?);
-    let now = Utc::now();
+    let now = crate::period::clock();
     let win = crate::board_window::resolve(q, project, f, now).await?;
     let span = win.as_ref().map_or(Span::days(30), |w| w.current);
     let back = (span.start / 86_400 + 2).max(90);

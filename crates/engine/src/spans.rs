@@ -7,13 +7,13 @@ use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 use std::time::Duration;
 
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, NaiveDate, Utc};
 use openlens_featuremap::FeatureMap;
 use openlens_query::{Daily, QueryEngine, Row, STORED_PERSON_DAY};
 
 use crate::board_detail::role_of;
 use crate::person_days::PersonDays;
-use crate::population::{FOLLOWED, only_followed};
+use crate::population::only_followed;
 use crate::rhythm::{self, CADENCES, Cadence, DAYS, Interval};
 use crate::use_shape::{Change, count_changes, days_read};
 use crate::weeks::{Cohorts, Mondays, micros};
@@ -43,11 +43,11 @@ const WORDS: usize = 5;
 /// The UTC days on which someone used something, as bits. Bit 0 is tomorrow,
 /// where a clock an hour ahead can put an event, 1 is today, 2 yesterday.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-struct ActiveDays([u64; WORDS]);
+pub(crate) struct ActiveDays([u64; WORDS]);
 
 impl ActiveDays {
     /// From the numbers of a row, the first one in the column `first`.
-    fn read(row: &Row<'_>, first: usize) -> Self {
+    pub(crate) fn read(row: &Row<'_>, first: usize) -> Self {
         let mut out = Self::default();
         for (i, word) in out.0.iter_mut().enumerate() {
             let bits = row.int(first + i).unwrap_or(0);
@@ -57,7 +57,7 @@ impl ActiveDays {
     }
 
     /// Whether the day of the bit `i` is one of them.
-    fn has(&self, i: i64) -> bool {
+    pub(crate) fn has(&self, i: i64) -> bool {
         let word = usize::try_from(i / WORD).ok().and_then(|w| self.0.get(w));
         word.is_some_and(|w| (w >> (i % WORD)) & 1 == 1)
     }
@@ -196,6 +196,10 @@ pub(crate) struct People {
     /// Who was active in each period, the last one first, for the periods
     /// that the days read cover.
     pub changes: HashMap<Cadence, Vec<Change>>,
+    /// Closed days, the oldest first, whose tables say who was there and not
+    /// who did something, and whose events are gone: they are in the cohorts
+    /// and in no other number here.
+    uncounted: Vec<NaiveDate>,
     /// What `cohorts` is made from.
     weeks: Cohorts,
 }
@@ -257,7 +261,8 @@ pub(crate) async fn people(
         let q = &q.with_params(&f.params()?);
         let now = Utc::now();
         let mondays = Mondays::at(f, now)?;
-        let sql = people_sql(q, project, map, f, (now, back), &mondays).await?;
+        let (rolled, uncounted) = board_people::days_of_any_map(q, project, now, back).await?;
+        let sql = people_sql(q, project, map, f, (now, back), &mondays, &rolled).await?;
         let today = day_of(now);
         let mut p: People = q
             .fold(project, &sql, move |p: &mut People, row| {
@@ -265,6 +270,7 @@ pub(crate) async fn people(
             })
             .await?;
         p.today = today;
+        p.uncounted = uncounted;
         p.cohorts = p.weeks.rows(&mondays);
         Ok::<_, EngineError>(p)
     };
@@ -307,28 +313,28 @@ pub(crate) async fn features(
 }
 
 /// The day of `now`, in days since 1970 (UTC).
-fn day_of(now: DateTime<Utc>) -> i64 {
+pub(crate) fn day_of(now: DateTime<Utc>) -> i64 {
     now.timestamp().div_euclid(86_400)
 }
 
 /// `f` with the team, which the scans leave out once people are grouped.
-fn everyone(f: &Filters) -> Filters {
+pub(crate) fn everyone(f: &Filters) -> Filters {
     Filters {
         internal: true,
         ..f.clone()
     }
 }
 
-/// Whether the grouped `distinct_id` counts for `f`, as 1 or 0: these numbers
+/// Whether the grouped `id` counts for `f`, as 1 or 0: these numbers
 /// follow people from one day to the next (D-322). A column, not a condition. `DataFusion` tests a condition on the key of a group before
 /// it groups, so on each of its rows.
-fn counts(f: &Filters) -> String {
+pub(crate) fn counts(f: &Filters, id: &str) -> String {
     let team = if f.internal {
-        ""
+        String::new()
     } else {
-        " AND NOT is_internal(distinct_id)"
+        format!(" AND NOT is_internal({id})")
     };
-    format!("CASE WHEN {FOLLOWED}{team} THEN 1 ELSE 0 END")
+    format!("CASE WHEN is_followed({id}){team} THEN 1 ELSE 0 END")
 }
 
 /// The bit of [`ActiveDays`] of the time `t` (µs), `today` being a day since
@@ -339,7 +345,7 @@ fn bit_sql(today: i64) -> String {
 
 /// The columns `w0`, `w1` … of [`ActiveDays`] over the times `t` (µs) of a
 /// group, for `words` numbers of days.
-fn days_sql(today: i64, words: usize) -> String {
+pub(crate) fn days_sql(today: i64, words: usize) -> String {
     let bit = bit_sql(today);
     let word = |(i, from): (usize, i64)| {
         let to = from + WORD;
@@ -357,7 +363,7 @@ fn days_sql(today: i64, words: usize) -> String {
 }
 
 /// The numbers that hold the last `back` days, tomorrow and today included.
-fn words_for(back: i64) -> usize {
+pub(crate) fn words_for(back: i64) -> usize {
     usize::try_from((back + 1) / WORD + 1).map_or(WORDS, |w| w.min(WORDS))
 }
 
@@ -370,7 +376,7 @@ fn features_sql(uses: &str, f: &Filters, today: i64, daily: Daily) -> String {
         "SELECT feature, {counts} AS counts, {names} FROM \
          (SELECT distinct_id, feature, {days} FROM ({uses}) AS d \
           WHERE TRUE{followed} GROUP BY distinct_id, feature) AS u",
-        counts = counts(f),
+        counts = counts(f, "distinct_id"),
         names = names.join(", "),
         days = days_sql(today, words),
         followed = only_followed(daily, "distinct_id"),
@@ -380,8 +386,8 @@ fn features_sql(uses: &str, f: &Filters, today: i64, daily: Daily) -> String {
 /// The query of [`people`]: one row per person, then one per person and role
 /// (`k` is `=` and the role, or empty without one).
 ///
-/// The days read from `person_day` are grouped by the id and the role as
-/// they were stored. Who the person is and what the role is called are then
+/// The days read from `person_day` (`rolled`) are grouped by the id and the
+/// role as they were stored. Who the person is and what the role is called are then
 /// asked once per group.
 async fn people_sql(
     q: &QueryEngine,
@@ -390,13 +396,13 @@ async fn people_sql(
     f: &Filters,
     (now, back): (DateTime<Utc>, i64),
     mondays: &Mondays,
+    rolled: &[NaiveDate],
 ) -> Result<String> {
     let (src, role) = (source(map), role_of(map));
     let all = everyone(f);
     let daily = q.daily(project).await?;
     let followed = only_followed(daily, "distinct_id");
-    let rolled = board_people::days_of_any_map(q, project, now, back).await?;
-    let (skip, rolled) = board_people::split(&rolled, now, back, &all, &role);
+    let (skip, rolled) = board_people::split(rolled, now, back, &all, &role);
     let today = day_of(now);
     let words = words_for(back);
     let names: Vec<String> = (0..words).map(|i| format!("w{i}")).collect();
@@ -464,13 +470,21 @@ async fn people_sql(
         merged = each(&|n| format!("bit_or({n}) AS {n}")),
         names = names.join(", "),
         named = each(&|n| format!("u.{n}")),
-        counts = counts(f),
+        counts = counts(f, "distinct_id"),
         first = micros("p.first_seen"),
         signed = micros("p.signed_up"),
     ))
 }
 
 impl People {
+    /// The days of the last `back` days that are in no number of who was
+    /// active, as `YYYY-MM-DD`.
+    pub(crate) fn uncounted(&self, back: i64) -> Vec<String> {
+        let old = |d: &&NaiveDate| (**d - NaiveDate::default()).num_days() >= self.today - back;
+        let days = self.uncounted.iter().filter(old);
+        days.map(NaiveDate::to_string).collect()
+    }
+
     /// Count a row of [`people_sql`].
     fn add(&mut self, row: &Row<'_>, today: i64, back: i64, mondays: &Mondays) {
         if row.int(1) != Some(1) {
@@ -592,7 +606,7 @@ mod tests {
             let (f, now) = (Filters::default(), Utc::now());
             let daily = q.daily("p").await.unwrap();
             let mondays = Mondays::at(&f, now).unwrap();
-            let people = people_sql(&q, "p", None, &f, (now, BACK), &mondays).await;
+            let people = people_sql(&q, "p", None, &f, (now, BACK), &mondays, &[]).await;
             let features = features_sql("SELECT 1", &f, day_of(now), daily);
             for sql in [people.unwrap(), features] {
                 let before = sql.contains(" AND is_followed(distinct_id) GROUP BY")

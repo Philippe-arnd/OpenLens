@@ -5,16 +5,18 @@ use axum::http::StatusCode;
 use openlens_engine::feature_health::{Measures, describe};
 use openlens_engine::maphealth::{PARTS, feature_context_of};
 use openlens_engine::{FeatureContext, Filters, History};
-use openlens_ui::{FeaturePage, ProjectInfo, TABS, tab_parts};
+use openlens_ui::{FeatureMeasure, FeatureOverview, FeaturePage, ProjectInfo, TABS, tab_parts};
 use serde_json::json;
 
-use super::{Harness, body_text, get, harness, login_cookie, post};
+use super::{
+    Body, Harness, Request, ServiceExt, body_text, get, harness, login_cookie, post, router,
+};
 
 const MAP: &str = "features:\n  - key: reading\n    name: Reading\n    success: doc_read\n    entry: { routes: ['/docs/*'] }\n  - key: edit\n    name: Edit\n    requires: [reading]\n    entry: { routes: ['/edit/*'] }\n";
 
 /// Four people who use *reading* in the release 1.2.0 with a flag on. Two of
 /// them reach its success, and one meets an error.
-async fn seeded() -> Harness {
+pub(super) async fn seeded() -> Harness {
     let h = harness();
     h.state.meta.save_feature_map("default", MAP).unwrap();
     let mut events = Vec::new();
@@ -61,6 +63,16 @@ fn render(ctx: &FeatureContext, tab: &str) -> String {
     let map = openlens_featuremap::parse(MAP).map.unwrap();
     let sessions: Vec<_> = ctx.sessions.iter().collect();
     let health = describe("reading", "Reading", "production", Measures::default());
+    let bar = openlens_engine::Board::default();
+    let first = FeatureOverview {
+        bar: &bar,
+        shown: FeatureMeasure::Used,
+        trend: None,
+        compared: false,
+        at_most: None,
+        health: Some(&health),
+        waiting: Some(0),
+    };
     let page = openlens_ui::feature_page(&FeaturePage {
         p: &ProjectInfo {
             id: "default",
@@ -77,9 +89,9 @@ fn render(ctx: &FeatureContext, tab: &str) -> String {
         next: None,
         paths: None,
         task_time: None,
-        feedback: None,
-        health: Some(&health),
+        overview: Some(&first),
         searches: None,
+        ai: None,
     })
     .into_string();
     let digit = |c: char| c.is_ascii_digit();
@@ -109,8 +121,9 @@ async fn a_tab_reads_only_what_it_shows_and_shows_what_it_did() {
     for (tab, needles) in [
         (
             "overview",
-            &["beta-x", "on for 100% of its users", "fall back to"][..],
+            &["More about Reading", ">100%<", "Finished"][..],
         ),
+        ("use", &["fall back to", "Paths to its success"]),
         ("errors", &["Boom"]),
         ("flags", &["beta-x", "100% of its users", "50%"]),
         ("releases", &["1.2.0", "50%"]),
@@ -123,4 +136,48 @@ async fn a_tab_reads_only_what_it_shows_and_shows_what_it_did() {
             assert!(page.contains(needle), "{tab}: no {needle}: {page}");
         }
     }
+}
+
+/// The map has its own address (D-396): the one it had opens it with what
+/// was asked, a page opened before still saves, and a feature may be named
+/// `map`.
+#[tokio::test]
+async fn the_old_address_of_the_map_opens_it_and_still_saves() {
+    let h = harness();
+    let owner = login_cookie(&h).await;
+    let yaml = "features:\n  - key: map\n    name: City map\n    entry: { routes: ['/city'] }\n";
+    let form = format!("action=save&yaml={}", openlens_ui::url_enc(yaml));
+    for from in ["features", "map"] {
+        let saved = router(h.state.clone())
+            .oneshot(
+                Request::post(format!("/p/default/{from}"))
+                    .header("cookie", &owner)
+                    .header("origin", "http://localhost:8686")
+                    .header("content-type", "application/x-www-form-urlencoded")
+                    .body(Body::from(form.clone()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(saved.status(), StatusCode::SEE_OTHER, "{from}");
+        let to = saved.headers()["location"].to_str().unwrap();
+        assert!(to.starts_with("/p/default/map?done="), "{from}: {to}");
+    }
+    for (old, new) in [
+        ("/p/default/features?v=1", "/p/default/map?v=1"),
+        ("/p/default/features?done=1", "/p/default/map?done=1"),
+    ] {
+        let r = get(&h, old, Some(&owner), false).await;
+        assert!(r.status().is_redirection(), "{old}");
+        assert_eq!(r.headers()["location"], new, "{old}");
+        let page = body_text(get(&h, new, Some(&owner), false).await).await;
+        assert!(page.contains("<h1>Feature map</h1>"), "{new}: {page}");
+        assert!(page.contains("action=\"/p/default/map\""), "{new}: {page}");
+    }
+    // The feature with that key, not the map.
+    let r = get(&h, "/p/default/features/map", Some(&owner), false).await;
+    assert_eq!(r.status(), StatusCode::OK);
+    let page = body_text(r).await;
+    assert!(page.contains("City map"), "{page}");
+    assert!(!page.contains("<h1>Feature map</h1>"), "{page}");
 }

@@ -126,7 +126,7 @@ async fn a_forgotten_person_is_gone_everywhere_and_stays_gone() {
     );
     // The audit log has the export and the erasure; viewers can't see it.
     let log = body_text(get(&h, "/audit", Some(&owner), false).await).await;
-    assert!(log.contains("person.forget") && log.contains("person.export"));
+    assert!(log.contains("Erasure of a person") && log.contains("Exported the data of a person"));
     let viewer = invite(
         &h,
         serde_json::json!({"email": "v@example.com", "role": "viewer"}),
@@ -160,14 +160,14 @@ async fn a_shared_page_counts_a_forgotten_person_no_more() {
     let link = unread::board_link(&h).await;
     let view = async || body_text(get(&h, &link, None, false).await).await;
     let before = view().await;
-    assert!(before.contains("of 2 known"), "{before}");
+    assert!(before.contains("2 people so far today"), "{before}");
     let owner = login_cookie(&h).await;
     assert_eq!(
         post_form(&h, "/p/default/people/ana/forget", &owner, "confirm=ana").await,
         StatusCode::OK
     );
     let after = view().await;
-    assert!(after.contains("of 1 known"), "{after}");
+    assert!(after.contains("1 person so far today"), "{after}");
 }
 
 /// A share link expires after 30 days unless the form asks otherwise;
@@ -186,7 +186,7 @@ async fn share_links_expire_after_30_days_unless_never_is_chosen() {
     assert!((29 * 86400..=30 * 86400).contains(&left), "{left}");
     assert_eq!(by("digest").expires_at, None, "days=0 is never");
     let page = body_text(get(&h, "/p/default/settings/sharing", Some(&owner), false).await).await;
-    assert!(page.contains(">never<"), "the list says never");
+    assert!(page.contains("No end date"), "the list says so");
 }
 
 #[tokio::test]
@@ -223,7 +223,7 @@ async fn share_links_open_without_login_and_stop_when_revoked() {
         "{csp}"
     );
     let html = body_text(view).await;
-    assert!(html.contains("Read-only view") && html.contains("Focus board"));
+    assert!(html.contains("Read-only view") && html.contains("<h1>Home</h1>"));
     assert!(
         !html.contains("action=\"/p/") && !html.contains("/watch?") && !html.contains(" style=")
     );
@@ -292,45 +292,6 @@ async fn share_links_open_without_login_and_stop_when_revoked() {
 }
 
 #[tokio::test]
-async fn forms_show_the_field_where_people_give_up() {
-    let h = harness();
-    let mut batch = Vec::new();
-    let t0 = chrono::Utc::now() - chrono::Duration::minutes(30);
-    let mut k = 0;
-    let mut at = || {
-        k += 1;
-        (t0 + chrono::Duration::seconds(k)).to_rfc3339()
-    };
-    for (s, fields, sent) in [
-        ("s1", vec!["email", "phone"], false),
-        ("s2", vec!["email", "phone"], false),
-        ("s3", vec!["email"], true),
-    ] {
-        for f in fields {
-            batch.push(serde_json::json!({"event": "$field", "distinct_id": s, "session_id": s, "timestamp": at(), "properties": {"$pathname": "/signup", "$form": "signup", "$field": f, "$ms": 1500, "$changed": true}}));
-        }
-        if sent {
-            batch.push(serde_json::json!({"event": "$submit", "distinct_id": s, "session_id": s, "timestamp": at(), "properties": {"$pathname": "/signup", "$form": "signup"}}));
-        }
-    }
-    let body = serde_json::json!({"key": h.key, "batch": batch}).to_string();
-    let (status, _) = post(&h, "/capture", body.into_bytes(), false).await;
-    assert_eq!(status, StatusCode::OK);
-    openlens_server::flush_now(&h.state).unwrap();
-    let owner = login_cookie(&h).await;
-    let page = body_text(get(&h, "/p/default/forms", Some(&owner), false).await).await;
-    assert!(
-        page.contains("signup")
-            && page.contains("67%</strong> abandoned")
-            && !page.contains(" style="),
-        "{page}"
-    );
-    let phone = page.find(">phone<").unwrap();
-    let email = page.find(">email<").unwrap();
-    assert!(phone < email, "phone, where people leave, comes first");
-}
-
-#[tokio::test]
 async fn the_timeline_gathers_changes_and_notes() {
     let h = harness();
     let (status, _) = post(&h, "/capture", batch(&h.key), false).await;
@@ -386,11 +347,6 @@ async fn the_timeline_gathers_changes_and_notes() {
     assert!(api.contains("\"id\""), "{api}");
     let list = body_text(get(&h, "/api/projects/default/timeline", None, true).await).await;
     assert!(list.contains("Deployed v2") && list.contains("Pricing page shipped"));
-    let board = body_text(get(&h, "/p/default", Some(&owner), false).await).await;
-    assert!(
-        board.contains("class=\"marker ") && board.contains("Pricing page shipped"),
-        "today's change is marked under the active users chart"
-    );
     // A viewer can't delete the owner's note… but can delete their own.
     let notes = h.state.meta.notes("default", "2000-01-01").unwrap();
     let api_note = notes.iter().find(|n| n.4 == "Deployed v2").unwrap().0;
@@ -469,6 +425,10 @@ async fn confirm_dialogs_post_the_same_forms_and_an_empty_confirmation_is_refuse
             "/p/default/settings/data?confirm=delete",
             "/p/default/settings/delete",
         ),
+        (
+            "/p/default/settings/data?confirm=erase-data",
+            "/p/default/settings/erase-data",
+        ),
     ] {
         let html = body_text(get(&h, uri, Some(&owner), false).await).await;
         assert_eq!(html.matches("<dialog").count(), 1, "{uri}");
@@ -484,7 +444,8 @@ async fn confirm_dialogs_post_the_same_forms_and_an_empty_confirmation_is_refuse
             .replace(openlens_ui::tz_tag(), "")
             .replace(openlens_ui::palette_tag(), "")
             .replace(openlens_ui::filters_tag(), "")
-            .replace(openlens_ui::toast_tag(), "");
+            .replace(openlens_ui::toast_tag(), "")
+            .replace(openlens_ui::info_tag(), "");
         assert!(
             !html.contains("style=") && !rest.contains("<script"),
             "{uri}"
@@ -504,6 +465,8 @@ async fn confirm_dialogs_post_the_same_forms_and_an_empty_confirmation_is_refuse
         ("/p/default/people/ana/forget", "confirm="),
         ("/p/default/flags/editor/delete", ""),
         ("/p/default/settings/delete", "confirm=+"),
+        ("/p/default/settings/erase-data", ""),
+        ("/p/default/settings/erase-data", "confirm=nope"),
     ] {
         assert_eq!(
             post_form(&h, uri, &owner, body).await,

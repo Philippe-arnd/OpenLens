@@ -4,6 +4,7 @@
 
 use crate::components::{ActionDialog, dialog_box};
 use crate::icon;
+use crate::page_head::{PageHead, page_head};
 use maud::{Markup, html};
 
 /// A form behind a summary card's *Edit* (v3 B6, #1028): the dialog,
@@ -48,25 +49,34 @@ pub(crate) fn summary_card(
 
 /// A page's header (v3 B6, #1028): its title, one muted sentence, and on
 /// the right what stays visible of its actions (one primary at most; a
-/// [`more_menu`] for the rest).
+/// [`more_menu`] for the rest). With a long explanation, [`page_head`].
 pub(crate) fn page_header(title: &str, line: Markup, actions: Markup) -> Markup {
-    html! {
-        div.heading {
-            div { h1 { (title) } @if !line.0.is_empty() { p.muted { (line) } } }
-            @if !actions.0.is_empty() { div.actions { (actions) } }
-        }
-    }
+    page_head(&PageHead {
+        title,
+        about: None,
+        line,
+        actions,
+    })
 }
 
 /// The ⋯ menu of a page header (v3 B6, #1028): a quiet icon button and
 /// a native popover holding the page's secondary actions, links or
 /// buttons, a destructive one last with the `danger` class (it still goes
-/// through its confirmation). No script. One per page: the stylesheet
-/// anchors the menu under its button by a fixed anchor name.
+/// through its confirmation). No script. A page may hold several, one per
+/// line for example, each with its own `id`: the browser anchors a menu to
+/// the button that opened it.
 pub(crate) fn more_menu(id: &str, label: &str, items: Markup) -> Markup {
     html! {
         button.btn.ghost.more-btn type="button" popovertarget=(id) aria-label=(label) title=(label) { (icon("more")) }
         div.me-menu.more-menu id=(id) popover aria-label=(label) { (items) }
+    }
+}
+
+/// A part folded by a link: the page loads again by itself, so what is open
+/// is in its address (`href` holds the other state).
+pub(crate) fn fold_link(href: &str, label: &str, open: bool) -> Markup {
+    html! {
+        a.fold-link href=(href) aria-expanded=(open) { (icon("chev")) (label) }
     }
 }
 

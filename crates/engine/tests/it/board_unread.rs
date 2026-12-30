@@ -2,7 +2,8 @@
 //! board names it (#1206, D-269).
 
 use openlens_engine::{
-    Board, BoardBlock, Detail, EngineError, FullBoard, Long, UnreadReason, board_reusing,
+    Board, BoardBlock, Detail, EngineError, FullBoard, Long, UnreadReason, WithAside, board_aside,
+    board_reusing,
 };
 
 use super::*;
@@ -31,6 +32,7 @@ const HALVES: [&[(BoardBlock, &str)]; 2] = [
             "AS date, approx_percentile_cont(vital_value, 0.75) AS p75",
         ),
         (BoardBlock::Visitors, "anon AS (SELECT * FROM ses"),
+        (BoardBlock::Performance, "max(lcp) AS lcp"),
         (
             BoardBlock::Plans,
             "SELECT plan, count(DISTINCT distinct_id) AS users",
@@ -97,6 +99,11 @@ fn map() -> openlens_featuremap::FeatureMap {
 }
 
 async fn home(q: &QueryEngine) -> openlens_engine::Result<Board> {
+    Ok(read(q).await?.home)
+}
+
+/// The board of Home, and the blocks that other pages show.
+async fn read(q: &QueryEngine) -> openlens_engine::Result<WithAside> {
     let (f, map) = (
         Filters {
             window: openlens_engine::Window::Rolling,
@@ -105,12 +112,15 @@ async fn home(q: &QueryEngine) -> openlens_engine::Result<Board> {
         map(),
     );
     let long = Long::of(q, "p", &f, Some(1)).await;
-    board_reusing(q, "p", &f, Some((&map, 1)), None, &long).await
+    let m = Some((&map, 1));
+    let home = board_reusing(q, "p", &f, m, None, &long).await?;
+    let aside = board_aside(q, "p", &f, m, &home, &long).await?;
+    Ok(WithAside::of(home, aside))
 }
 
 /// The board as the API gives it, but for its window, which holds the time.
-fn json(b: Board) -> serde_json::Value {
-    let mut json = FullBoard::of(b, Detail::default()).json();
+fn json(b: WithAside) -> serde_json::Value {
+    let mut json = FullBoard::of(b.home, b.aside, Detail::default()).json();
     json.as_object_mut().unwrap().remove("window");
     json
 }
@@ -122,12 +132,17 @@ async fn a_block_that_fails_leaves_the_others_as_they_were() {
     let mut boards = Vec::new();
     for failing in HALVES {
         let sql: Vec<&str> = failing.iter().map(|(_, sql)| *sql).collect();
-        boards.push(home(&q.failing_for_tests(&sql)).await.unwrap());
+        boards.push(read(&q.failing_for_tests(&sql)).await.unwrap());
     }
-    let whole = home(&q).await.unwrap();
-    whole.all_read().unwrap();
+    let whole = read(&q).await.unwrap();
+    whole.home.all_read().unwrap();
+    // What this test says of a block means something: it has numbers.
+    let there = &whole.aside;
+    assert!(there.lifecycle.is_some() && there.visitors.is_some());
+    assert!(there.plans.is_some() && there.agent_visitors.is_some());
     let whole = json(whole);
-    for (failing, b) in HALVES.into_iter().zip(boards) {
+    for (failing, read) in HALVES.into_iter().zip(boards) {
+        let b = &read.home;
         for (block, _) in failing {
             assert!(b.is_unread(*block), "{block:?} was read: {:?}", b.unread);
         }
@@ -143,7 +158,7 @@ async fn a_block_that_fails_leaves_the_others_as_they_were() {
         if b.is_unread(BoardBlock::Vitals) {
             others.as_object_mut().unwrap().remove("vitals_why");
         }
-        let mut left = json(b);
+        let mut left = json(read);
         left.as_object_mut().unwrap().remove("unread");
         assert_eq!(left, others);
     }

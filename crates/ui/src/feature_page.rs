@@ -1,7 +1,7 @@
-//! One feature's page (#411): `Projects › project › Product › Feature map ›
-//! area › feature`, with tabs (Overview, Flow, Errors, Replays, Flags,
-//! Releases, History), each carrying the board filters. The breadcrumb and
-//! the tabs are the shared components (#402, #403).
+//! One feature's page (#411): `Projects › project › Product › Features ›
+//! area › feature`. The overview ends with a list of its parts (errors,
+//! recorded sessions, flags, releases, map versions, how it is used), each
+//! at its own address with the board filters and a link back (#1364).
 
 use super::*;
 
@@ -13,9 +13,9 @@ pub struct FeaturePage<'a> {
     pub feature: &'a openlens_featuremap::Feature,
     /// Its numbers, findings and neighbours.
     pub ctx: &'a openlens_engine::FeatureContext,
-    /// The tab: one of [`TABS`].
+    /// The part shown: one of [`TABS`].
     pub tab: &'a str,
-    /// The board filters, carried by every tab and link.
+    /// The board filters, carried by every link.
     pub filters: &'a Filters,
     /// Of `ctx.sessions`, the ones with a recording.
     pub replays: &'a [&'a openlens_engine::maphealth::FeatureSession],
@@ -25,41 +25,42 @@ pub struct FeaturePage<'a> {
     pub prev: Option<(&'a str, &'a str)>,
     /// See `prev`.
     pub next: Option<(&'a str, &'a str)>,
-    /// Its funnel and paths to success, on the Overview tab (#620); `None`
-    /// on the other tabs, or when they could not be computed.
+    /// Its funnel and paths to success, on *How it is used* (#620); `None`
+    /// elsewhere, or when they could not be computed.
     pub paths: Option<&'a openlens_engine::FeaturePaths>,
-    /// How long its tasks take, on the Overview tab (#1198); `None` on the
-    /// other tabs, or when it could not be read. Read, it can still be
+    /// How long its tasks take, on *How it is used* (#1198); `None`
+    /// elsewhere, or when it could not be read. Read, it can still be
     /// none: no task to time.
     pub task_time: Option<Option<&'a openlens_engine::TaskTime>>,
-    /// What its users said, last 30 days (#718): counts for everyone, the
-    /// texts for admins; `None` on the other tabs or when unreadable.
-    pub feedback: Option<&'a openlens_engine::feedback::FeedbackReport>,
-    /// Its health in words (#1062), on the Overview tab; `None` on the
-    /// other tabs or when it could not be computed.
-    pub health: Option<&'a openlens_engine::feature_health::FeatureHealth>,
-    /// Its searches with no result and the help asked for (#1104), on the
-    /// Overview tab: the texts for admins only.
+    /// Its numbers and the rest of its first page (#1365); `None` on the
+    /// other parts.
+    pub overview: Option<&'a FeatureOverview<'a>>,
+    /// Its searches with no result and the help asked for (#1104), on
+    /// *How it is used*: the texts for admins only.
     pub searches: Option<&'a openlens_engine::searches::Searches>,
+    /// What becomes of its AI answers (#1101), on *How it is used*; `None`
+    /// elsewhere, without any, or when it could not be read.
+    pub ai: Option<&'a openlens_engine::ai_outcomes::AiFeature>,
 }
 
-/// The tabs of a feature page (`?tab=`), the first being the default.
+/// The parts of a feature page (`?tab=`), the first being the default.
 pub const TABS: &[&str] = &[
-    "overview", "errors", "replays", "flags", "releases", "history",
+    "overview", "errors", "replays", "flags", "releases", "history", "use",
 ];
 
 /// The parts of [`FeaturePage::ctx`] that `tab` shows, by the names of
 /// [`openlens_engine::maphealth::PARTS`]: the only ones that the server
-/// reads for it. A tab that shows more has to name it here.
+/// reads for it. A tab that shows more has to name it here. The health of
+/// the map, a long read, is for *How it is used* only.
 #[must_use]
 pub fn tab_parts(tab: &str) -> &'static [&'static str] {
     match tab {
         "errors" => &["errors"],
         "replays" => &["sessions"],
-        "flags" => &["map", "flags"],
+        "flags" => &["flags"],
         "releases" => &["releases"],
-        "history" => &[],
-        _ => &["map", "flags"],
+        "use" => &["map"],
+        _ => &[],
     }
 }
 
@@ -71,7 +72,7 @@ pub fn feature_page(v: &FeaturePage<'_>) -> Markup {
         ("Projects".to_owned(), Some("/projects".to_owned())),
         (v.p.name.to_owned(), Some(format!("/p/{}", v.p.id))),
         (
-            "Feature map".to_owned(),
+            "Features".to_owned(),
             Some(format!("/p/{}/features", v.p.id)),
         ),
         (
@@ -79,8 +80,8 @@ pub fn feature_page(v: &FeaturePage<'_>) -> Markup {
             // The area's row in the map health's Areas table; a feature
             // without an area opens the map itself.
             Some(match f.area.as_deref() {
-                Some(a) => format!("/p/{}/features#{}", v.p.id, crate::features::area_anchor(a)),
-                None => format!("/p/{}/features", v.p.id),
+                Some(a) => format!("/p/{}/map#{}", v.p.id, crate::features::area_anchor(a)),
+                None => format!("/p/{}/map", v.p.id),
             }),
         ),
         (f.name.clone(), None),
@@ -96,37 +97,48 @@ pub fn feature_page(v: &FeaturePage<'_>) -> Markup {
         }
     };
     let flow = detail_url(pid, &format!("/flows?from={}", url_enc(&f.key)), fl);
-    let tabs: Vec<(String, &str, bool)> = vec![
-        (at("overview"), "Overview", v.tab == "overview"),
-        (flow, "Flow", false),
-        (at("errors"), "Errors", v.tab == "errors"),
-        (at("replays"), "Replays", v.tab == "replays"),
-        (at("flags"), "Flags", v.tab == "flags"),
-        (at("releases"), "Releases", v.tab == "releases"),
-        (at("history"), "History", v.tab == "history"),
+    let parts = [
+        (at("errors"), "Errors", "In the sessions that used it"),
+        (
+            at("replays"),
+            "Sessions to watch",
+            "The latest recorded ones that used it",
+        ),
+        (at("flags"), "Flags", "On while it was used"),
+        (at("releases"), "Releases", "Its use in each one"),
+        (
+            at("history"),
+            "Map versions",
+            "When the feature map changed",
+        ),
+        (flow, "Feature flow", "What people do after it"),
+        (
+            at("use"),
+            "How it is used",
+            "Its pages, funnel, paths, task time, searches and the features around it",
+        ),
     ];
-    // Prev / next stay on the same tab.
-    let prev_next = |k: &str| {
-        let path = format!("/features/{}", url_enc(k));
-        if v.tab == "overview" {
-            detail_url(pid, &path, fl)
-        } else {
-            detail_url(pid, &format!("{path}?tab={}", v.tab), fl)
-        }
-    };
-    // The health summary replaces the purpose under the name on the Overview tab
-    // (#1062); the other tabs keep the purpose.
-    let health = v.health.filter(|_| v.tab == "overview");
+    if let Some(o) = v.overview.filter(|_| v.tab == "overview") {
+        let path = format!("/features/{}", url_enc(&f.key));
+        return crate::shell::layout_with_context(
+            "Features",
+            Some(v.p),
+            &crumbs,
+            crate::filter_bar::context_bar_kept(pid, o.bar, fl, &path, o.shown.query(), true),
+            html! {
+                (crate::feature_overview::overview(v, o))
+                (more(&f.name, &parts))
+                (neighbours(v))
+            },
+        );
+    }
     layout_with(
-        "Feature map",
+        "Features",
         Some(v.p),
         &crumbs,
         html! {
-            (crate::detail::entity(&f.name, html! {
-                (f.name) @if let Some(h) = health { (crate::feature_health::tag(h)) }
-            }, html! {
-                @if let Some(h) = health { p.summary { (h.summary) } }
-                @else if let Some(purpose) = &f.purpose { p.muted { (purpose) } }
+            (crate::detail::entity(&f.name, html! { (f.name) }, html! {
+                @if let Some(purpose) = &f.purpose { p.muted { (purpose) } }
                 dl.facts {
                     div { dt { "Key" } dd { code { (f.key) } } }
                     div { dt { "Area" } dd { (area) } }
@@ -142,7 +154,7 @@ pub fn feature_page(v: &FeaturePage<'_>) -> Markup {
                     }
                 }
             }, html! {}))
-            (components::tabs(&f.name, &tabs))
+            p.small { a href=(at("overview")) { "‹ Back to " (f.name) } }
             @if v.tab == "errors" {
                 section.card.wide {
                     h2.coral { (icon("alert")) "Errors in sessions that used it" }
@@ -190,10 +202,10 @@ pub fn feature_page(v: &FeaturePage<'_>) -> Markup {
                                      td.num { @if f.success.is_some() { (pct(x.success_rate.unwrap_or(0.0))) } @else { span.muted { "—" } } } }
                             } }
                         }
-                        @if let Some(x) = v.ctx.unread.iter().find(|x| x.part == "map") {
+                        @if let Some(x) = v.ctx.unread.iter().find(|x| x.part == "users") {
                             p.muted.small { "The share of its users who had each flag on could not be read: " (x.reason.words()) "." }
                         }
-                        p.muted.small { "From the flags the SDK reports on each event. Compare with the feature's overall success on the Overview tab." }
+                        p.muted.small { "From the flags the SDK reports on each event. Compare with the feature's overall success, on its page." }
                     }
                 }
             } @else if v.tab == "releases" {
@@ -221,7 +233,7 @@ pub fn feature_page(v: &FeaturePage<'_>) -> Markup {
                                      td.num { (compact(r.users)) } td.num { (compact(r.uses)) }
                                      td.num { @if f.success.is_some() { (pct(r.success_rate.unwrap_or(0.0))) } @else { span.muted { "—" } } }
                                      td.small { @match r.map_version {
-                                         Some(n) => { a href={ "/p/" (v.p.id) "/features?v=" (n) } { "map v" (n) } @if r.before_first_map { span.muted { " (released before the first map)" } } @if r.not_in_map { span.muted { " · not in that map" } } },
+                                         Some(n) => { a href={ "/p/" (v.p.id) "/map?v=" (n) } { "map v" (n) } @if r.before_first_map { span.muted { " (released before the first map)" } } @if r.not_in_map { span.muted { " · not in that map" } } },
                                          None => span.muted { "current map" },
                                      } } }
                             } }
@@ -239,27 +251,13 @@ pub fn feature_page(v: &FeaturePage<'_>) -> Markup {
                             thead { tr { th { "Version" } th { "Saved" } th { "By" } th { span.sr-only { "Open" } } } }
                             tbody { @for (n, at, by) in v.versions {
                                 tr { td.num { (n) } td.mono { (at.get(..16).unwrap_or(at)) } td { (by.as_deref().unwrap_or("—")) }
-                                     td { a href={ "/p/" (v.p.id) "/features?v=" (n) } { "Open" } } }
+                                     td { a href={ "/p/" (v.p.id) "/map?v=" (n) } { "Open" } } }
                             } }
                         }
                     }
                     @if !f.renamed_from.is_empty() { p.small { "Formerly: " @for (i, k) in f.renamed_from.iter().enumerate() { @if i > 0 { ", " } code { (k) } } } }
                 }
-            } @else {
-                // The mockup's order (#1062): the signals behind the
-                // verdict, where people struggle, its pages, who uses it
-                // and what changed it; then the rest of its context.
-                @match health {
-                    Some(h) => {
-                        (crate::feature_health::signals(h))
-                        (crate::feature_health::targets(h))
-                        @if let Some(x) = &h.measures.ai { (crate::ai_outcomes::card(x, openlens_engine::feature_health::DAYS)) }
-                        (crate::feature_health::struggle(pid, h))
-                        (crate::feature_health::pages(h))
-                        (crate::feature_health::people_and_changes(pid, h, v.ctx))
-                    },
-                    None => section.card.wide { p.muted { "Its health is not available right now. Reload the page in a moment." } },
-                }
+            } @else if v.tab == "use" {
                 div.kpis {
                     section.card.mini {
                         h2 { (icon("route")) "How it is reached" }
@@ -274,9 +272,9 @@ pub fn feature_page(v: &FeaturePage<'_>) -> Markup {
                         @if !v.ctx.area_peers.is_empty() { p.small { "Same area: " @for (i, k) in v.ctx.area_peers.iter().enumerate() { @if i > 0 { ", " } a href={ "/p/" (v.p.id) "/features/" (url_enc(k)) } { (k) } } } }
                     }
                 }
+                @if let Some(x) = v.ai { (crate::ai_outcomes::card(x, openlens_engine::feature_health::DAYS)) }
                 (funnel(f, v.paths, v.task_time))
                 (paths(f, v.paths))
-                @if let Some(x) = v.feedback.filter(|x| x.total + x.not_great + x.recorded > 0) { (feedback(v.p.id, &v.filters.tz, x)) }
                 @if let Some(x) = v.searches { (crate::searches::section(x, false, &v.filters.tz)) }
                 @if !v.ctx.relations.is_empty() {
                     (relations(v.p.id, &v.ctx.relations))
@@ -295,12 +293,42 @@ pub fn feature_page(v: &FeaturePage<'_>) -> Markup {
                     }
                 }
             }
-            nav.prev-next aria-label="Features of this area" {
-                @if let Some((k, n)) = v.prev { a href=(prev_next(k)) { "‹ " (n) } }
-                @if let Some((k, n)) = v.next { a href=(prev_next(k)) { (n) " ›" } }
-            }
+            (neighbours(v))
         },
     )
+}
+
+/// The previous and next features of its area, on the same part.
+fn neighbours(v: &FeaturePage<'_>) -> Markup {
+    let to = |k: &str| {
+        let path = format!("/features/{}", url_enc(k));
+        if v.tab == "overview" {
+            detail_url(v.p.id, &path, v.filters)
+        } else {
+            detail_url(v.p.id, &format!("{path}?tab={}", v.tab), v.filters)
+        }
+    };
+    html! {
+        nav.prev-next aria-label="Features of this area" {
+            @if let Some((k, n)) = v.prev { a href=(to(k)) { "‹ " (n) } }
+            @if let Some((k, n)) = v.next { a href=(to(k)) { (n) " ›" } }
+        }
+    }
+}
+
+/// The parts of the page, each at its own address: its link, its name and
+/// what it holds.
+fn more(name: &str, parts: &[(String, &str, &str)]) -> Markup {
+    html! {
+        nav.card.wide aria-labelledby="more-h" {
+            h2 #more-h { "More about " (name) }
+            ul.plain-list role="list" {
+                @for (href, label, holds) in parts {
+                    li { a href=(href) { (label) } " " span.muted.small { (holds) } }
+                }
+            }
+        }
+    }
 }
 
 /// That `part` of the page could not be read, and why; none when it was.
@@ -308,40 +336,6 @@ pub fn feature_page(v: &FeaturePage<'_>) -> Markup {
 pub(crate) fn unread(ctx: &openlens_engine::FeatureContext, part: &str) -> Option<Markup> {
     let x = ctx.unread.iter().find(|x| x.part == part)?;
     Some(html! { p.muted { (x.words()) "." } })
-}
-
-/// What its users said (#718): the feedbacks per rating, the texts after
-/// a *Not great* mood check (#1126) and what agents recorded (#1130),
-/// then the latest texts with their rating, date and how they were placed
-/// here for admins (and who sent them); a viewer sees the counts only.
-fn feedback(pid: &str, tz: &str, x: &openlens_engine::feedback::FeedbackReport) -> Markup {
-    let most = x.by_rating.iter().map(|r| r.1).max().unwrap_or(0).max(1) as f64;
-    html! {
-        section.card.wide aria-labelledby="said-h" {
-            h2 id="said-h" { (icon("idea")) "What users say" " " span.count { (compact(x.total + x.not_great + x.recorded)) } }
-            p.muted.small {
-                (compact(x.total)) " feedback in the last " (x.days) " days"
-                @if let Some(m) = x.mean_rating { ", rated " (format!("{m:.1}")) " out of 5 on average" }
-                @if x.unrated > 0 { ", " (compact(x.unrated)) " without a rating" }
-                @if x.not_great > 0 { ", " (compact(x.not_great)) " text" @if x.not_great != 1 { "s" } " after Not great" }
-                @if x.recorded > 0 { ", " (compact(x.recorded)) " recorded by agents" }
-                ". " a href={ "/p/" (pid) "/feedback" } { "All feedback" }
-            }
-            @if x.total > 0 {
-                table.share-bars aria-label="Feedback per rating" { tbody { @for (r, n) in x.by_rating.iter().rev() {
-                    tr { th scope="row" { (r) " / 5" } td.bar { (crate::board::barcell(*n as f64 / most)) } td.num.muted { (compact(*n)) } }
-                } } }
-            }
-            @if x.texts {
-                @if !x.latest.is_empty() {
-                    (crate::feedback_page::texts(pid, &x.latest, tz))
-                    p.muted.small { "The latest " (x.latest.len()) ". Texts are removed after 90 days; the rating stays." }
-                }
-            } @else {
-                p.muted.small { "Only admins read what users wrote." }
-            }
-        }
-    }
 }
 
 /// Its funnel (#620) and how long its tasks take (#1198), both on the
@@ -400,7 +394,7 @@ fn paths(f: &openlens_featuremap::Feature, x: Option<&openlens_engine::FeaturePa
                 p.muted { "No success event declared, so no path leads to one." }
             } @else if let Some(x) = x {
                 p.muted.small { "The last features users started in the day before reaching it for the first time, last 30 days." }
-                (crate::audience::journey_list(&x.journeys, &|k: &str| k.to_owned()))
+                (crate::flow::journey_list(&x.journeys, &|k: &str| k.to_owned()))
             } @else {
                 p.muted { "The paths are not available right now. Reload the page in a moment." }
             }
@@ -495,9 +489,9 @@ mod tests {
             next: None,
             paths: None,
             task_time: None,
-            feedback: None,
-            health: None,
+            overview: None,
             searches: None,
+            ai: None,
         })
         .into_string();
         assert!(!crate::tests::has_iso_time(&html), "{html}");
@@ -526,9 +520,9 @@ mod tests {
                 next: None,
                 paths: None,
                 task_time: None,
-                feedback: None,
-                health: None,
+                overview: None,
                 searches: None,
+                ai: None,
             })
             .into_string()
         };
@@ -538,12 +532,12 @@ mod tests {
             ("replays", "sessions", "No recording among"),
             ("flags", "flags", "No flag was on"),
             ("releases", "releases", "Not used in the last 90 days"),
-            ("overview", "candidates", "\u{0}"),
+            ("use", "candidates", "\u{0}"),
         ] {
             let mut ctx = openlens_engine::FeatureContext::default();
             let html = render(&ctx, tab);
             assert!(!html.contains("could not be read: it took"), "{html}");
-            assert_eq!(html.contains(nothing), tab != "overview", "{html}");
+            assert_eq!(html.contains(nothing), tab != "use", "{html}");
             ctx.unread = vec![openlens_engine::maphealth::UnreadPart {
                 part,
                 reason: openlens_engine::UnreadReason::TimeLimit,
@@ -556,7 +550,7 @@ mod tests {
             );
             assert!(!html.contains(nothing), "{html}");
         }
-        // Without the health of the map, a flag has no share: said too.
+        // Without the users of the feature, a flag has no share: said too.
         let mut ctx = openlens_engine::FeatureContext {
             flags: vec![openlens_engine::maphealth::FeatureFlag {
                 flag: "beta".into(),
@@ -567,8 +561,14 @@ mod tests {
         };
         let missing = "had each flag on could not be read: it took too long.";
         assert!(!render(&ctx, "flags").contains(missing));
+        // 1 person in 40 of a day, shown as 1: the share is the engine's,
+        // never one made from the people it shows (D-322).
+        ctx.flags[0].users = 1;
+        ctx.flags[0].share = Some(0.025);
+        let flags = render(&ctx, "flags");
+        assert!(flags.contains("2.5% of its users"), "{flags}");
         ctx.unread = vec![openlens_engine::maphealth::UnreadPart {
-            part: "map",
+            part: "users",
             reason: openlens_engine::UnreadReason::TimeLimit,
             error: String::new(),
         }];
@@ -576,7 +576,7 @@ mod tests {
     }
 
     #[test]
-    fn the_overview_holds_its_funnel_and_its_paths_to_success() {
+    fn how_it_is_used_holds_its_funnel_and_its_paths_to_success() {
         // #620: the board's Funnels and Journeys are on each feature's page.
         let p = ProjectInfo {
             id: "p1",
@@ -619,13 +619,13 @@ mod tests {
                 next: None,
                 paths,
                 task_time: Some(None),
-                feedback: None,
-                health: None,
+                overview: None,
                 searches: None,
+                ai: None,
             })
             .into_string()
         };
-        let html = render(&feature, "overview", Some(&paths));
+        let html = render(&feature, "use", Some(&paths));
         let funnel = &html[html.find(r#"id="fun-h""#).unwrap()..];
         let funnel = &funnel[..funnel.find("</section>").unwrap()];
         assert!(
@@ -638,14 +638,16 @@ mod tests {
             journeys.contains("<ul class=\"journeys\">") && journeys.contains(">search<"),
             "{journeys}"
         );
-        // Another tab does not compute them; a failed computation says so.
-        assert!(!render(&feature, "errors", None).contains(r#"id="fun-h""#));
-        assert!(render(&feature, "overview", None).contains("not available right now"));
+        // The other parts do not compute them; a failed computation says so.
+        for tab in ["errors", "overview"] {
+            assert!(!render(&feature, tab, None).contains(r#"id="fun-h""#));
+        }
+        assert!(render(&feature, "use", None).contains("not available right now"));
         // Nothing declared: each block says what to declare.
         feature.steps.clear();
         feature.success = None;
         let empty = openlens_engine::FeaturePaths::default();
-        let html = render(&feature, "overview", Some(&empty));
+        let html = render(&feature, "use", Some(&empty));
         assert!(html.contains("No funnel: it needs 2 to 8 steps"), "{html}");
         assert!(html.contains("No success event declared"), "{html}");
         // What the map says of it (#1080, D-172): its stage unless live,
@@ -667,7 +669,7 @@ mod tests {
     /// #1198: how long its tasks take is beside its funnel, and each of the
     /// two shows without the other.
     #[test]
-    fn the_overview_says_how_long_its_tasks_take() {
+    fn how_it_is_used_says_how_long_its_tasks_take() {
         let p = ProjectInfo {
             id: "p1",
             name: "P",
@@ -688,7 +690,7 @@ mod tests {
                 p: &p,
                 feature: &feature,
                 ctx: &ctx,
-                tab: "overview",
+                tab: "use",
                 filters: &filters,
                 replays: &[],
                 versions: &[],
@@ -696,9 +698,9 @@ mod tests {
                 next: None,
                 paths,
                 task_time,
-                feedback: None,
-                health: None,
+                overview: None,
                 searches: None,
+                ai: None,
             })
             .into_string();
             let card = &html[html.find(r#"id="fun-h""#).unwrap()..];
@@ -723,123 +725,5 @@ mod tests {
         let alone = card(None, Some(Some(&time)));
         assert!(alone.contains("funnel is not available"), "{alone}");
         assert!(alone.contains(&duration(time.median_secs)), "{alone}");
-    }
-
-    #[test]
-    fn the_overview_shows_the_health_and_says_what_is_missing() {
-        // #1062: its missed targets beside the name, then the signals, where people
-        // struggle, its pages and who uses it, in the mockup's order.
-        use openlens_engine::feature_health::{self as fh, Measures};
-        let p = ProjectInfo {
-            id: "p1",
-            name: "P",
-            key: "k",
-        };
-        let feature = openlens_featuremap::Feature {
-            key: "checkout".into(),
-            name: "Checkout".into(),
-            purpose: Some("Pay for the cart".into()),
-            owner: None,
-            serves: vec![],
-            cadence: None,
-            stage: None,
-            says: vec![],
-            targets: Default::default(),
-            entry: openlens_featuremap::Entry::default(),
-            steps: vec![],
-            success: None,
-            area: None,
-            requires: vec![],
-            renamed_from: vec![],
-            events: vec![],
-            server: vec![],
-            paths: vec![],
-        };
-        let m = Measures {
-            use_: fh::Use {
-                users: 34,
-                prev_users: 30,
-                active: 42,
-                prev_active: 42,
-                share: Some(34.0 / 42.0),
-                prev_share: Some(30.0 / 42.0),
-                uses: 300,
-                success: None,
-            },
-            errors: fh::Errors {
-                sessions: 100,
-                with_errors: 33,
-                ..fh::Errors::default()
-            },
-            pages: vec![fh::PageHealth {
-                path: "/checkout/address".into(),
-                p75: Some(2400.0),
-                samples: 50,
-                rating: "needs-improvement",
-                cause: Some(fh::slow_cause(
-                    Some("ttfb"),
-                    Some(("server", Some(1300.0))),
-                    None,
-                )),
-                ..fh::PageHealth::default()
-            }],
-            roles: vec![fh::RoleUse {
-                role: "member".into(),
-                users: 30,
-                active: 34,
-                share: Some(30.0 / 34.0),
-            }],
-            targets: openlens_featuremap::Targets {
-                error_free_sessions: Some(0.99),
-                ..Default::default()
-            },
-            ..Measures::default()
-        };
-        let h = fh::describe("checkout", "Checkout", "production", m);
-        let ctx = openlens_engine::FeatureContext::default();
-        let filters = Filters::default();
-        let render = |tab, health| {
-            feature_page(&FeaturePage {
-                p: &p,
-                feature: &feature,
-                ctx: &ctx,
-                tab,
-                filters: &filters,
-                replays: &[],
-                versions: &[],
-                prev: None,
-                next: None,
-                paths: None,
-                task_time: None,
-                feedback: None,
-                health,
-                searches: None,
-            })
-            .into_string()
-        };
-        let html = render("overview", Some(&h));
-        assert!(html.contains("1 target missed"), "{html}");
-        let at = |s: &str| {
-            html.find(s)
-                .unwrap_or_else(|| panic!("{s} missing: {html}"))
-        };
-        assert!(at("Sessions with errors") < at("Its targets"));
-        assert!(at("Its targets") < at("Where people struggle"));
-        // #1078: the target with its state, from the map's key.
-        assert!(
-            html.contains("Sessions without an error: missed, its target is 99%"),
-            "{html}"
-        );
-        assert!(at("Where people struggle") < at("Its pages"));
-        assert!(at("Its pages") < at("Who uses it"));
-        assert!(at("Who uses it") < at(">Changes<"));
-        assert!(html.contains("the server takes 1.3 s"), "{html}");
-        // The recordings were not read: said, never an empty clean list.
-        assert!(html.contains("Not available right now"), "{html}");
-        // The other tabs keep the purpose and read no health.
-        let errors = render("errors", None);
-        assert!(errors.contains("Pay for the cart") && !errors.contains("1 target missed"));
-        // Health that could not be read says so.
-        assert!(render("overview", None).contains("not available right now"));
     }
 }

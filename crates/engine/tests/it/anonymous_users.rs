@@ -196,7 +196,7 @@ async fn several_days_are_the_average_of_the_days() {
         assert_eq!((b.users.dau, b.users.known), (6, 1), "{from}");
         // Somebody who comes every day: 1 of 1, not 1 of 6.
         assert!((b.users.stickiness - 1.0).abs() < 1e-9, "{:?}", b.users);
-        let d = openlens_engine::digest(q, "p", Some((&m, 1)))
+        let d = openlens_engine::digest(q, "p", Some((&m, 1)), &openlens_engine::Week::default())
             .await
             .unwrap();
         assert_eq!((d.users.now, d.users.before), (6, 6), "{from}");
@@ -286,6 +286,65 @@ async fn a_success_reached_once_in_ten_days_keeps_its_small_rate() {
     assert_eq!(ctx.releases[0].success_rate, Some(0.025), "per release");
 }
 
+/// A setup is done once and the feature after it is used for days: who went
+/// on, and who skipped the setup, are read among the people measured in
+/// detail, over the 30 days (D-340). Somebody anonymous is in neither, and
+/// one day alone would say that everyone skipped it.
+#[tokio::test]
+async fn a_step_done_once_is_not_skipped_by_who_came_back() {
+    let mut evs = Vec::new();
+    for day in 0..6 {
+        let anonymous = id(USER, day * 1_000);
+        let mut today: Vec<Event> = ["set-up", "skipped", anonymous.as_str()]
+            .into_iter()
+            .map(|who| ev(who, "$click", &format!("s-{who}-{day}"), 1, "/write", "{}"))
+            .collect();
+        if day == 5 {
+            for who in ["set-up", "left"] {
+                today.push(ev(who, "$click", &format!("s-{who}"), 2, "/setup", "{}"));
+            }
+        }
+        within_a_second(&mut today, day);
+        for e in &mut today {
+            e.uuid = format!("{}-{day}", e.uuid);
+        }
+        evs.extend(today);
+    }
+    for who in ["set-up", "skipped", "left"] {
+        evs.push(ev(who, "$identify", &format!("s-{who}"), 1, "/", "{}"));
+    }
+    let m = openlens_featuremap::parse(
+        "features:\n  - key: setup\n    name: Setup\n    entry: {routes: ['/setup']}\n  \
+         - key: write\n    name: Write\n    requires: [setup]\n    entry: {routes: ['/write']}\n",
+    );
+    let (m, f) = (m.map.unwrap(), Filters::default());
+    let (dir, _) = store(&evs);
+    let features = openlens_engine::rollups::day_features(Some((&m, 1)));
+    let (rolled, _) = super::churn_rollup::rolled_with(dir.path(), None, &features).await;
+    for (from, dir) in [("events", dir), ("daily tables", rolled)] {
+        let host = host_on(dir, &evs).await;
+        let reads = openlens_query::Reads::default();
+        let q = host.query.noting(&reads);
+        let h = openlens_engine::map_health_in(&q, "p", &m, Some(1), &f)
+            .await
+            .unwrap();
+        // Two such counts in one query hold everybody in memory.
+        let all = reads.take();
+        let uses = all.iter().find(|r| r.sql.contains("sum(events) AS n"));
+        let sql = &uses.unwrap().sql;
+        assert_eq!(sql.matches("count(DISTINCT").count(), 1, "{from}: {sql}");
+        let rung = &h.ladder[0];
+        assert_eq!(
+            (rung.from_users, rung.reached, rung.skipped),
+            (2, 1, 1),
+            "{from}"
+        );
+        let finding = h.findings.iter().find(|x| x.kind == "requires").unwrap();
+        assert!(finding.evidence.starts_with("1 of 2 users"), "{finding:?}");
+        assert!(finding.evidence.contains("share detailed usage"));
+    }
+}
+
 /// Two releases. `v1` had 4 people on each of two days. `v2` had 6 on its
 /// first day, nobody on the next and 1 today, each with the same error.
 fn uneven_days() -> Vec<Event> {
@@ -340,6 +399,15 @@ async fn a_release_and_an_error_are_averaged_over_their_own_days() {
         let r = r.unwrap();
         assert_eq!((r.users, r.all_visitors), (users, users), "{release}");
     }
+    // The change is the one of the averages, 4 then 7/3, and not of the whole
+    // numbers shown: 42% fewer and not 50% (#1277).
+    let change = |release: &str| {
+        let r = list.releases.iter().find(|r| r.release == release);
+        r.unwrap().users_change
+    };
+    assert_eq!(change("v1"), None);
+    let v2 = change("v2").unwrap();
+    assert!((v2 - (7.0 / 3.0 - 4.0) / 4.0).abs() < 1e-9, "{v2}");
 
     let b = board(q, "p", &f, Some((&m, 1))).await.unwrap();
     let v2 = b
@@ -682,6 +750,107 @@ async fn visitors_from_before_the_first_user_are_an_average_too() {
             .unwrap();
         let hit: Vec<_> = errors.iter().map(|e| (e.count, e.users)).collect();
         assert_eq!(hit, [(20, 2)], "{from}");
+    }
+}
+
+/// Ten days with 26 users and 78 visitors, each counted once a day: 2.6 and
+/// 7.8 on an average day.
+fn uneven_visitors() -> Vec<Event> {
+    let came = |came| Kind {
+        came,
+        used: 0,
+        done: 0,
+    };
+    let mut evs = Vec::new();
+    for day in 0..10 {
+        let browsers = day * 1_000;
+        let users = if day < 4 { 2 } else { 3 };
+        let visitors = if day < 2 { 7 } else { 8 };
+        let mut today = in_browsers(USER, came(users), browsers + 500);
+        today.extend(in_browsers(VISITOR, came(visitors), browsers));
+        within_a_second(&mut today, day);
+        for e in &mut today {
+            e.uuid = format!("{}-{day}", e.uuid);
+            e.session_id = e.session_id.as_ref().map(|s| format!("{s}-{day}"));
+        }
+        evs.extend(today);
+    }
+    evs
+}
+
+/// The visitor stage of the lifecycle is the average of the days too, as the
+/// note beside it says, and not the 78 of all the days (#1277, D-341).
+#[tokio::test]
+async fn the_visitors_of_the_lifecycle_are_those_of_an_average_day() {
+    use openlens_engine::lifecycle::{By, lifecycle};
+    let evs = uneven_visitors();
+    let (dir, _) = store(&evs);
+    let (rolled, _) = rolled_copy(dir.path()).await;
+    for (from, dir) in [("events", dir), ("daily tables", rolled)] {
+        let host = host_on(dir, &evs).await;
+        let (m, f) = (map(), Filters::default());
+        for by in [By::None, By::Release] {
+            let l = lifecycle(&host.query, "p", Some((&m, 1)), &f, by)
+                .await
+                .unwrap();
+            let visitors = &l.total.stages[0];
+            assert_eq!((visitors.key, visitors.people), ("visitor", 8), "{from}");
+            let rate = l.total.visitor_rate.unwrap();
+            assert_eq!((rate.available, rate.visitors), (false, 8), "{from}");
+        }
+        // The board says the same: 7.8 visitors, and not the 10.4 people of
+        // an average day less 2.6 users, each rounded first.
+        let b = board(&host.query, "p", &f, Some((&m, 1))).await.unwrap();
+        assert_eq!((b.users.mau, b.users.anonymous), (3, 8), "{from}");
+        let all = openlens_engine::commands::portfolio::Outcomes::of(&b).visitors;
+        assert_eq!(all, 10, "everybody, rounded once too: {from}");
+    }
+}
+
+/// Somebody who came logged out on several days before they made an account
+/// counts on each of them, as in the Visitors block: 10, 10 and 4 days are
+/// 2.4 visitors on an average day, and not 3 people over ten days (D-341).
+#[tokio::test]
+async fn a_visitor_who_made_an_account_counts_on_each_day_they_came() {
+    use openlens_engine::lifecycle::{By, lifecycle};
+    let one = Kind {
+        came: 1,
+        used: 0,
+        done: 0,
+    };
+    let mut evs = Vec::new();
+    for day in 0..10 {
+        let mut today = in_browsers(USER, one, day * 1_000);
+        for (n, days) in [10, 10, 4].into_iter().enumerate() {
+            let (anon, s) = (format!("web-{n}"), format!("s-web-{n}"));
+            if day < days {
+                today.push(ev(&anon, "$pageview", &s, 5, "/", "{}"));
+            }
+            if day == 0 {
+                let link = format!(r#"{{"$anon_distinct_id":"{anon}"}}"#);
+                today.push(ev(&format!("person-{n}"), "$identify", &s, 4, "/", &link));
+            }
+        }
+        within_a_second(&mut today, day);
+        for e in &mut today {
+            e.uuid = format!("{}-{day}", e.uuid);
+            e.session_id = e.session_id.as_ref().map(|s| format!("{s}-{day}"));
+        }
+        evs.extend(today);
+    }
+    let (dir, _) = store(&evs);
+    let (rolled, _) = rolled_copy(dir.path()).await;
+    for (from, dir) in [("events", dir), ("daily tables", rolled)] {
+        let host = host_on(dir, &evs).await;
+        let (m, f) = (map(), Filters::default());
+        let l = lifecycle(&host.query, "p", Some((&m, 1)), &f, By::None)
+            .await
+            .unwrap();
+        let stages: Vec<_> = l.total.stages.iter().map(|s| (s.key, s.people)).collect();
+        assert_eq!(stages[..2], [("visitor", 2), ("account", 3)], "{from}");
+        // The rate is still made from people, each one once.
+        let rate = l.total.visitor_rate.unwrap();
+        assert_eq!((rate.visitors, rate.linked_accounts), (0, 3), "{from}");
     }
 }
 

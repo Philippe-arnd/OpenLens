@@ -53,7 +53,7 @@ fn a_rule_says_itself_in_plain_words() {
     };
     assert_eq!(
         r.words(),
-        "Active users down by more than 50% over 24 h, against the same time a week before"
+        "Active people down by more than 50% over 24 h, against the same time a week before"
     );
     let draft = Rule {
         value: None,
@@ -234,7 +234,7 @@ fn a_target_of_the_map_is_a_rule_someone_can_accept() {
         }
     };
     let all = [
-        ("completion", 0.8, "Task completion of checkout below 80%"),
+        ("completion", 0.8, "Finished on checkout below 80%"),
         (
             "error_free_sessions",
             0.995,
@@ -265,7 +265,7 @@ fn a_sample_under_the_minimum_gives_no_verdict() {
     let got = |value: f64, sample: i64| Got {
         value: Some(value),
         sample,
-        note: None,
+        ..Got::default()
     };
     let c = judge(&r, &got(40.0, 10), None);
     assert_eq!(c.outcome, Outcome::SmallSample);
@@ -311,7 +311,7 @@ fn a_change_is_measured_against_the_period_named() {
     let n = |v: i64| Got {
         value: Some(v as f64),
         sample: v,
-        note: None,
+        ..Got::default()
     };
     assert_eq!(judge(&r, &n(40), Some(&n(200))).outcome, Outcome::Firing);
     assert_eq!(judge(&r, &n(100), Some(&n(200))).outcome, Outcome::Ok);

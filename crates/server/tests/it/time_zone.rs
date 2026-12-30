@@ -186,3 +186,86 @@ async fn a_project_time_zone_is_no_longer_part_of_the_api() {
     let nothing = send("PATCH", "/api/projects/default", "{}").await.unwrap();
     assert_eq!(nothing.status(), StatusCode::BAD_REQUEST);
 }
+
+/// The timeline puts an alert on the reader's own day, as it does a
+/// release: it was on its UTC day for everybody. The API stays in UTC.
+#[tokio::test]
+async fn the_timeline_counts_days_in_the_readers_zone() {
+    let h = harness();
+    let at = (chrono::Utc::now() - chrono::Duration::days(3))
+        .date_naive()
+        .and_hms_opt(23, 30, 0)
+        .unwrap()
+        .and_utc();
+    let meta = &h.state.meta;
+    let id = meta.start_incident("default", "down", at.timestamp(), "HTTP 502");
+    assert!(id.unwrap() > 0);
+    let cookie = login_cookie(&h).await;
+    let day = |z: chrono_tz::Tz| at.with_timezone(&z).format("%Y-%m-%d").to_string();
+    let utc = day(chrono_tz::UTC);
+    let far = day(chrono_tz::Pacific::Kiritimati);
+    for (zone, on, off) in [("UTC", &utc, &far), ("Pacific/Kiritimati", &far, &utc)] {
+        let cookie = format!("{cookie}; tz={zone}");
+        let page = get(&h, "/p/default/timeline", Some(&cookie), false).await;
+        let page = body_text(page).await;
+        assert!(
+            page.contains(&format!("datetime=\"{on}\"")),
+            "{zone}: {page}"
+        );
+        assert!(!page.contains(&format!("datetime=\"{off}\"")), "{zone}");
+    }
+    let uri = "/api/projects/default/timeline";
+    let (s, v) = crate::team::api_as(&h, "GET", uri, "adm_test", "").await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(v["timeline"][0]["day"], utc.as_str(), "{v}");
+}
+
+/// The API lists the releases and the rollback, each entry with what it is
+/// about, its page and its end (#1380).
+#[tokio::test]
+async fn the_timeline_of_the_api_has_the_releases_and_the_rollback() {
+    let h = harness();
+    let now = chrono::Utc::now();
+    let day = |ago: i64| (now - chrono::Duration::days(ago)).format("%Y-%m-%d");
+    // v2 replaces v1 six days ago, and v1 takes over again four days ago.
+    let mut batch = Vec::new();
+    for (ago, release) in [(8, "v1"), (6, "v2"), (5, "v2"), (4, "v1"), (3, "v1")] {
+        for user in 0..3 {
+            batch.push(serde_json::json!({
+                "event": "$pageview", "distinct_id": format!("u{user}"),
+                "timestamp": (now - chrono::Duration::days(ago)).to_rfc3339(),
+                "properties": {"$pathname": "/", "$release": release},
+            }));
+        }
+    }
+    let body = serde_json::json!({"key": h.key, "batch": batch});
+    post(&h, "/capture", body.to_string().into_bytes(), false).await;
+    openlens_server::flush_now(&h.state).unwrap();
+    let meta = &h.state.meta;
+    let started = (now - chrono::Duration::days(2)).timestamp();
+    let id = meta.start_incident("default", "down", started, "HTTP 502");
+    assert!(id.unwrap() > 0);
+
+    let uri = "/api/projects/default/timeline";
+    let (s, v) = crate::team::api_as(&h, "GET", uri, "adm_test", "").await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(v["releases_unread"], false);
+    let all = v["timeline"].as_array().unwrap();
+    let of = |what: &str| -> Vec<&serde_json::Value> {
+        all.iter().filter(|m| m["what"] == what).collect()
+    };
+    let releases = of("release");
+    assert_eq!(releases.len(), 2, "{v}");
+    assert_eq!(releases[0]["text"], "Release v2 first seen");
+    assert_eq!(releases[0]["kind"], "release");
+    assert_eq!(releases[0]["day"], day(6).to_string());
+    assert_eq!(releases[0]["link"], "/p/default/releases#release-v2");
+    let back = of("rollback");
+    assert_eq!(back.len(), 1, "{v}");
+    assert_eq!(back[0]["text"], "Release v2 rolled back to v1");
+    assert_eq!(back[0]["day"], day(4).to_string());
+    let down = of("alert");
+    assert_eq!(down[0]["open"], true, "{v}");
+    assert!(down[0].get("ends").is_none());
+    assert_eq!(down[0]["link"], "/p/default/uptime");
+}

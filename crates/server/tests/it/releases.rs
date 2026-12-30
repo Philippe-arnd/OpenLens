@@ -17,7 +17,7 @@ fn event(uuid: u32, env: &str, build: &str, release: Option<&str>) -> serde_json
     })
 }
 
-async fn capture(h: &Harness, events: Vec<serde_json::Value>) {
+pub(super) async fn capture(h: &Harness, events: Vec<serde_json::Value>) {
     let body = serde_json::json!({ "key": h.key, "batch": events }).to_string();
     let (status, v) = post(h, "/capture", body.into_bytes(), false).await;
     assert_eq!(status, StatusCode::OK, "{v}");
@@ -162,7 +162,7 @@ async fn the_releases_page_and_api_list_releases_with_their_state() {
 }
 
 /// Record what an agent concludes on `release` over MCP (#1144).
-async fn conclude(h: &Harness, release: &str, conclusion: &str, reason: &str) {
+pub(super) async fn conclude(h: &Harness, release: &str, conclusion: &str, reason: &str) {
     let (_, token) = h
         .state
         .meta
@@ -275,11 +275,11 @@ async fn a_release_is_numbers_until_a_finding_concludes_on_it() {
 }
 
 /// A release an agent found regressed (#614, #615, #1145): before the
-/// finding the board says it is not analysed yet, with its numbers; after
-/// it, the kept board shows it at once, and it leads the findings, with
-/// its measures and where to look.
+/// finding, Home and Next actions say it is not analysed yet; after it, it
+/// leads the findings of Next actions at once, with its measures and where
+/// to look.
 #[tokio::test]
-async fn a_release_found_regressed_leads_the_board() {
+async fn a_release_found_regressed_leads_the_findings() {
     let h = harness();
     let ago = |hours: i64| (chrono::Utc::now() - chrono::Duration::hours(hours)).to_rfc3339();
     let mut events = Vec::new();
@@ -294,17 +294,14 @@ async fn a_release_found_regressed_leads_the_board() {
     capture(&h, events).await;
     openlens_server::flush_now(&h.state).unwrap();
     let owner = login_cookie(&h).await;
-    let before = body_text(get(&h, "/p/default", Some(&owner), false).await).await;
-    let strip = &before[before.find(r#"aria-label="Production right now""#).unwrap()..];
-    assert!(strip.contains(r#"<strong class="v">Not analysed yet</strong>"#));
+    // Home counts the measures that stand beside the finding.
+    let home = body_text(get(&h, "/p/default", Some(&owner), false).await).await;
+    assert!(home.contains("Not analysed yet"), "{home}");
+    let before = body_text(get(&h, "/p/default/actions", Some(&owner), false).await).await;
+    assert!(before.contains("Not analysed yet"), "{before}");
     assert!(!before.contains("Release v2: regressed"), "{before}");
     conclude(&h, "v2", "regressed", "A new error on every session.").await;
-    let board = body_text(get(&h, "/p/default", Some(&owner), false).await).await;
-    let strip = &board[board.find(r#"aria-label="Production right now""#).unwrap()..];
-    assert!(
-        strip.contains("Release v2") && strip.contains(r#"<strong class="v">Regressed</strong>"#),
-        "{strip}"
-    );
+    let board = body_text(get(&h, "/p/default/actions", Some(&owner), false).await).await;
     let lead = &board[board.find(r#"class="card lead""#).unwrap()..];
     let lead = &lead[..lead.find("</article>").unwrap()];
     assert!(
@@ -331,12 +328,12 @@ async fn a_release_found_regressed_leads_the_board() {
     assert!(body_text(r).await.contains("Fix the regression of v2"));
 }
 
-/// #594's scenario on the board (#623): release v2 breaks the sign-in
+/// #594's scenario (#623): release v2 breaks the sign-in
 /// route, a key action (5xx 0% → 100%), while the browser sees nothing
 /// new. Once found regressed, the finding names the route in the Backend
 /// group; the Releases page lists it first among the routes.
 #[tokio::test]
-async fn a_release_that_breaks_a_key_route_names_it_on_the_board_and_the_releases_page() {
+async fn a_release_that_breaks_a_key_route_names_it_in_its_finding_and_on_the_releases_page() {
     let h = harness();
     h.state
         .meta
@@ -374,14 +371,8 @@ async fn a_release_that_breaks_a_key_route_names_it_on_the_board_and_the_release
     openlens_server::flush_now(&h.state).unwrap();
     conclude(&h, "v2", "regressed", "Nobody can sign in.").await;
     let owner = login_cookie(&h).await;
-    let board = body_text(get(&h, "/p/default", Some(&owner), false).await).await;
-    let strip = &board[board.find(r#"aria-label="Production right now""#).unwrap()..];
-    let strip = &strip[..strip.find("</section>").unwrap()];
-    assert!(
-        strip.contains("Release v2") && strip.contains(r#"<strong class="v">Regressed</strong>"#),
-        "{strip}"
-    );
-    assert!(strip.contains("Key actions"), "{strip}");
+    let _ = body_text(get(&h, "/p/default", Some(&owner), false).await).await;
+    let board = body_text(get(&h, "/p/default/actions", Some(&owner), false).await).await;
     let lead = &board[board.find(r#"class="card lead""#).unwrap()..];
     let lead = &lead[..lead.find("</article>").unwrap()];
     assert!(lead.contains("Release v2: regressed"), "{lead}");
@@ -390,7 +381,10 @@ async fn a_release_that_breaks_a_key_route_names_it_on_the_board_and_the_release
     assert!(backend.contains(">Key<"), "tagged a key action: {lead}");
 
     let page = body_text(get(&h, "/p/default/releases", Some(&owner), false).await).await;
-    let latest = &page[page.find("ver-h").expect("the newest release")..];
+    // Its line of the list, open: what was concluded, then its layers.
+    let line = r#"id="release-v2""#;
+    let latest = &page[page.find(line).expect("the newest release")..];
+    let latest = &latest[..latest.find(r#"id="release-v1""#).expect("the one before")];
     assert!(
         latest.contains("Backend") && latest.contains("Nobody can sign in."),
         "{latest}"
@@ -453,9 +447,14 @@ async fn the_board_compares_the_newest_release_as_the_releases_list_does() {
 async fn source_maps_apply_to_a_release_named_with_a_slash() {
     const MAP: &str =
         r#"{"version":3,"sources":["src/Pay.tsx"],"names":["pay"],"mappings":"AAAA,UAEIA"}"#;
-    for sent in ["web_1.4.2", "web%2F1.4.2"] {
+    for (sent, bundle) in [
+        ("web_1.4.2", "app.js"),
+        ("web%2F1.4.2", "app.js"),
+        // The file is `[id]-3f9a.js`, the bundle of a dynamic route.
+        ("web_1.4.2", "%5Bid%5D-3f9a.js"),
+    ] {
         let h = harness();
-        let uri = format!("/api/projects/default/sourcemaps/{sent}/app.js");
+        let uri = format!("/api/projects/default/sourcemaps/{sent}/{bundle}");
         let req = Request::put(uri)
             .header("authorization", "Bearer adm_test")
             .body(Body::from(MAP))
@@ -465,15 +464,16 @@ async fn source_maps_apply_to_a_release_named_with_a_slash() {
         let mut error = event(1, "production", "b1", Some("web/1.4.2"));
         error["event"] = "$error".into();
         error["properties"]["$message"] = "x is undefined".into();
+        let at = format!("https://app.example.com/{bundle}:1:14");
         error["properties"]["$stack"] =
-            "TypeError: x is undefined\n    at pay (https://app.example.com/app.js:1:14)".into();
-        error["properties"]["$source"] = "https://app.example.com/app.js:1:14".into();
+            format!("TypeError: x is undefined\n    at pay ({at})").into();
+        error["properties"]["$source"] = at.into();
         capture(&h, vec![error]).await;
         openlens_server::flush_now(&h.state).unwrap();
         let r = get(&h, "/api/projects/default/errors", None, true).await;
         let v: serde_json::Value = serde_json::from_str(&body_text(r).await).unwrap();
         let original = &v["groups"][0]["original"];
-        assert_eq!(original["source"], "src/Pay.tsx", "{sent}: {v}");
+        assert_eq!(original["source"], "src/Pay.tsx", "{sent} {bundle}: {v}");
     }
 }
 

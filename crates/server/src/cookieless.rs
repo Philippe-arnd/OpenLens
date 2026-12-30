@@ -47,17 +47,58 @@ pub(crate) fn random_hex(n: usize) -> String {
     hex::encode(b)
 }
 
-/// Today's salt, made when the day changes (the old one is overwritten).
+/// The salt in `stored`, when it serves on the day `today`: made that day, or
+/// the day after by a request that came at the same time as this one, just
+/// after midnight.
+fn serving(stored: Option<&str>, today: &str) -> Option<String> {
+    let (day, salt) = stored?.split_once(':')?;
+    let next = || {
+        let today: chrono::NaiveDate = today.parse().ok()?;
+        Some(today.succ_opt()?.to_string())
+    };
+    (day == today || next().as_deref() == Some(day)).then(|| salt.to_owned())
+}
+
+/// Today's salt, made once when the day changes (the old one is overwritten,
+/// and [`empty_log`] takes it out of the log).
 pub(crate) fn salt(meta: &Meta, today: &str) -> String {
-    if let Ok(Some(v)) = meta.setting("cookieless_salt")
-        && let Some((day, s)) = v.split_once(':')
-        && day == today
-    {
-        return s.to_owned();
+    const KEY: &str = "cookieless_salt";
+    let stored = meta.setting(KEY).ok().flatten();
+    if let Some(salt) = serving(stored.as_deref(), today) {
+        return salt;
     }
-    let s = random_hex(16);
-    let _ = meta.set_setting("cookieless_salt", &format!("{today}:{s}"));
-    s
+    let mut made = false;
+    let stored = meta.change_setting(KEY, |stored| {
+        made = serving(stored, today).is_none();
+        made.then(|| format!("{today}:{}", random_hex(16)))
+    });
+    if made {
+        // Not here: a request does not wait for the reads under way.
+        meta.mark_log();
+    }
+    let stored = stored.ok().flatten();
+    serving(stored.as_deref(), today).unwrap_or_else(|| random_hex(16))
+}
+
+/// Empty the log of `meta.db` when something in it must go: an old salt, or
+/// someone an erasure could not take out of it. Every minute, until it is
+/// done. Blocking.
+pub(crate) fn empty_log(meta: &Meta) {
+    if meta.log_to_empty().is_none() {
+        return;
+    }
+    let why = match meta.empty_log() {
+        Ok(true) => return,
+        Ok(false) => "a read uses it".to_owned(),
+        Err(err) => err.to_string(),
+    };
+    // One failure is a long read; five in a row are worth a line.
+    if let Some(tries) = meta.log_to_empty()
+        && tries > 0
+        && tries.is_multiple_of(5)
+    {
+        tracing::warn!(tries, why, "the log of meta.db is still not emptied");
+    }
 }
 
 /// The visitor id for this request today.
@@ -487,7 +528,16 @@ mod tests {
         let m = openlens_meta::Meta::in_memory().unwrap();
         let s1 = super::salt(&m, "2026-11-23");
         assert_eq!(s1, super::salt(&m, "2026-11-23"));
+        // Requests that find a new day at the same time share its salt, and one
+        // that came just before midnight does not bring its day back.
+        let at_once: Vec<String> = std::thread::scope(|s| {
+            let one = || super::salt(&m, "2026-11-24");
+            let all: Vec<_> = (0..8).map(|_| s.spawn(one)).collect();
+            all.into_iter().map(|t| t.join().unwrap()).collect()
+        });
         let s2 = super::salt(&m, "2026-11-24");
+        assert!(at_once.iter().all(|s| *s == s2), "{at_once:?} {s2}");
+        assert_eq!(super::salt(&m, "2026-11-23"), s2);
         assert_ne!(s1, s2);
         assert!(
             !m.setting("cookieless_salt")
@@ -497,5 +547,13 @@ mod tests {
                 .contains(&s1),
             "yesterday's salt is gone"
         );
+        // The request only says that the log is to empty; the minute does it.
+        assert_eq!(m.log_to_empty(), Some(0));
+        super::empty_log(&m);
+        assert_eq!(m.log_to_empty(), None);
+        super::salt(&m, "2026-11-24");
+        assert_eq!(m.log_to_empty(), None, "the same salt");
+        // A clock that was wrong and is set back starts again.
+        assert_ne!(super::salt(&m, "2026-11-01"), s2);
     }
 }

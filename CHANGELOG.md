@@ -4,6 +4,211 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 
 ## [Unreleased]
 
+<!-- 0.21 -->
+### Added
+- **What each page now says is also in the API, the CLI and the agent tools** (UI v4, #1294). New since 0.20:
+  - *Home:* `churn.daily`, the churn of each day over 28 days and the 28 before; `movement`, who is new, back or gone; what changed in each feature, with its 95% range; `top_errors`, the three most frequent errors; and `performance`, the share of visits where every page was fast, answered fast and stayed still.
+  - *Errors:* `openlens-cli errors`, the share of the sessions with an error day by day, the browsers, up to three sessions to watch, and whether an error came back since the newest release.
+  - *People:* the list of the people of a period, with a search (`people`); one person over the days you choose; the way from a visit to a habit and the first pages in `acquisition`; the accounts whose amount changed in `recurring_revenue`. An account with fewer than 3 known users is never named.
+  - *Features:* one feature day by day (`feature_trend`), the performance of each of its pages, and the days you choose for the subtraction review.
+  - *Releases and alerts:* how many measures are clearly better and clearly worse in a release, with no verdict; how close each alert rule is to its limit (`gauge`); when the users were told of an incident; and, on the timeline, rollbacks and what each entry is about.
+  - *Behaviour:* the list of recorded sessions with what happened in each (`openlens-cli replays`), every page and not only the 15 most viewed, the fields of a form in their order, the map of one page, how sessions start in the feature flow, and how many events match a filter (`events_summary`).
+  - *Flags, surveys and feedback:* the effect of every flag (`flag_effects`), since when a flag reaches everyone, survey answers counted by mark or choice, and the feedback received since the latest release.
+  - *Settings:* what arrives by kind with its last time, how long before the disk is full, the last alert emails and why one was not sent, and an audit log that says what was set, can be searched and exported.
+- **You can undo a decision on a next action**: an approval until its issue is recorded, a dismissal while it lasts. Only a person can, never an agent.
+- **A proposal of your agent says more**: a question to answer with yes, the amount of work and the value it expects by a date. It can also ask to remove a feature.
+- **What came of each decision** (`action_history`): the value before, the one expected and the one since the release, counted once a day, and how many of the predictions were right.
+- **Goals on churn, on performance and on the active people**, with the value that Home shows. A goal can be changed and stays the same goal (`update_goal`), and one that ended keeps the value of its last day.
+- **The digest by email, for each person who wants it**: *Email me every Monday* on the Digest page, `openlens-cli digest-email on` or `set_digest_email` with your own token. You get one email, with a section for each project you chose.
+- **Any of the last 12 full weeks in the digest**, on its page and with `week` in the API and MCP.
+- **Erase what a project collected, and keep the project**: in *Project settings › Data*, with `openlens-cli erase-data <project>` or in the API. The key, the settings, the feature map and what your team wrote stay. It asks for the project's name and has no undo. Backups made before still hold the data.
+- **Answer a request about one person from *Project settings › Data***: type their email or their id to take out what OpenLens has on them, or to erase it.
+- **Change after how many days without activity somebody has left**, without pushing the feature map: in *Project settings › General*, with `openlens-cli features churn-window` or `set_churn_window`. Write the same value in your file, or its next push puts the old one back.
+- **A share link can have a note**, such as "For the board".
+- **Ask reads a measure day by day, a page and the counts of the feedback.** It never reads what a user wrote. When feedback themes are on, an admin who asks also gets their names and sizes.
+- **The handbook copies as text for your agent, and prints** with every line open.
+- **Route labels from your own OpenTelemetry** (#1277, D-355): the attribute `openlens.label` on `http.server.request.duration` splits a route's numbers, as `express({ label })` does in the Node SDK, with the same rule for what a label may be. The Python, Go, Ruby and PHP SDKs send no route stats, so this is the way to a label there, where the instrumentation lets an app add an attribute (see `sdk/SERVER.md`).
+
+### Changed
+- **A new interface** (UI v4, #1294). Every page starts with its main number or its main question, lists read the same way, and the detail opens in place.
+  - **Home** (it was the Focus board) opens with four measures: active people, churn, sessions with errors and performance. Pick one to see its chart day by day, against the 28 days before and your goal, and what explains it. Below: the features people use most, how many decisions wait and the last analysis.
+  - **One meaning for each colour**: green for better than the goal, orange for too close to call, red for worse or an error, magenta for lost, blue for how many use. A number takes the colour of a goal only when it has one.
+  - **The menu has a new order**: Home, Next actions, Ask, Releases, Live, Quality, Behaviour, People and Product, then the settings. Next actions shows how many decisions wait. The name of the project opens your other projects.
+  - **Search (Ctrl K, or ⌘K)** has the pages under *Go to* and the actions under *Do*, and still finds a page by its old name.
+  - **A shorter filter bar**: the environment, the period and one *Filters* button. Each filter in use is a word that you click to remove.
+- **Next actions shows one decision at a time**, as a card: the question, a curve, the facts, what your agent proposes. *Dismiss* asks why in one tap. Each recommendation has its own page, and the *History* tab has every decision by month.
+- **Goals** has one line per goal: its value, its range, the target and how it stands. One dialog sets or changes a goal, and the measures without a goal have a suggested target.
+- **Errors** starts with the share of the sessions that met an error, day by day. Then the errors that still happen, and apart those not seen since the newest release. A line opens on the browsers, sessions to watch and a text for your coding agent. The failed requests are together at the end.
+- **People**
+  - *Audience* is about the people who use the app: who came, who left, how often, and the people themselves with a search. *All visitors* (map, devices, languages) and *Accounts* have a page of their own.
+  - *Retention* answers three questions: how long people stay, whether they come back, and how often they use each feature.
+  - *Churn* shows who left day after day, when they leave, what differs from those who stayed, and who goes quiet. It no longer waits for its longest numbers: they are counted once a day, and each card says up to which day.
+  - *Acquisition* goes from a visit to a habit, then lists where people come from. *See every step* opens the whole lifecycle.
+  - *Revenue* starts with the month and the accounts that moved. Its tab shows once the project has had a payment in production; the address and Search always lead to it.
+- **Features** lists each feature with the share of people who use it, how many finish and how much its code changed. The page of a feature starts with four numbers and has no tabs: *More about* leads to the rest. The feature map is behind the button *Map*.
+- **Releases** compares the live release with the one before: what is clearly better, what is clearly worse, and the rest in one click. You can compare any two. A release that a newer one took over is called *Replaced*. The deploy hook is in *Project settings › Install*.
+- **Live** starts with how many people are here now, then three checks: the app answers, the errors, the alerts. **Uptime** first says whether the app is up and how much time down your goal still allows. **Timeline** shows the active people of each day, then everything that happened, up to 90 days back.
+- **Alert rules** has one line per rule, with the value now and its limit. The suggested rules show without asking, and a rule opens in a dialog that you can check on the last 28 days. What OpenLens may do by itself (the standing orders) is at the end of this page; it was on Next actions.
+- **Events** starts with how many events the filters keep and a bar for each day, then the lines. **The page of a person** starts with their last 28 days, then what they use and their latest session; an admin finds *Take out the data* and *Forget this person* beside the title. Both pages read today too.
+- **Routes, Replays, Pages, Forms, Flags, Surveys and Feedback** are lists that open in place. Replays draws each session with what happened in it. Forms names the field where most people stop. Flags and Surveys have their switch on the line. Feedback starts with what comes back.
+- **The heatmap** has three views on a sketch of the page: *Clicks*, *Without effect* (it was *Rage clicks*) and *How far*. **Feature flow** draws three steps, with the way to a first success. **Handbook** has a line per feature.
+- **Ask** shows the curve behind an answer, where each number comes from and what the numbers do not prove. A change it proposes is said in words, and *No thanks* removes it.
+- **Project settings and Administration** are lines that you edit one at a time, so saving one setting never touches another. *Install* says first what arrives. *Alerts* says where alerts go and whether the last message worked. *Environments* sorts an address in one click. API tokens say in words what they may do and when they were last used.
+- **Administration: *Status page*** has one switch for each project. ***Storage*** says the backups, the space and the copy on S3, and moving old days to S3 now asks to type a word, because S3 becomes their only copy. ***Audit log*** reads as sentences, by day, with a search. ***About*** says since when the server runs.
+- **The Monday email looks like the Digest page**, beside the plain text. It holds no image, no address outside your server and no text of a user.
+- **The default period is the last 28 whole days**, the last one yesterday, on Home and on Errors, and in the API and the agent tools too (D-373). Today is given apart. It was the last 7 days on Home and the last 30 days on Errors. `window=rolling` on `board` and `window=fixed` on `errors` give the old ones. A shared Home reads the same 28 days; it read the last 7 and 30.
+- **Simpler names**: *Focus board* is *Home*, *Churn rate* is *Churn*, *Task completion* is *Finished*, *Active users* is *Active people*. The digest, the alerts and the goals use them too. Addresses, API fields, commands, saved goals and rules do not change. An objective closed before 0.21 keeps the name it had then, and its percentage.
+- **The weekly digest covers a calendar week**, Monday to Sunday in UTC, against the week before, and no longer the last 7 days. It opens with a story of three sentences at most, and says which changes are clear. An admin sees up to two texts of the week, on the page only.
+- **For scripts and agents that read the API:**
+  - on `board`, `completed_users` of a feature counts only people who used it, so it is never more than its `users`;
+  - in the feature flow, a session that used more than 5 features ends in `goes on`, where it said `exit`;
+  - the feature flow reads the period of the board, 30 days at most;
+  - the environments cover 28 days, not 30; `use_shape` gives 12 weeks, not 8, for an app read by the week; the map of a page covers 28 whole days, not 30 days;
+  - `latest_text` of a survey has only what people wrote, and no longer repeats the choices; these texts are also in `feedback`, with the source `survey`, and change no rating;
+  - `first_seen` of an error looks back 90 days, in every role and release;
+  - the pages of a feature come the slowest first, and no longer by use;
+  - the timeline has every release of the last 90 days, 100 at most;
+  - `alerts.set` changes only the fields it is given, in one step, and answers all of them: two changes made at the same time both hold;
+  - `churn` has `followed_days`, the longest time that somebody was followed (89 days at most): `survival` stops there, where it went to 90 days, and the share of a role after 30 days is null when nobody with it was followed that long;
+  - `recurring_revenue` still gives the amounts when the events cannot be read, and says what is missing.
+- **On a large app, Goals, Next actions and the digest open faster** (#1317): they share one read of the last 16 weeks, kept for up to an hour in proportion to what it cost ([D-266](docs/decisions/D-266.md)).
+- **The feature map is at `/p/{project}/map`.** `/p/{project}/features` is the list of the features.
+- **After a person is erased, the pages of a large app are fast again sooner** (#1277, D-349): the daily tables that the pages read are made again first, for all the days of that person, and those that only SQL queries read come after them.
+- **The *Flags* tab of a feature reads the users of that feature alone** (#1277), no longer the health of the whole map. When they cannot be counted, the flags still show, and the tab says that their share is missing.
+- **A board reads the same days once** (#1277): the people of the month, the known users and the visitors come from one read, and so do the new accounts and those from before. The revenue looks for a payment first, and counts the active people, from the daily tables, only when there is one. No number changes.
+- **The live numbers of a large app are less old** (#1277, D-360): a board no longer rests longer because it also counted the numbers kept for the next ones.
+- **The weekly test of a small server says how long the disk made it wait** (#1277): the time the server waited, the slow writes it logged, and how long the machine takes to sync one small write.
+- **Addresses are kept down to their host and their path** (D-365). In a recording, an address keeps after `#` only one short word, such as the name of an icon, or the time of a video. In an error, this now covers any address with a scheme (`wss://`, `webpack://`) and a path that goes on with a named value (`/users?mail=…`). Errors stored before stay in the same group as the new ones. A ticket made on an error whose message holds such an address may have to be made again.
+- The email about a failed backup goes to the admins of every project, who can see the backups page. An admin limited to some projects no longer gets it.
+- A flush with a lot of text for one day writes it in several files of 256 MiB of text at most, which compaction then puts together.
+- An HTTP/2 connection with no request in progress for 10 seconds is asked to end, as an HTTP/1 one already is. A client opens another one by itself. One whose client reads nothing of its answers for 5 minutes is closed.
+- An SQL query is refused when it reads more than 300 tables once each `WITH` part is counted as many times as it is read, when a column, or all its conditions together, are made of more than 100,000 others from one inner query to the next, when its `SELECT`s have more than 100 `*`, or when more than 10 calls such as `CAST`, `FLOOR` or `EXTRACT` are in one another. The answer says which (D-366).
+- **An admin can unlink a member from single sign-on** without removing them: *Unlink single sign-on* on the member's page, `openlens-cli users unlink <id>`, or `PATCH /api/users/{id}` with `unlink_sign_in: true`. Their sessions end, and the next single sign-on with their email links the account it comes from.
+- Erasing a person also takes their id out of the accounts and the rules of the flags, and a flag that was only for them stays for nobody when it is switched on again (D-367).
+- **Closing a day takes much less memory on a large app** (#1277). Each night the server makes the daily tables of the day that is over. The count of sessions per person held a set for each row of its table: 700 MB for a day of 750,000 events, too much for a server of 1 GB. The numbers are the same.
+- What is deleted from `meta.db` is overwritten, and an erasure empties its log (D-368).
+- The first start of 0.21 takes longer: after the copy in `backups/upgrade/`, it writes `meta.db` again, once, without what was deleted from it before (D-370). It needs free space for twice the size of that file; without it, the server starts all the same, says so in its log and tries again at the next start.
+- In the cookieless mode, a visitor has one id from the first second of a UTC day.
+- The limit of 5 people in Ask counts the people with a daily id as many as on an average day of the group (D-369). A group with few of them a day is left out: ask about a shorter time or a wider group.
+
+### Fixed
+- **Taking the last project away from a person takes it away.** With no box ticked on their page in Administration → Team, they see no project; *Every project* is a box of its own.
+- **Uptime: *Up since*** gives the end of the last outage. It gave the start of an open alert.
+- **The goals still show when the objectives cannot be read.**
+- **After a start, Home is computed before the reasons people left** (#1317), which read 90 days of events beside it.
+- **A page that has a board computed beside it leaves a query slot to the other pages** (#1317), whatever its filters.
+- ***Last 7 days* on the *Events* page reads the last 7 whole days** (#1294). The list and its count covered 28 days.
+- **A slow *Audience* or *Lifecycle* page still says whom it counts** (#1294), in an app that measures people anonymously. Past half a second, it named them as in any other app.
+- **The days and the account of every person listed under *Going quiet*** (#1294). They were missing from the 51st on.
+- **The best release of a measure on *Goals*, and what moved a goal, name the right release** (#1294) when two came on the same day, or when one came near midnight.
+- **Pages say what could not be read** (#1294): the goal on *Churn*, whether your app sends accounts, and on *Releases* the notes and the delivery. They were left out without a word.
+- **Replays by activity say that only the 200 latest recordings are in the list** (#1294), and *Pages* says that its Web Vitals are those of the last 7 days.
+- **The errors named on Home read the days of the period once** (#1313), instead of 90 days three times.
+- **Home counts the requests of the server without reading their times** (#1317), which it does not show: a board computed again is about a quarter shorter on a large app.
+- **The *Releases* page shows at once and says that it compares the releases** (#1368), instead of leaving the previous page for several seconds on a large app.
+- **A person's page no longer says that they stopped using a feature at a release** when they used it again after the period shown (#1404).
+- **The Web Vitals behind an answer of Ask link to the *Pages* page**, which shows them (#1317).
+- **The digest, the project list, the setup and the sign-in link say *Struggle* and *Home*, like the pages** (#1294).
+- **The dialog of a paused alert rule says that saving the rule starts it again** (#1378).
+- **The replays of one environment show when a project records many sessions with long ids** (#1062). The page said that the recordings could not be read.
+- **The *Uptime* page no longer loads again over what an admin is typing** (#1373), nor over an open dialog.
+- **A form that is refused keeps what was typed** (#1294): the one of an objective, the prediction on a next action, and the goals when the numbers cannot be read. Each error is on its field.
+- **People › Retention says nothing of days that nobody has lived yet** (#1294): the curve stops at the longest time that somebody was followed, and a number after it reads *Not known yet*. An app of 20 days had a share after 30, 60 and 90 days.
+- **A session that meets the same error before and after midnight counts once in the days of that error** (#1313), as it does in the curve of all the errors.
+- **A goal page loaded again after a refused change shows the goals** (#1294), and no longer an error.
+- **The comparison of the performance on Home is no longer left out for a day that is not in it** (#1317), when the period before ends at midnight.
+- **An App maintainer sees the forms of *Environments***, which they may use.
+- **The update check says when it last worked**, and a check that fails no longer hides an update already known.
+- **Another AI server no longer keeps the fast model of the one before.**
+- **The text of the red buttons is easy to read in dark mode.**
+- **The adoption ladder of an app that measures people anonymously** (#1277, D-340) follows the people measured in detail over 30 days. It compared features within one day, so a step done once, such as a setup, looked skipped. The numbers of the ladder change once: they are now people, and only those who chose to share detailed usage. The `requires` finding of map health does the same, and both say so.
+- **Who a follow-up question asks** (#1277): someone who finished a feature in a session, then used it again the same day outside any session, counts as having left it unfinished on the days that are over too.
+- **The days that count for nobody in People › Usage are named** (#1277). An old version rolled some days up without the time people were active. Once their events are gone, these days are in no number of the rhythm or of the shape of use. The page now says how many there are, and `rhythm` and `use_shape` list them in `uncounted_days`.
+- **A small environment keeps its releases when there are too many to read** (#1277, D-343). Above 10,000 releases and days, each day kept the 100 releases with the most people, so staging could lose its states and shares. Half of these places now go to every environment in turn. The *Releases* page says when this happens, and the API and the agent tool give `kept_per_day`.
+- **The change of users on the *Releases* page, in an app that measures people anonymously** (#1277), is made from the averages before they are rounded: 4 users a day then 2.3 are 42% fewer, not 50%. The API gives it: `users_change`.
+- **The release after a rollback** (#1277, D-342) has the right commit range when the deploy step records the release it went back to: the range starts there, not at the release that was taken back.
+- **The visitors of the *Lifecycle* block, in an app that measures people anonymously** (#1277, D-341), are those of an average day, as the note of the board says. They were the sum of the days, so the number falls once. The visitor → account rate is still made from every visitor of the period, and the block says so.
+- **The anonymous visitors of the board, in an app that measures people anonymously** (#1277), are rounded once. The number was one rounded average less another, so it could be one visitor away.
+- ***Uses (7 d)* on the *Features* page** (#1277) counts the last 7 times 24 hours, as the board does. It took the whole of the first day too, so up to 8 days: the number falls once. The users beside it and the hits of each success event follow the same days.
+- **The number of stored events no longer drops for a moment while files are merged** (#1277): the board counts again when a file it was about to read has just been merged with others.
+- **Events that came late still reach the daily numbers after a backup is put back** (#1277, D-345): each daily table now says when it was computed, where OpenLens looked at the dates of the files, which a restore renews. Tables made by an older version are read as before until they are made again.
+- **Erasing a person no longer loses the counts of a day that has just passed 400 days** (#1277, D-346), nor those of a day whose events are on S3 but for one that came late. The day keeps its daily numbers, without the rows of that person.
+- **A backup that does not fit on its volume is refused before it starts** (#1277), with the space it needs and the space that is left. It used to fill the volume first, and the server then refused events. This holds for `openlens backup`, the scheduled backups and the copy made before an upgrade.
+- **Deleting a project no longer deletes the files of another server in a bucket that is set later** (#1277, D-347). What is left to delete on S3 now names the destination that has the files. When that destination is not set any more, nothing is deleted and the log says where the files are.
+- **No day of events leaves the disk for a bucket that archives it** (#1277, D-348). With the cold tier on, a lifecycle rule that moves the events to Glacier or Deep Archive in under 400 days now stops the tier, and the Storage page says why: an archived day could be neither erased, exported nor brought back. A rule for another folder, such as `backups/`, does not.
+- **The export of a person no longer fails when S3 does not answer and every day is on the disk** (#1277): with the cold tier off, no day marked as moved and no gap in the days, it goes on from the disk, and its `note` says that S3 was not read. In any other case it is still refused.
+- **The export of a person has the feature flags of each event** (#1277). They are stored with the event and were left out.
+- **A flag rule whose value holds a comma stays the same when the flag is edited** (#1277, D-350). Saving the flag's page turned `Acme, Inc` into two values. Such values are now written as a list after a colon: `account in: ["Acme, Inc"]`, in the page, in `--rule` and in `set_flag`. Rules written before keep their meaning. The boxes of roles and accounts, and the choices of a survey, had the same fault and take a list too: `["Acme, Inc"]`.
+- **Two people who change the same flag no longer undo each other's change** (#1277, D-351). Each flag has a `mark`, and a change sends it back as `seen`: when the flag changed since, nothing is saved, and the dashboard, the API, `openlens-cli flags set --seen` and the agent tools say so. A caller that sends no `seen` works as before.
+- **A flag change that Ask proposed is refused when the flag changed since** (#1277, D-351). Confirming it wrote back what the assistant had read. It also changes only what it proposed: the rollout, the switch, or both.
+- **Ask offers every change that one answer proposes** (#1277). When it proposed two, only the last one could be confirmed.
+- **The audit log says when it cannot be read** (#1277). The page and `GET /api/audit` answer 503 instead of an empty log.
+- **Surveys that cannot be read say so** (#1277). The page and the API answered an empty list, and a survey could then be saved over the one that was there. When only the answers cannot be read, the page says it, and the API gives `results_unread` instead of an empty `results`. The *Churn* page says it for the exit survey, where it said that there was none. It also names an exit survey that nobody answered yet, instead of saying that there is none.
+- **The feedback themes say when they cannot be read** (#1277). The page showed them as off, with a button to turn them on, and the daily pass could take them for none and group every text again. The API and the `feedback` tool give `themes_unread`.
+- **Availability targets that cannot be read no longer drop an alert** (#1277). The upgrade from the alerts of before the rules (D-204) keeps the draft of the error budget, and the proposed rules hold it too and say that nothing watches the targets now.
+- **Approving a next action no longer says "Can't approve it" when it was approved** (#1277). When the product memory or the expected result cannot be kept, the page says that the decision is saved and what was not kept. Asking for more and dismissing do the same.
+- **A goal is refused when the limit of its guardrail is not a number** (#1277). `1,5` was taken for no limit, so the goal watched the suggested one without a word. An empty limit is still the suggested one.
+- **Source maps of dynamic routes** (#1277): a bundle whose file name has brackets, parentheses or a `$`, such as `[id]-3f9a.js`, is taken, and its errors show the original file and line, also when the stack writes the name as `%5Bid%5D-3f9a.js`.
+- **`openlens-cli flows --from`** (#1277) sends the feature as it was typed. It dropped `&`, `#` and spaces, so it asked for another feature.
+- **`openlens-cli import --format csv`** (#1277) reads a file that starts with a byte order mark and quotes its first header. Every row was refused when that column was one of the event, the user or the time. When it was another one, its property had quotes in its name: such a file, imported again, counts its events again under the right name.
+- **Python SDK** (#1277): an app's own subclass of `ProxyHandler`, in the opener that it installed, is used as it is. The SDK put the plain one in its place, without what the app had added.
+- **Browser SDK** (#1277): with two tabs in the detailed mode, a logout in one just before it turns anonymous is a logout in the other too. The other tab still counted as somebody signed in, and going back to the detailed mode there found the person again.
+- The agent tool `set_flag` says what its `accounts` do: the flag is always on for them, and nobody else is kept out. To reach one account only, use a rule.
+- **An alert on a feature no longer ends when the feature map cannot be read for a moment** (#1277). The rule took it for a feature that had left the map, said that all was well, then alerted again at the next check.
+- **Changing a rule after its pause ended no longer announces its alert twice** (#1277). Making it urgent, or changing how long it waits, closed the open incident without a word, and the next check opened it again.
+- **The cost of the features says when the releases cannot be read** (#1277). It said that no release was recorded, or counted fewer changed files than there were.
+- **A proposed rule on a feature's target says when the last 7 days could not be read** (#1277), and no longer that nothing was measured.
+- **How often a rule on a job would have fired** (#1277) is counted as the alerts are: several slow runs in a row are one, and the rule's hours, its wait and its minimum of runs count.
+- **An alert rule on any route or any host no longer misses the worst one of an app that has thousands** (#1277). What one read could not hold was left out, those with the fewest requests first. Each rule now reads its own window, and one that is still too wide says that it was not read.
+- **The proposed alert rules say when some may be missing** (#1277): a rule whose history could not be read was left out without a word. The page says it, and `complete` is false in the API.
+- **An account that could not be read no longer passes for one that nobody uses** (#1277). In an app with more than 10,000 accounts, those left out of the read showed no active user and came first in the order of the last activity. The page and the API (`unread`) now say how many they are, and a survey for the accounts at risk leaves them out. They also say when how people feel could not be read (`mood_unread`).
+- **Where the time of a slow first byte goes** (#1277) is read from the latest 5,000 slow measurements when there are more. Any 5,000 were taken, so the answer could change from one read to the next.
+- **The cost of the features counts the releases that are out** (#1277). One whose deploy failed counted too, and its changes counted again with the next release.
+- **The people of a feedback theme are compared with the feature's users** (#1277), counted as everywhere. The visitors who never signed in were among them, in an app that says who its people are.
+- **A note or a replay comment sent to a project that does not exist is refused** (#1277). The API answered that it was made, and nobody could see it. Reading them answers 404 too, not an empty list.
+- **The timeline and the marks of the board's chart are on the days of your own time zone** (#1277, D-137). A flag change, an alert or a feature map push made near midnight UTC was a day early or late, or was missing from the chart. The API still gives UTC days.
+- **A link to the old name of a feature keeps its tab and its filters** (#1277). It opened the *Overview* tab of production, whatever the link asked.
+- **A feature map that cannot be read says so** (#1277). The page looked like a project without a map and offered to write one, the page of a feature said that there was no such feature, and the API said to push a map. They answer 503 now. A version that does not exist answers 404, not an empty map.
+- **A timeline that cannot be read says so** (#1277). The page said that nothing was on it yet, and the API gave an empty list. They answer 503 now.
+- **A note or a replay comment that could not be deleted says so** (#1277), when the store failed. The page said that it was somebody else's.
+- **A goal is refused when its number of releases is not a whole number** (#1277). It was left out, and the goal took the date without a word.
+- **The *Live* page keeps the time zone of its address when it refreshes** (#1277): with `tz=`, the times moved back to the zone of the browser after 10 seconds.
+- **The *Jobs* card of the *Uptime* page says when the jobs cannot be read** (#1277). It said that no job had checked in, and showed the switch that counts them in availability as off, so that saving it turned it off.
+- **The *Pages* page says when the Web Vitals cannot be read** (#1277). It said that there were no measurements yet.
+- ***Watch one*, on *People › Churn*, keeps the filters of the page** (#1277). From staging it opened a session of production, or said that none was recorded. It also says when the sessions or the recordings cannot be read.
+- **A slow page has its filters from the start** (#1277, D-371): the board, *Errors*, *Audience*, *Feature flow* and *Retention* show the environment and the other filters while they are computed. When one took more than half a second, it had no filters at all, even once it was there.
+- **The heatmap follows the filters of the page it is opened from** (#1277). From *Pages* on staging, it showed the clicks of production without saying so. The page, the map over a recording and their links now keep the filters, say which environment they show, and the page has the filter bar.
+- **The timeline says when the releases are missing from it** (#1277), because they could not be read. They were left out without a word.
+- **The *Errors* page names what it could not read** (#1277): the failed requests, the server routes or the dependencies. They disappeared from the page.
+- **The deploy hook URL is not rotated when OpenLens cannot tell whether there is one** (#1277). It could be, without the word to type.
+- **A new alert rule is refused when the rules cannot be read** (#1277), as its short name may be another rule's. And undoing a change that OpenLens cannot read is refused: it undid the latest one.
+- ***Get started* of an App maintainer or a viewer says when their projects cannot be read** (#1277). They were left out, or the page said that none was shared.
+- **A text in a CSV export stays a text in a spreadsheet** (#1277), in more cases.
+- **The labels of a curve's axis on the board** (#1277) are the values of its lines. A share that goes up to 10% showed 0, 2, 5, 8 and 10% for lines at 0, 2.5, 5, 7.5 and 10%.
+- **A certificate that expires is no longer called a regression** (#1277) on the Uptime page and on the board. On the timeline, neither are an error budget, a job and the check of an environment.
+- **The date of a comment on a recording** (#1277) is in your time zone, with its time. It was the day in UTC.
+- **The times of your questions to Ask** (#1277) are in your time zone. They were in UTC, without a word.
+- **The links of the *Replays* list** (#1277), to the recordings of one person and back to everyone, keep its order and its shortest active time.
+- **The click map over a recorded page** (#1277) no longer shows the controls of the player, and the keys scroll the page again. Space and the arrows played the recording under the map.
+- **The recording player with a screen reader or the keyboard** (#1277): the position is read as a time, not as milliseconds, the frame of the recorded page has a name, and Tab no longer goes through the links and fields of that page.
+- **A recording that cannot be played says so** (#1277). A failed read or a broken recording left *Loading the recording…* for ever, and events or clicks that could not be read were left out without a word.
+- **A recording too large to be played whole says that it is its beginning** (#1277). It ended early without a word.
+- **Recordings that cannot be read say so** (#1277), on the page of a recording and behind *Watch one* on the Churn page. Both said that nothing was recorded.
+- **A recording older than the latest 200 opens again** (#1277). The list of one person, the errors and the events link to it, and its page said that there was no recording. The *Replays* tab of a feature, the click map over the page and *Watch one* find these recordings too.
+- **An availability no longer reads 100% when there was down time** (#1277, D-372): it reads 99.99% instead, and never 0% when there was some up time. This goes for the Uptime page, the public status page and its badge, and the *budget spent* alert
+- **The letter keys of the replay player work only when the focus is in it** (#1277): J, K, L, Z, + and − no longer act when they are typed or spoken elsewhere on the page. Click in the player first; the help line says so. Space and the arrows work as before
+- **The times beside a recording are those of its player** (#1277): *What happened* and the comments now leave out idle time, as the seek bar does. Links to a moment, old ones too, still open at the same place
+- **Past objectives write their shares in percent** (#1277): `25% (target 50%)`, no longer `0.250 (target 0.500)`
+- **Comments of a recording that cannot be read say so** (#1277), no longer *None yet*
+- **The Events page keeps the period of the link that opened it** (#1277): *Apply* no longer changes 14 days into 24 hours
+- **A share link says when it expires, to the minute, in the reader's time zone** (#1277), no longer a day in UTC
+
+### Removed
+- **The Tickets page and its menu entry.** Its address leads to the *History* of Next actions, each ticket is on the page of its recommendation, and the GitHub connection is in *Project settings › Install*. The commands, the API, the CLI and the agent tools for tickets do not change.
+- **The line at the bottom of every page.** It comes back only when an update is available.
+
+<!-- 0.21 end -->
+
 ### Added
 - **An app can measure people anonymously, and in detail only those who choose it** (#1233, D-295, D-296): `mode: "anonymous"` in `init`, `data-mode="anonymous"` on the script tag, or `openlens.setMode("anonymous")` at any time, without a reload, and back with `"detailed"`.
   - In the anonymous mode the browser keeps nothing, no session is recorded, and `identify` sends no id and no trait: only that somebody is signed in. What an older version kept in the browser is removed.
@@ -653,6 +858,9 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 - **A connection that sends no request within 10 seconds is closed**, as one that does not finish its headers. The time an answer takes has no part in it.
 
 ### Security
+- **The errors already stored lose the query strings they quote** (D-335), as those captured since 0.20.0: in the web addresses of the message, the source and the stack, on the disk and on S3. It is done once, by itself, after the update, and **cannot be undone**. The first pass after the update takes longer. The lines and columns of a stack frame stay, and errors are grouped as before.
+- **The comments pinned to a recording are deleted with it** (D-334), 30 days after its last chunk. Those of the recordings that expired before the update go with the first pass, and this **cannot be undone**.
+- **A shared board or digest gives a ticket without its title** (D-333): its number under *In flight*, and *A ticket* in the findings. What the people who sign in see does not change.
 - **Every server SDK reads the subscription token as it reads the erase token**: without the spaces or the line break around it, and a token that no HTTP header can carry is refused before anything is sent. The message says which option is wrong, never its value. In the Node and Go SDKs, the client object no longer holds the token where printing it shows it: `client.token` is gone from Node.
 - **An erasure reads the person's id as an event does**, without the spaces around it, and a recording is kept under that same id. A recording whose id is empty or over 200 bytes is refused, as such an event already was.
 - **The request log writes the pages and the API calls about one person as `/people/<person>`.**

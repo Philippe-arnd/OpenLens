@@ -14,7 +14,6 @@ use axum::routing::get;
 use axum::{Json, Router};
 use openlens_engine::commands::feedback::{List, ListInput, Record, RecordInput};
 use openlens_engine::commands::{Caller, Command, Error};
-use openlens_engine::feedback::FeedbackReport;
 use serde::Deserialize;
 
 use crate::web::html_page;
@@ -38,9 +37,15 @@ pub(crate) struct FeedbackQuery {
     /// Texts listed (1 to 200, default 20).
     #[serde(default)]
     limit: Option<usize>,
+    /// One theme of the feature, by its id.
+    #[serde(default)]
+    theme: Option<String>,
+    /// `next` of the answer before.
+    #[serde(default)]
+    cursor: Option<String>,
 }
 
-/// `GET /api/projects/{id}/feedback[?feature=][&days=][&env=][&limit=]`
+/// `GET /api/projects/{id}/feedback[?feature=][&days=][&env=][&limit=][&theme=][&cursor=]`
 /// (bearer): `feedback.list`, texts included.
 pub(crate) async fn api(
     State(state): State<AppState>,
@@ -57,6 +62,8 @@ pub(crate) async fn api(
         days: q.days,
         environment: q.env,
         limit: q.limit,
+        theme: q.theme,
+        cursor: q.cursor,
     };
     let caller = Caller {
         detail: true,
@@ -95,9 +102,10 @@ pub(crate) async fn record(
     }
 }
 
-/// `GET /p/{id}/feedback[?days=][&env=]`: every feedback and every text
-/// after *Not great*, grouped by feature and by rating (#1126); the texts,
-/// the themes and their switch (#1127) when the request is an admin's.
+/// `GET /p/{id}/feedback[?env=][&days=][&feature=][&theme=][&cursor=]`: what
+/// was written, by theme or by feature, then the latest texts (#1401); the
+/// texts, the themes and their switch (#1127) when the request is an admin's.
+/// With a `feature`, or one of its themes, only its texts.
 pub(crate) async fn page(
     _: crate::access::Signed,
     State(state): State<AppState>,
@@ -116,58 +124,55 @@ pub(crate) async fn page(
         name: &p.name,
         key: &p.api_key,
     };
+    let older = q.cursor.is_some();
     let input = ListInput {
         project: p.id.clone(),
-        feature: None,
+        feature: q.feature,
         days: q.days,
         environment: q.env,
-        limit: None,
+        limit: q.limit,
+        theme: q.theme,
+        cursor: q.cursor,
     };
     let caller = crate::commands::caller(&state, &headers);
-    let (read, map) = futures::join!(
+    // How people feel is a number of Home (#1317), over its period.
+    let mut f = openlens_engine::Filters {
+        tz: auth::tz_for(&state, &headers),
+        ..openlens_engine::Filters::default()
+    };
+    if let Some(env) = &input.environment {
+        f.environment.clone_from(env);
+    }
+    let map = crate::load_map(&state, &p.id).await;
+    let (read, home, bar) = futures::join!(
         List::run(&state, &caller, input),
-        crate::load_map(&state, &p.id)
+        crate::boards::aside_from_home(&state, &p.id, &f, map.as_ref().map(|(m, v)| (m, *v))),
+        openlens_engine::filter_options(&state.query, &p.id, &f, map.as_ref().map(|(m, _)| m))
     );
+    // Without the lists of the bar, what people wrote still shows.
+    let mut bar = bar
+        .inspect_err(|err| tracing::warn!(project = %p.id, %err, "filter lists not read"))
+        .unwrap_or_default();
+    crate::environments::offer(&state, &p.id, &mut bar, &f.environment).await;
     let names: Vec<(String, String)> = map
         .map(|(m, _)| m.features.into_iter().map(|f| (f.key, f.name)).collect())
         .unwrap_or_default();
-    let error = read.as_ref().err().map(ToString::to_string);
-    let tz = auth::tz_for(&state, &headers);
+    let read = read.map_err(|e| e.to_string());
     // The themes' switch, for admins (#1127).
     let themes = caller
         .detail
         .then(|| crate::feedback_themes::status(&state, &p.id));
+    let view = openlens_ui::FeedbackView {
+        report: read.as_ref().map_err(String::as_str),
+        names: &names,
+        themes: themes.as_ref(),
+        home: &home,
+        older,
+    };
     html_page(
         StatusCode::OK,
-        openlens_ui::feedback_page(
-            &info,
-            read.as_ref().ok(),
-            &names,
-            &tz,
-            error.as_deref(),
-            themes.as_ref(),
-        ),
+        openlens_ui::feedback_page(&info, &bar, &f, &view),
     )
-}
-
-/// One feature's feedback of the last 30 days in `env`, for its page: the
-/// texts when the request is an admin's. None when it cannot be read.
-pub(crate) async fn of_feature(
-    state: &AppState,
-    headers: &HeaderMap,
-    project: &str,
-    feature: &str,
-    env: &str,
-) -> Option<FeedbackReport> {
-    let input = ListInput {
-        project: project.to_owned(),
-        feature: Some(feature.to_owned()),
-        environment: Some(env.to_owned()),
-        ..ListInput::default()
-    };
-    List::run(state, &crate::commands::caller(state, headers), input)
-        .await
-        .ok()
 }
 
 /// Feedbacks of the last 7 days per feature key in `f`'s environment, for

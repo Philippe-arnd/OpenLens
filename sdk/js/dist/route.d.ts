@@ -6,6 +6,8 @@
  *
  * No DOM here, so it is tested under Node.
  */
+/** `address`, in quotes or not, without what stands before its host. */
+export declare const fromHost: (address: string) => string;
 /** `href` with nothing but the page: no query string, no fragment but a
  * hash route. */
 export declare function pageAddress(href: string): string;

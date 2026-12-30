@@ -5,7 +5,7 @@
 use chrono::{Duration, Utc};
 use openlens_engine::rules::replay::replay;
 use openlens_engine::{
-    Filters, History, Touch, Window, acquisition, audience, board, digest, digest_markdown,
+    Filters, History, Touch, Week, Window, acquisition, audience, board, digest, digest_markdown,
     digest_week, feature_context, never_linked, releases, role_matrix,
 };
 use openlens_event::Event;
@@ -16,14 +16,19 @@ use super::lifecycle::ev;
 use super::users_rule::{Kind, map};
 
 /// Anonymous users who saw one page each: as many as `days` says of today, of
-/// yesterday, and so on.
+/// yesterday, and so on. Two seconds before the whole days: a board is read at
+/// a whole second (`period::clock`), which can be before the events were made,
+/// and somebody of 7 days ago would then be in the last 7 days.
 fn came(days: &[usize]) -> Vec<Event> {
     let mut evs = Vec::new();
     for (day, people) in (0i64..).zip(days) {
         for _ in 0..*people {
             let who = id(USER, evs.len() as i64);
             let session = format!("s-{who}");
-            evs.push(ev(&who, "$pageview", &session, day * 1_440, "/", "{}"));
+            let mut e = ev(&who, "$pageview", &session, day * 1_440, "/", "{}");
+            e.timestamp -= Duration::seconds(2);
+            e.received_at = e.timestamp;
+            evs.push(e);
         }
     }
     evs
@@ -46,7 +51,7 @@ async fn a_change_is_made_before_the_averages_are_rounded() {
         ..Filters::default()
     };
     for (q, now, before, daily) in [(&in_the_mode.query, 2, 1, true), (&without, 11, 10, false)] {
-        let d = digest(q, "p", None).await.unwrap();
+        let d = digest(q, "p", None, &Week::default()).await.unwrap();
         for x in [&d.users, &d.visitors] {
             assert_eq!((x.now, x.before), (now, before));
             assert_eq!(x.change.is_some(), daily, "{x:?}");
@@ -54,17 +59,24 @@ async fn a_change_is_made_before_the_averages_are_rounded() {
         }
         let md = digest_markdown("Shop", "https://x", &d);
         let a_day = if daily { " a day" } else { "" };
-        for label in ["Active users", "All visitors"] {
-            let line = format!("- **{label}{a_day}:** {now} ↗ +10% vs last week ({before})\n");
+        for label in ["Active people", "All visitors"] {
+            let line =
+                format!("- **{label}{a_day}:** {now} ↗ +10% vs the week before ({before})\n");
             assert!(md.contains(&line), "{line}{md}");
         }
         let first = digest_week::story(&d).remove(0);
-        assert!(first.ends_with(", 10% more than last week."), "{first}");
+        assert!(
+            first.ends_with(", 10% more than the week before."),
+            "{first}"
+        );
 
         let m = map();
         let b = board(q, "p", &on_a_window, Some((&m, 1))).await.unwrap();
         let w = b.window.as_ref().unwrap();
-        assert_eq!((w.current.users, w.previous.users), (now, before));
+        assert_eq!(
+            (w.current.users, w.previous.as_ref().unwrap().users),
+            (now, before)
+        );
         assert_eq!(w.users_change.is_some(), daily);
         assert!(w.users_change.is_none_or(|c| (c - 0.1).abs() < 1e-9));
         let search = &b.curves.as_ref().unwrap().features[0];
@@ -150,7 +162,7 @@ async fn the_visitors_of_the_board_are_those_of_an_average_day() {
         (&without, 31, 1.0 / 31.0, false),
     ] {
         let b = board(q, "p", &Filters::default(), None).await.unwrap();
-        let v = b.visitors.as_ref().unwrap();
+        let v = b.aside.visitors.as_ref().unwrap();
         assert_eq!(v.sessions, 40, "{v:?}");
         for rows in [&v.channels, &v.pages] {
             let [row] = rows.as_slice() else {
@@ -283,10 +295,12 @@ async fn the_share_of_a_release_is_the_same_in_every_zone() {
     }
 }
 
-/// What someone used on another day is not known for an anonymous user: the
-/// finding on a feature that requires another one says that it is of one day.
+/// What someone used on another day is not known for an anonymous user, so a
+/// feature that requires another one has no finding while everybody is
+/// anonymous (D-340). The same people measured in detail have one.
+/// `a_step_done_once_is_not_skipped_by_who_came_back` has both kinds.
 #[tokio::test]
-async fn a_required_feature_not_used_the_same_day_is_said_so() {
+async fn a_required_feature_has_no_finding_when_nobody_can_be_followed() {
     let evs = four_a_day(|_| Kind {
         came: 4,
         used: 4,
@@ -297,18 +311,21 @@ async fn a_required_feature_not_used_the_same_day_is_said_so() {
     let mut m = map();
     m.features[0].requires = vec!["export".into()];
     for (q, said) in [
-        (&in_the_mode.query, "on an average day, 4 of the 4 users"),
-        (&without, "40 of 40 users"),
+        (&in_the_mode.query, None),
+        (&without, Some("40 of 40 users")),
     ] {
         let h = openlens_engine::map_health(q, "p", &m, &Filters::default())
             .await
             .unwrap();
-        let f = h.findings.iter().find(|f| f.kind == "requires").unwrap();
-        assert!(f.evidence.starts_with(said), "{f:?}");
-        assert_eq!(
-            f.evidence.ends_with("in the same 30 days"),
-            said.starts_with("40"),
-            "{f:?}"
-        );
+        let of_ladder = h.ladder.iter().map(|r| (r.from_users, r.skipped));
+        let of_ladder: Vec<_> = of_ladder.collect();
+        let f = h.findings.iter().find(|f| f.kind == "requires");
+        assert_eq!(f.is_some(), said.is_some(), "{f:?}");
+        if let (Some(f), Some(said)) = (f, said) {
+            assert!(f.evidence.starts_with(said), "{f:?}");
+            assert!(f.evidence.ends_with("in the same 30 days"), "{f:?}");
+        } else {
+            assert_eq!(of_ladder, [(0, 0)], "nobody is in the ladder");
+        }
     }
 }

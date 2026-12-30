@@ -1,12 +1,17 @@
-//! Quality › Routes (#622): the server routes of `routes.list`, with the
-//! period's totals, how each route moved since the release before and a
-//! ten-day p95 line. Without route stats, how to get them.
+//! Quality › Routes (#622, #1387): the server routes of `routes.list`, the
+//! slowest first. A line opens on what else is known of its route. Without
+//! route stats, how to get them.
+//!
+//! A time is the upper bound of its bucket (`BOUNDS_MS`), so it is said as
+//! "under 500 ms", and a change shows only when the engine says it is clear.
 
 use openlens_engine::commands::routes::{Route, Routes};
 use openlens_engine::routes::{Exemplar, RouteStat, StoreStat};
 
 use super::*;
-use crate::tables::Col;
+use crate::draw::Tone;
+use crate::list_cells::{Column, bar_cell, names, said_cell, search_box};
+use crate::rows::{Choice, ListLine, choice_menu, code_title, list_line, show_more, state};
 
 /// Milliseconds as shown.
 pub(crate) fn ms(v: f64) -> String {
@@ -122,83 +127,151 @@ pub(crate) fn exemplar(pid: &str, e: &Exemplar, tz: &str) -> Markup {
     }
 }
 
-/// A route's requests by the label its app gives them (#1239), folded: the
-/// route's own numbers hold them all.
+/// A route's requests by the label its app gives them (#1239): the route's
+/// own numbers hold them all.
 fn labels(s: &RouteStat) -> Markup {
     let named: i64 = s.labels.iter().map(|l| l.requests).sum();
     let rest = s.requests.saturating_sub(named);
     html! {
-        details.why {
-            summary { "By label" }
-            ul {
-                @for l in &s.labels {
-                    li {
-                        code { (l.label) } " " (compact(l.requests)) " requests, "
-                        (pct(l.error_rate)) " 5xx, p95 " (ms(l.p95_ms))
-                    }
+        ul.plain-list {
+            @for l in &s.labels {
+                li {
+                    code { (l.label) } " " (compact(l.requests)) " requests, "
+                    (pct(l.error_rate)) " 5xx, 95% under " (ms(l.p95_ms))
                 }
-                @if rest > 0 { li.muted { (compact(rest)) " requests without a label" } }
             }
+            @if rest > 0 { li.muted { (compact(rest)) " requests without a label" } }
         }
     }
 }
 
-fn row(
+/// What a route's line opens on.
+fn facts<'a>(
+    pid: &str,
+    tz: &str,
+    x: &'a Route,
+    previous: Option<&str>,
+    days: &[String],
+) -> Vec<(&'a str, Markup)> {
+    let s = &x.stat;
+    let c = x.change.as_ref();
+    let mut out = Vec::new();
+    if let Some(k) = s.key_names() {
+        out.push(("Key action", html! { "of " (k) }));
+    }
+    if s.requests == 0 {
+        return out;
+    }
+    out.push(("Half under", html! { (ms(x.p50_ms)) }));
+    out.push((
+        "95% under",
+        with_before(ms(x.p95_ms), c.map(|c| ms(c.previous_p95_ms)), previous),
+    ));
+    out.push(("Ten days", trend(&x.trend_p95_ms, days)));
+    out.push((
+        "Failed",
+        html! {
+            (with_before(pct(x.error_rate), c.map(|c| pct(c.previous_error_rate)), previous))
+            @if let Some(e) = s.first_5xx.as_ref().filter(|_| s.errors > 0) {
+                br; span.muted.small { "first: " } (exemplar(pid, e, tz))
+            }
+        },
+    ));
+    // The browser's failures on this route, by whether the server saw them
+    // (#959).
+    if let Some(b) = x
+        .browser_failed
+        .as_ref()
+        .filter(|b| b.received + b.not_received + b.unknown > 0)
+    {
+        out.push(("In browsers", html! {
+            span title="The browser's failed requests on this route that carried a trace id, checked against the server's trace filters" {
+                (b.received) " received, " (b.not_received) " never reached the server"
+                @if b.unknown > 0 { ", " (b.unknown) " unknown" }
+            }
+        }));
+    }
+    if let Some(e) = &s.slowest {
+        out.push(("Slowest", exemplar(pid, e, tz)));
+    }
+    if !s.stores.is_empty() {
+        out.push(("Data stores", stores(&s.stores)));
+    }
+    if !s.labels.is_empty() {
+        out.push(("By label", labels(s)));
+    }
+    out
+}
+
+/// How the route moved since the release before, in words. An exact
+/// difference is not known: both times are bounds.
+fn moved(x: &Route, previous: Option<&str>) -> Markup {
+    let Some(c) = x.change.as_ref() else {
+        return html! { span.muted { "Nothing to compare" } };
+    };
+    let faster = c.p95_ms < c.previous_p95_ms;
+    if !c.p95_clear || c.p95_ms == c.previous_p95_ms {
+        return html! { span.muted { "No clear change" } };
+    }
+    let (word, tone) = if faster {
+        ("Faster", Tone::Better)
+    } else {
+        ("Slower", Tone::Worse)
+    };
+    html! {
+        (state(word, tone))
+        " " span.muted.small { "was under " (ms(c.previous_p95_ms)) @if let Some(p) = previous { " in " (p) } }
+    }
+}
+
+const UNDER: Column<'static> = ("95% under", true);
+const CHANGE: Column<'static> = ("Change", true);
+const FAILED: Column<'static> = ("Failed", false);
+
+/// "POST /api/login".
+fn name(s: &RouteStat) -> String {
+    format!("{} {}", s.method, s.route)
+}
+
+fn line(
     pid: &str,
     tz: &str,
     x: &Route,
     previous: Option<&str>,
     days: &[String],
-    with_stores: bool,
+    longest: f64,
 ) -> Markup {
     let s = &x.stat;
-    let c = x.change.as_ref();
-    html! {
-        tr {
-            th scope="row" {
-                span.tag.mono { (s.method) } " " code { (s.route) }
-                @if let Some(k) = s.key_names() {
-                    " " span.tag.tone-accent title={ "Key action of " (k) } { "Key action" }
-                }
-                @if !s.labels.is_empty() { (labels(s)) }
-            }
-            td.num { (compact(s.requests)) }
+    let requests = if s.requests == 1 {
+        "request"
+    } else {
+        "requests"
+    };
+    let requests = format!("{} {requests}", compact(s.requests));
+    let note = match s.key_names() {
+        Some(k) => format!("Key action of {k}, {requests}"),
+        None => requests,
+    };
+    list_line(&ListLine {
+        id: None,
+        cells: html! {
+            (code_title(&name(s), &note))
             @if s.requests == 0 {
-                td.num.muted { "—" } td.num.muted { "—" } td.num.muted { "—" } td.muted { "—" }
-                @if with_stores { td.muted { "—" } }
-                td { span.muted { "—" } }
+                (said_cell(UNDER, html! { span.muted { "No request" } }))
+                (said_cell(CHANGE, html! { span.muted { "—" } }))
+                (said_cell(FAILED, html! { span.muted { "—" } }))
             } @else {
-                td.num { (with_before(pct(x.error_rate), c.map(|c| pct(c.previous_error_rate)), previous))
-                    @if let Some(e) = s.first_5xx.as_ref().filter(|_| s.errors > 0) {
-                        br; span.muted.small { "first: " } (exemplar(pid, e, tz))
-                    }
-                    // The browser's failures on this route, by whether
-                    // the server saw them (#959).
-                    @if let Some(b) = x.browser_failed.as_ref().filter(|b| b.received + b.not_received + b.unknown > 0) {
-                        br;
-                        span.muted.small title="The browser's failed requests on this route that carried a trace id, checked against the server's trace filters" {
-                            "browser failures: " (b.received) " received, " (b.not_received) " never reached the server"
-                            @if b.unknown > 0 { ", " (b.unknown) " unknown" }
-                        }
-                    }
-                }
-                td.num { (ms(x.p50_ms)) }
-                td.num { (with_before(ms(x.p95_ms), c.map(|c| ms(c.previous_p95_ms)), previous)) }
-                @match &s.slowest {
-                    Some(e) => td { (exemplar(pid, e, tz)) },
-                    None => td.muted title="No request of this route carried an exemplar in the period" { "—" },
-                }
-                @if with_stores {
-                    @if s.stores.is_empty() {
-                        td.muted title="Not measured for this route" { "—" }
-                    } @else {
-                        td { (stores(&s.stores)) }
-                    }
-                }
-                td { (trend(&x.trend_p95_ms, days)) }
+                (bar_cell(UNDER.0, &ms(x.p95_ms), x.p95_ms / longest, Tone::Ink))
+                (said_cell(CHANGE, moved(x, previous)))
+                (said_cell(FAILED, html! {
+                    @if s.errors > 0 { span.tone-text.tone-worse { (pct(x.error_rate)) " failed" } } @else { span.muted { "None failed" } }
+                }))
             }
-        }
-    }
+        },
+        facts: facts(pid, tz, x, previous, days),
+        actions: html! {},
+        open: false,
+    })
 }
 
 /// What a project without route stats sees: how to send them.
@@ -227,69 +300,155 @@ fn empty(pid: &str) -> Markup {
     }
 }
 
-/// Quality › Routes (#622).
-pub fn routes_page(p: &ProjectInfo<'_>, b: &Board, f: &Filters, r: &Routes) -> Markup {
-    let previous = r.previous_release.as_deref();
-    // The data-store column (#772) only when some route has it.
-    let with_stores = r.routes.iter().any(|x| !x.stat.stores.is_empty());
-    let mut cols = vec![
-        Col::Shown("Route"),
-        Col::Num("Requests"),
-        Col::Num("5xx"),
-        Col::Num("p50"),
-        Col::Num("p95"),
-        Col::Shown("Slowest"),
-    ];
-    if with_stores {
-        cols.push(Col::Shown("Data stores"));
+/// What the address asks of the list of routes.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct RoutesAsk<'a> {
+    /// Part of a method, a path or the feature of a key action.
+    pub search: &'a str,
+    /// The most failures first, instead of the slowest.
+    pub failures: bool,
+    /// Lines shown; the default when absent.
+    pub limit: Option<usize>,
+}
+
+/// Lines shown first, and those *Show more* adds.
+const LINES: usize = 25;
+
+/// The routes that `ask` keeps, in its order: those without a request last.
+fn asked<'a>(all: &'a [Route], ask: &RoutesAsk<'_>) -> Vec<&'a Route> {
+    let wanted = ask.search.trim().to_lowercase();
+    let mut kept: Vec<&Route> = all
+        .iter()
+        .filter(|x| {
+            let key = x.stat.key_names().unwrap_or_default();
+            let text = format!("{} {key}", name(&x.stat)).to_lowercase();
+            text.contains(&wanted)
+        })
+        .collect();
+    let slow = |a: &Route, b: &Route| b.p95_ms.total_cmp(&a.p95_ms);
+    kept.sort_by(|a, b| {
+        let none = (a.stat.requests == 0).cmp(&(b.stat.requests == 0));
+        let first = if ask.failures {
+            b.error_rate.total_cmp(&a.error_rate)
+        } else {
+            slow(a, b)
+        };
+        none.then(first)
+            .then(slow(a, b))
+            .then(b.stat.requests.cmp(&a.stat.requests))
+    });
+    kept
+}
+
+/// The slowest route against the next one: nothing when both are in the same
+/// bucket, since which of them is slower is then not known.
+fn slowest(all: &[Route]) -> Markup {
+    let ranked = asked(all, &RoutesAsk::default());
+    let mut busy = ranked.iter().filter(|x| x.stat.requests > 0);
+    let (Some(a), Some(b)) = (busy.next(), busy.next()) else {
+        return html! {};
+    };
+    if a.p95_ms <= b.p95_ms {
+        return html! {};
     }
-    cols.push(Col::Signal("p95, 10 days"));
+    list_sentence(html! {
+        code { (name(&a.stat)) } " is the slowest: 95% of its requests are answered under " (ms(a.p95_ms))
+        ". Next is " code { (name(&b.stat)) } ", under " (ms(b.p95_ms)) "."
+    })
+}
+
+/// Quality › Routes.
+pub fn routes_page(
+    p: &ProjectInfo<'_>,
+    b: &Board,
+    f: &Filters,
+    r: &Routes,
+    ask: &RoutesAsk<'_>,
+) -> Markup {
+    let previous = r.previous_release.as_deref();
+    let kept = asked(&r.routes, ask);
+    let limit = ask.limit.unwrap_or(LINES).max(1);
+    let longest = r.routes.iter().map(|x| x.p95_ms).fold(1.0, f64::max);
+    let own = |failures: bool| -> Vec<(&str, &str)> {
+        [
+            ("search", Some(ask.search).filter(|s| !s.is_empty())),
+            ("sort", failures.then_some("failures")),
+        ]
+        .into_iter()
+        .filter_map(|(k, v)| Some((k, v?)))
+        .collect()
+    };
+    let href = |page: &[(&str, &str)]| crate::explore::filtered_href(p.id, "/routes", f, page);
+    let (slow, fails) = (href(&own(false)), href(&own(true)));
+    let orders = [
+        ("Slowest first", &slow, !ask.failures),
+        ("Most failures first", &fails, ask.failures),
+    ]
+    .map(|(label, href, on)| Choice {
+        label,
+        count: None,
+        href,
+        on,
+    });
+    let sort: &[(&str, &str)] = if ask.failures {
+        &[("sort", "failures")]
+    } else {
+        &[]
+    };
+    let more = (limit + LINES).to_string();
+    let mut wider = own(ask.failures);
+    wider.push(("limit", &more));
     layout_in(
         "Routes",
         Some(p),
-        context_bar(p.id, b, f, "/routes", false),
+        crate::components::context_bar_kept(p.id, b, f, "/routes", &own(ask.failures), false),
         html! {
-            div.heading {
-                div {
-                    h1 { "Routes" }
-                    p.muted {
-                        "Server requests per route in " strong { (r.environment) } ", last " (r.days) " days, from the route stats your server SDK sends every 10 minutes. "
-                        "They carry no user, so only the environment applies. "
-                        "When your server SDK sends exemplars, the slowest request and the first 5xx open the replay of the session that made them, or show their trace id."
+            (page_head(&PageHead {
+                title: "Routes",
+                about: Some(html! {
+                    "What your server answers, from the route stats your server SDK sends every 10 minutes. They carry no user, so only the environment applies. "
+                    "When the SDK sends exemplars, the slowest request and the first failure open the replay of the session that made them, or show their trace id."
+                }),
+                line: html! {
+                    @if !r.routes.is_empty() {
+                        (shown_of(kept.len().min(limit), r.routes.len(), "routes", &format!("last {} days", r.days))) ". "
+                        (compact(r.requests)) " requests, " (pct(r.errors as f64 / r.requests.max(1) as f64)) " answered 5xx."
                     }
-                }
-            }
+                },
+                actions: html! {
+                    @if !r.routes.is_empty() {
+                        (crate::page_parts::more_menu("routes-more", "More actions", html! { a href={ "/p/" (p.id) "/map" } { "Declare key actions" } }))
+                    }
+                },
+            }))
             @if r.routes.is_empty() {
                 (empty(p.id))
             } @else {
-                p {
-                    strong { (compact(r.requests)) } " requests · "
-                    strong { (pct(r.errors as f64 / r.requests.max(1) as f64)) } " answered 5xx · "
-                    @match previous {
-                        Some(prev) => { "each next to its value in " (prev) }
-                        None => span.muted { "no earlier release with route stats to compare with" },
-                    }
-                }
-                (crate::tables::TableCard {
-                    label: "Routes",
-                    head: html! {},
-                    cols: &cols,
-                    body: html! { @for x in &r.routes { (row(p.id, &f.tz, x, previous, &r.trend_days, with_stores)) } },
-                    foot: html! {
-                        div.pager {
-                            span { (r.routes.len()) " routes · key actions first, then most requests" }
-                            a.btn.sm href={ "/p/" (p.id) "/features" } { "Declare key actions" }
-                        }
-                        @if !with_stores {
-                            p.muted.small {
-                                "Data-store time per route is not measured. With the Node SDK, call "
+                section.card {
+                    div.title-row {
+                        h2 { "Server time" }
+                        (crate::glossary::bubble("routes-list", "this list", html! {
+                            "The time under which 95% of the requests are answered. It is the upper bound of a range of times, not an exact measure. The change is against the release before, and shows only when it is clear."
+                            @if r.routes.iter().all(|x| x.stat.stores.is_empty()) {
+                                " The time spent in data stores is not measured. With the Node SDK, call "
                                 code { "ol.instrumentPg(pool)" } " for each Postgres pool, and "
                                 code { "ol.captureOutgoing()" } " for outgoing HTTP calls."
                             }
-                        }
-                    },
+                        }))
+                    }
+                    (slowest(&r.routes))
+                    div.list-head {
+                        (search_box(&format!("/p/{}/routes", p.id), "search", "Find a route", ask.search, f, sort))
+                        (choice_menu("routes-order", "Order", &orders))
+                    }
+                    @if kept.is_empty() {
+                        p.muted { "No route has “" (ask.search) "” in its method, its path or its feature." }
+                    } @else {
+                        (names("Route", &[UNDER, CHANGE, FAILED]))
+                        @for x in kept.iter().take(limit) { (line(p.id, &f.tz, x, previous, &r.trend_days, longest)) }
+                        @if kept.len() > limit { (show_more(&href(&wider), "Show more")) }
+                    }
                 }
-                .render())
             }
         },
     )
@@ -329,6 +488,7 @@ mod tests {
             &Board::default(),
             &Filters::default(),
             &routes(Vec::new()),
+            &RoutesAsk::default(),
         )
         .into_string();
         assert!(html.contains("@openlens-obs/node") && !html.contains("<table"));
@@ -351,11 +511,14 @@ mod tests {
             p95_ms: 50.0,
             trend_p95_ms: vec![Some(25.0), None, Some(50.0), Some(250.0)],
             change: None,
+            p95_range: None,
             browser_failed: None,
         };
         let mut r = routes(vec![route]);
         r.trend_days = days;
-        let html = routes_page(&info(), &Board::default(), &Filters::default(), &r).into_string();
+        let ask = RoutesAsk::default();
+        let html =
+            routes_page(&info(), &Board::default(), &Filters::default(), &r, &ask).into_string();
         assert!(html.contains("<polyline") && html.contains("Key action"));
         assert!(!html.contains("style="), "sizes are SVG attributes (CSP)");
     }
@@ -377,23 +540,120 @@ mod tests {
             p95_ms: 50.0,
             trend_p95_ms: Vec::new(),
             change: None,
+            p95_range: None,
             browser_failed: None,
         }
     }
 
     fn page(list: Vec<Route>) -> String {
-        routes_page(
-            &info(),
-            &Board::default(),
-            &Filters::default(),
-            &routes(list),
-        )
-        .into_string()
+        page_of(list, &RoutesAsk::default())
     }
 
-    /// #772: the data-store column shows each kind's share of the time and
-    /// its calls per request; a page where no route measures it has no
-    /// column but says how to get it.
+    fn page_of(list: Vec<Route>, ask: &RoutesAsk<'_>) -> String {
+        let f = Filters::default();
+        routes_page(&info(), &Board::default(), &f, &routes(list), ask).into_string()
+    }
+
+    /// The routes of the page, in its order.
+    fn order(html: &str) -> Vec<&str> {
+        html.split("<strong><code>GET ")
+            .skip(1)
+            .filter_map(|x| x.split('<').next())
+            .collect()
+    }
+
+    #[test]
+    fn the_slowest_route_comes_first_or_the_one_that_fails_most() {
+        let of = |path: &str, p95_ms: f64, errors: i64| Route {
+            p95_ms,
+            ..route(path, errors, None, None)
+        };
+        let mut silent = of("/silent", 0.0, 0);
+        silent.stat.requests = 0;
+        silent.stat.key_of = Some("sign-in".into());
+        let list = vec![
+            silent,
+            of("/a", 50.0, 9),
+            of("/b", 500.0, 1),
+            of("/c", 100.0, 0),
+        ];
+        assert_eq!(order(&page(list.clone())), ["/b", "/c", "/a", "/silent"]);
+        let failures = RoutesAsk {
+            failures: true,
+            ..RoutesAsk::default()
+        };
+        assert_eq!(
+            order(&page_of(list.clone(), &failures)),
+            ["/a", "/b", "/c", "/silent"]
+        );
+        // By its method, its path or the feature of its key action.
+        for (search, found) in [
+            ("get /B", vec!["/b"]),
+            ("SIGN-in", vec!["/silent"]),
+            ("zz", vec![]),
+        ] {
+            let ask = RoutesAsk {
+                search,
+                ..RoutesAsk::default()
+            };
+            assert_eq!(order(&page_of(list.clone(), &ask)), found, "{search}");
+        }
+        // Every order keeps the mark of a key action.
+        assert!(row_of(&page(list), "/silent").contains("Key action of sign-in"));
+    }
+
+    /// Two routes in the same bucket have no order between them.
+    #[test]
+    fn the_sentence_names_the_two_slowest_with_their_bounds_or_nothing() {
+        let of = |path: &str, p95_ms: f64| Route {
+            p95_ms,
+            ..route(path, 0, None, None)
+        };
+        let html = page(vec![of("/a", 100.0), of("/b", 1000.0), of("/c", 500.0)]);
+        let said = html.split("list-sentence").nth(1).unwrap();
+        let said = said.split("</p>").next().unwrap();
+        assert!(
+            said.contains("GET /b") && said.contains("under 1000 ms"),
+            "{said}"
+        );
+        assert!(
+            said.contains("GET /c") && said.contains("under 500 ms"),
+            "{said}"
+        );
+        for same in [
+            vec![of("/a", 500.0), of("/b", 500.0)],
+            vec![of("/a", 500.0)],
+        ] {
+            assert!(!page(same).contains("list-sentence"));
+        }
+    }
+
+    /// Only a change the engine calls clear has a word and a colour.
+    #[test]
+    fn a_change_is_said_only_when_it_is_clear() {
+        let row = |before: f64, now: f64, p95_clear: bool| {
+            let mut x = route("/a", 0, None, None);
+            x.change = Some(openlens_engine::routes::Change {
+                p95_ms: now,
+                previous_p95_ms: before,
+                p95_clear,
+                ..Default::default()
+            });
+            page(vec![x])
+        };
+        let (faster, slower) = (row(500.0, 100.0, true), row(100.0, 500.0, true));
+        assert!(faster.contains("Faster") && faster.contains("tone-better"));
+        assert!(!faster.contains("tone-worse"), "{faster}");
+        assert!(slower.contains("Slower") && slower.contains("tone-worse"));
+        let unclear = row(500.0, 100.0, false);
+        assert!(unclear.contains("No clear change"), "{unclear}");
+        for word in ["Faster", "Slower", "tone-better", "tone-worse"] {
+            assert!(!unclear.contains(word), "{word}: {unclear}");
+        }
+    }
+
+    /// #772: a route shows each kind's share of the time and its calls per
+    /// request; a page where no route measures it says how to get it.
     #[test]
     fn data_stores_show_their_share_only_where_measured() {
         let mut db = route("/api/tasks", 0, None, None);
@@ -439,11 +699,11 @@ mod tests {
         assert!(!row_of(&html, "/api/other").contains("By label"));
     }
 
-    /// The `<tr>` of the route `path`.
+    /// The line of the route `path`, with what it opens on.
     fn row_of<'a>(html: &'a str, path: &str) -> &'a str {
-        html.split("<tr>")
-            .find(|r| r.contains(&format!("<code>{path}</code>")))
-            .and_then(|r| r.split("</tr>").next())
+        html.split("<details class=\"lline\"")
+            .find(|r| r.contains(&format!(" {path}</code></strong>")))
+            .and_then(|r| r.split("</details>").next())
             .unwrap_or_default()
     }
 
@@ -479,7 +739,7 @@ mod tests {
         );
     }
 
-    /// #629: the first 5xx shows in the 5xx cell of a route that answered
+    /// #629: the first 5xx shows in the line of a route that answered
     /// any; a route without exemplars shows no link and no made-up value.
     #[test]
     fn the_first_5xx_shows_only_where_one_was_kept_and_no_exemplar_means_no_link() {

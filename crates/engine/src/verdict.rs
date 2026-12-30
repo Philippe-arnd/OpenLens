@@ -24,8 +24,15 @@
 //!   says so (#1080, D-172).
 //! - **Goals and guardrails** (production): the KPI with the bar the owner
 //!   set. Missing that bar is a fact, and the note says so.
+//! - **Each feature used** (#1366, D-397): the share of the people who used
+//!   it, and the share of its sessions with an error on it.
+//! - **Performance** (D-374): the share of the visits that did well.
 //! - **Server routes** (#594), **process restarts** (#610) and **outgoing
 //!   dependencies** (#608), when the release sent their stats.
+//!
+//! A measure says which way it is better, by definition, and whether its
+//! change is clear ([`Check::clear`], D-397): when its interval leaves out
+//! zero, and for no other reason.
 
 use std::collections::BTreeMap;
 
@@ -37,7 +44,9 @@ use crate::findings::Finding;
 use crate::goals::{Goal, kpi_info};
 use crate::vitals;
 
+mod clear;
 mod sides;
+pub use clear::{BETTER, Counts as Changes, WORSE, counts, each_once};
 pub use sides::{server_side, set_stages};
 
 /// Days before a release it is compared with when the caller names
@@ -71,6 +80,20 @@ pub struct FeatureUse {
     pub sessions: i64,
     /// Of those, sessions that reached its success event.
     pub succeeded: i64,
+}
+
+/// One feature of the map used in one release, with or without a success
+/// event.
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct UsedFeature {
+    /// Feature key.
+    pub feature: String,
+    /// People who used it, counted as [`Side::user_days`].
+    pub users: i64,
+    /// Sessions that used it, those still open included.
+    pub sessions: i64,
+    /// Of those, sessions with an error on it.
+    pub error_sessions: i64,
 }
 
 /// An error group first seen in a release.
@@ -125,6 +148,13 @@ pub struct Side {
     pub vitals: Vec<VitalP75>,
     /// Features with a success event.
     pub features: Vec<FeatureUse>,
+    /// Every feature of the map used.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub used: Vec<UsedFeature>,
+    /// Performance (D-374): the visits that sent a measure, and those that
+    /// did well; none without one, or when a day of it has no value.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub performance: Option<crate::performance::Visits>,
     /// Error groups first seen in this release.
     pub new_errors: Vec<NewError>,
     /// Server routes (#594): requests, 5xx and durations per route.
@@ -197,8 +227,20 @@ impl Side {
             crate::TaskValue::new(self.ended_sessions, self.task_sessions, false)
         }
     }
+    /// The people behind the shares of people: each once a day when that is
+    /// known.
+    fn people(&self) -> i64 {
+        if self.user_days > 0 {
+            self.user_days
+        } else {
+            self.users
+        }
+    }
     fn vital(&self, name: &str) -> Option<&VitalP75> {
         self.vitals.iter().find(|v| v.name == name)
+    }
+    fn used(&self, key: &str) -> Option<&UsedFeature> {
+        self.used.iter().find(|f| f.feature == key)
     }
     fn feature(&self, key: &str) -> Option<&FeatureUse> {
         self.features.iter().find(|f| f.feature == key)
@@ -258,8 +300,8 @@ impl Value {
 /// One measure compared: numbers, and no word on what they mean.
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct Check {
-    /// `kpi`, `mood`, `errors`, `vital`, `feature`, `guardrail`, `goal`,
-    /// `route` or `runtime`.
+    /// `kpi`, `mood`, `errors`, `vital`, `performance`, `feature`, `use`,
+    /// `feature_errors`, `guardrail`, `goal`, `route` or `runtime`.
     pub kind: &'static str,
     /// The KPI key, vital, feature, route or error group.
     pub key: String,
@@ -282,7 +324,16 @@ pub struct Check {
     /// number, never a decision.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub p_value: Option<f64>,
-    /// The sample behind `current` (sessions, answers, requests,
+    /// Which way the measure is better, by definition; none when neither is,
+    /// as for the use of a feature that is retiring.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub higher_is_better: Option<bool>,
+    /// [`BETTER`] or [`WORSE`] when the interval leaves out zero (D-397);
+    /// none otherwise, and always without an interval. The size of the
+    /// change, the sample and the age of the release play no part.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub clear: Option<&'static str>,
+    /// The sample behind `current` (sessions, people, answers, requests,
     /// measurements), when known.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub n: Option<i64>,
@@ -333,6 +384,8 @@ impl Check {
             difference: before.map(|b| now.v - b.v),
             interval: moved.map(|m| m.0),
             p_value: moved.map(|m| m.1),
+            higher_is_better: None,
+            clear: None,
             n: now.n,
             n_previous: before.and_then(|b| b.n),
             share: now.of.is_some(),
@@ -400,6 +453,17 @@ pub struct Report {
     pub armed: Option<crate::impact::Armed>,
     /// Every measure compared.
     pub checks: Vec<Check>,
+    /// How many measures changed clearly for the better (D-397), each
+    /// counted once. Counts of measures, not what the release is worth.
+    pub better: usize,
+    /// How many changed clearly for the worse. The use of a feature counts
+    /// here when it is used less.
+    pub worse: usize,
+    /// How many have an interval that holds zero.
+    pub unclear: usize,
+    /// How many have no interval: percentiles, means, rates per day, and
+    /// those with nothing before.
+    pub without_range: usize,
     /// Runtime health next to what ran before (#610): RSS and its growth,
     /// event-loop delay p99, restarts per day. Absent when the release
     /// sent no runtime stats.
@@ -458,6 +522,7 @@ pub fn compare(
     let (mut checks, rest) = features(c, p);
     checks.extend(kpis(c, p));
     checks.extend(vital_checks(c, p));
+    checks.extend(performance(c, p));
     checks.extend(rest);
     for g in goals {
         goal(g, c, p, &mut checks);
@@ -469,6 +534,7 @@ pub fn compare(
     if let Some(r) = &c.runtime {
         checks.extend(crate::runtime::check(r, p.and_then(|p| p.runtime.as_ref())));
     }
+    checks.extend(used(c, p));
     checks.extend(c.new_errors.iter().take(NEW_ERRORS_LISTED).map(|e| Check {
         kind: "errors",
         key: e.fingerprint.clone(),
@@ -483,8 +549,13 @@ pub fn compare(
         ),
         ..Check::default()
     }));
+    let changes = counts(&checks);
     Report {
         audience,
+        better: changes.better,
+        worse: changes.worse,
+        unclear: changes.unclear,
+        without_range: changes.without_range,
         release: c.release.clone(),
         environment: environment.to_owned(),
         previous_release: p.map(|p| p.release.clone()),
@@ -507,39 +578,33 @@ pub fn compare(
 /// The KPIs and the answers to the mood check.
 fn kpis(c: &Side, p: Option<&Side>) -> Vec<Check> {
     let mut out = Vec::new();
-    let mut add = |kind, key: &str, label: &str, of: &dyn Fn(&Side) -> (i64, i64)| {
+    let mut add = |kind, key: &str, label: &str, up: bool, of: &dyn Fn(&Side) -> (i64, i64)| {
         let of = |s: &Side| {
             let (k, n) = of(s);
             Value::share(k, n)
         };
         if let Some(now) = of(c) {
-            out.push(Check::of(
-                kind,
-                key,
-                label,
-                now,
-                p.and_then(of),
-                &crate::shares::words,
-            ));
+            let check = Check::of(kind, key, label, now, p.and_then(of), &crate::shares::words);
+            out.push(check.toward(up));
         }
     };
-    add("kpi", "error_rate", "Sessions with errors", &|s| {
+    add("kpi", "error_rate", "Sessions with errors", false, &|s| {
         (s.error_sessions, s.sessions)
     });
-    add("kpi", "bounce_rate", "Bounce rate", &|s| {
+    add("kpi", "bounce_rate", "Bounce rate", false, &|s| {
         (s.bounced, s.sessions)
     });
     // The value number (D-165): task completion, else the share of
     // sessions with a completed task.
     let v = c.value();
-    add("kpi", value_key(&v), v.label(), &|s| {
+    add("kpi", value_key(&v), v.label(), true, &|s| {
         let v = s.value();
         (v.completed, v.started)
     });
     // How people feel (#1119, D-179): each answer is a person's, and fewer
     // than 3 are never shown.
     if c.mood.iter().sum::<i64>() >= crate::accounts::MIN_USERS {
-        add("mood", "not_great", "Not great answers", &|s| {
+        add("mood", "not_great", "Not great answers", false, &|s| {
             let n: i64 = s.mood.iter().sum();
             if n < crate::accounts::MIN_USERS {
                 (0, 0)
@@ -549,11 +614,7 @@ fn kpis(c: &Side, p: Option<&Side>) -> Vec<Check> {
         });
     }
     let per_user = |s: &Side| {
-        let n = if s.user_days > 0 {
-            s.user_days
-        } else {
-            s.users
-        };
+        let n = s.people();
         (n > 0).then(|| Value::number(share(s.sessions, n), Some(n)))
     };
     if let Some(now) = per_user(c) {
@@ -565,6 +626,53 @@ fn kpis(c: &Side, p: Option<&Side>) -> Vec<Check> {
             p.and_then(per_user),
             &|v| format!("{v:.1}"),
         ));
+    }
+    out
+}
+
+/// Performance (D-374): the share of the visits that did well.
+fn performance(c: &Side, p: Option<&Side>) -> Option<Check> {
+    let of = |s: &Side| {
+        let v = s.performance.as_ref()?;
+        Value::share(v.good, v.visits)
+    };
+    let check = Check::of(
+        "performance",
+        "performance",
+        "Performance",
+        of(c)?,
+        p.and_then(of),
+        &crate::shares::words,
+    );
+    Some(check.toward(true))
+}
+
+/// For each feature used on a side: the share of the people who used it,
+/// then the share of its sessions with an error on it. Used less is worse,
+/// a definition the reader is told of, but for a feature that is retiring:
+/// its use has no better side.
+fn used(c: &Side, p: Option<&Side>) -> Vec<Check> {
+    let gone = p.into_iter().flat_map(|p| &p.used);
+    let gone = gone.filter(|f| c.used(&f.feature).is_none());
+    let mut out = Vec::new();
+    for key in c.used.iter().chain(gone).map(|f| f.feature.as_str()) {
+        let words = &crate::shares::words;
+        let people = |s: &Side| Value::share(s.used(key).map_or(0, |f| f.users), s.people());
+        if let Some(now) = people(c) {
+            let label = format!("People who used {key}");
+            let check = Check::of("use", key, label, now, p.and_then(people), words);
+            let retiring = c.retiring.iter().any(|k| k == key);
+            out.push(if retiring { check } else { check.toward(true) });
+        }
+        let errors = |s: &Side| {
+            let f = s.used(key)?;
+            Value::share(f.error_sessions, f.sessions)
+        };
+        if let Some(now) = errors(c) {
+            let label = format!("Sessions with errors on {key}");
+            let check = Check::of("feature_errors", key, label, now, p.and_then(errors), words);
+            out.push(check.toward(false));
+        }
     }
     out
 }
@@ -586,7 +694,7 @@ fn vital_checks(c: &Side, p: Option<&Side>) -> Vec<Check> {
             // The public ratings are a definition, not a judgement (D-200).
             ch.note
                 .push_str(&format!(", rated {}", vitals::rating(name, ch.current)));
-            Some(ch)
+            Some(ch.toward(false))
         })
         .collect()
 }
@@ -611,14 +719,15 @@ fn features(c: &Side, p: Option<&Side>) -> (Vec<Check>, Vec<Check>) {
         let before = p
             .and_then(|p| p.feature(&f.feature))
             .and_then(|f| Value::share(f.succeeded, f.sessions));
-        Some(Check::of(
+        let check = Check::of(
             "feature",
             f.feature.clone(),
             format!("Success rate of {}{stage}{changed}", f.feature),
             Value::share(f.succeeded, f.sessions)?,
             before,
             &crate::shares::words,
-        ))
+        );
+        Some(check.toward(true))
     };
     let touched = c
         .touched
@@ -653,16 +762,12 @@ fn goal(g: &Goal, c: &Side, p: Option<&Side>, checks: &mut Vec<Check>) {
         let Some(now) = c.kpi(kpi) else {
             return;
         };
-        let mut ch = Check::of(
-            kind,
-            kpi,
-            kpi_info(kpi).0,
-            now,
-            p.and_then(|p| p.kpi(kpi)),
-            &|v| format!("{v:.3}"),
-        );
+        let (label, higher_is_better, _) = kpi_info(kpi);
+        let mut ch = Check::of(kind, kpi, label, now, p.and_then(|p| p.kpi(kpi)), &|v| {
+            format!("{v:.3}")
+        });
         ch.note.push_str(&bar(now.v));
-        checks.push(ch);
+        checks.push(ch.toward(higher_is_better));
     };
     for gr in &g.guardrails {
         add("guardrail", &gr.kpi, &|v| {

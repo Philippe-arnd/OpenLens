@@ -99,6 +99,25 @@ pub fn prepare(data: &Path, version: &str) -> Result<Outcome, String> {
     Ok(outcome)
 }
 
+/// Write `meta.db` of `data`, open as `meta`, again without what older
+/// versions deleted from it, once in its life (D-370). `true` when it was done
+/// now. An error leaves the store as it is, and the next start tries again.
+pub fn rewrite_store(
+    meta: &openlens_meta::Meta,
+    data: &Path,
+    space: openlens_server::DiskSpace,
+) -> Result<bool, String> {
+    if !meta.to_rewrite().map_err(|e| e.to_string())? {
+        return Ok(false);
+    }
+    let size = |name: &str| fs::metadata(data.join(name)).map_or(0, |m| m.len());
+    // A temporary file, then the log, each as large as the store at most.
+    let need = (size("meta.db") + size("meta.db-wal")).saturating_mul(2);
+    openlens_server::backup::room("writing meta.db again", need, data, space(data))?;
+    meta.rewrite().map_err(|e| e.to_string())?;
+    Ok(true)
+}
+
 /// Remove the copies in `into` that a kill cut short, before another one is
 /// made: each is up to as large as the data, and a server that is killed
 /// again and again while it copies would fill the disk with them. Nothing
@@ -289,6 +308,19 @@ mod tests {
             .map(|e| e.unwrap().path())
             .collect();
         assert_eq!(left, [PathBuf::from(backup)]);
+    }
+
+    /// Without room, nothing is written and the next start tries again.
+    #[test]
+    fn the_store_is_written_again_once_when_there_is_room() {
+        let d = tempfile::tempdir().unwrap();
+        let meta = openlens_meta::Meta::open(&d.path().join("meta.db")).unwrap();
+        let err = rewrite_store(&meta, d.path(), |_| Some((1000, 1_000_000))).unwrap_err();
+        assert!(err.contains("not enough disk space"), "{err}");
+        assert!(meta.to_rewrite().unwrap());
+        assert!(rewrite_store(&meta, d.path(), |_| None).unwrap());
+        // Done: the space is not even read.
+        assert!(!rewrite_store(&meta, d.path(), |_| Some((0, 0))).unwrap());
     }
 
     #[test]

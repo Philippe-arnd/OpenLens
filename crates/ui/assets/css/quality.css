@@ -1,0 +1,18 @@
+/* Quality and Live screens (#549) */
+@layer components {
+  /* Uptime: one big status line, the word next to a coloured dot. */
+  .state-line { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin: 8px 0 4px;
+    font-size: var(--step-3); font-weight: 600; letter-spacing: -.02em; color: var(--tone, var(--muted)); }
+  .state-line.good { --tone: var(--good); } .state-line.bad { --tone: var(--bad); } .state-line.info { --tone: var(--info); }
+  .state-line .state-dot { flex: none; width: 12px; height: 12px; border-radius: 50%; background: var(--tone, var(--muted));
+    box-shadow: 0 0 0 4px color-mix(in oklab, var(--tone, var(--muted)) 18%, transparent); }
+  .state-line .since { font-size: var(--step-0); font-weight: 400; letter-spacing: 0; color: var(--muted); }
+  .card.setup { margin-bottom: 16px; }
+
+  /* Tables of these screens: tags and small buttons in cells. */
+  .table-card td .tag { white-space: nowrap; }
+  .table-card td .delta { font-size: 12.5px; }
+  .table-card form.inline { margin: 0; }
+  .plain-list .tag { min-height: 20px; padding: 0 7px; font-size: 12.5px; }
+}
+

@@ -37,12 +37,28 @@ pub(crate) fn script() -> Markup {
 /// The Copy button for the block `id`, with the line that says it was
 /// copied.
 pub(crate) fn button(id: &str) -> Markup {
+    row(id, "btn sm copy", html! { (crate::icon("copy")) "Copy" })
+}
+
+/// [`button`] among the actions of a page, in its own words: quiet, and as
+/// high as the button beside it.
+pub(crate) fn button_as(id: &str, words: &str) -> Markup {
+    row(id, "btn ghost copy", html! { (words) })
+}
+
+fn row(id: &str, class: &str, words: Markup) -> Markup {
     html! {
         div.copy-row {
-            button.btn.sm.copy type="button" hidden aria-controls=(id) { (crate::icon("copy")) "Copy" }
+            button class=(class) type="button" hidden aria-controls=(id) { (words) }
             span.small.muted role="status" {}
         }
     }
+}
+
+/// The button that prints the page: hidden too until the script shows it,
+/// which also opens every closed part while the page is printed.
+pub(crate) fn print_button() -> Markup {
+    html! { button.btn.print type="button" hidden { "Print" } }
 }
 
 #[cfg(test)]

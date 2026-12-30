@@ -95,7 +95,10 @@ async fn an_instance_channel_serves_every_project_and_its_target_is_never_shown(
     assert!(suggested(&before, "alerts") && !suggested(&after, "alerts"));
     let owner = login_cookie(&h).await;
     let page = body_text(get(&h, "/p/default/settings/alerts", Some(&owner), false).await).await;
-    assert!(page.contains("Inherited from the instance") && !page.contains("very-secret"));
+    assert!(
+        page.contains("From the administration, used by every project")
+            && !page.contains("very-secret")
+    );
 
     // Replaced: the project's alerts no longer go to it.
     let (s, _) = call(

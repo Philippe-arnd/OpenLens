@@ -30,3 +30,15 @@ pub fn player_css_href() -> &'static str {
     static HREF: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     HREF.get_or_init(|| format!("/assets/player/{}", player_css_file()))
 }
+
+#[cfg(test)]
+mod tests {
+    /// The click map hides the controls (`hidden`): the rule that shows
+    /// them in a row must not win over it.
+    #[test]
+    fn the_hidden_parts_of_the_player_are_not_drawn() {
+        let hidden = crate::CSS.find("#ol-player [hidden] { display: none; }");
+        let shown = crate::CSS.rfind("#ol-player .ol-controls { display: flex;");
+        assert!(shown.is_some() && hidden > shown, "{shown:?} {hidden:?}");
+    }
+}

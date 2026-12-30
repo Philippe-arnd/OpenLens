@@ -13,6 +13,9 @@ const SCRIPTS: &[(&str, &str)] = &[
     ("palette.js", crate::PALETTE_JS),
     ("toast.js", crate::TOAST_JS),
     ("filters.js", crate::FILTERS_JS),
+    ("info.js", crate::INFO_JS),
+    ("goal.js", crate::GOAL_JS),
+    ("cards.js", crate::CARDS_JS),
 ];
 
 /// Each file, gzipped (D-136, D-164).
@@ -154,7 +157,7 @@ fn no_page_holds_an_inline_script_or_a_handler_attribute() {
             "sess-1",
             None,
             None,
-            &[],
+            Some(&[]),
             crate::RowActions::default(),
             &crate::ReplayView {
                 recordings: &[],

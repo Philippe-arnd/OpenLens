@@ -48,8 +48,13 @@ async fn an_erase_token_is_made_for_one_known_project() {
     // The same through the settings form.
     let owner = login_cookie(&h).await;
     let form = |projects: &str| format!("label=x&scope=erase&owner=owner{projects}");
-    let (_, page) = post_form_body(&h, "/settings/tokens", &owner, &form("")).await;
+    let (status, page) = post_form_body(&h, "/settings/tokens", &owner, &form("")).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
     assert!(page.contains("exactly one project: name it"), "{page}");
+    assert!(
+        page.contains("value=\"erase\" checked"),
+        "what was typed stays"
+    );
     let one = form("&project=shop");
     let (_, page) = post_form_body(&h, "/settings/tokens", &owner, &one).await;
     assert!(page.contains("Your new token"), "{page}");
@@ -289,7 +294,7 @@ async fn an_import_and_a_recording_follow_a_withdrawal_too() {
 
 /// A flag's list of users keeps nobody who is erased, whatever the reason,
 /// nor the anonymous ids linked to them. An empty list is everyone, so the
-/// flag that loses its last user is switched off.
+/// flag that loses its last user is switched off, and is for nobody after.
 #[tokio::test]
 async fn a_flag_does_not_keep_someone_who_is_erased() {
     let h = harness();
@@ -324,11 +329,12 @@ async fn a_flag_does_not_keep_someone_who_is_erased() {
         assert_eq!(s, StatusCode::OK, "{v}");
     }
     let none = serde_json::json!([]);
+    let nobody = serde_json::json!(["(erased)"]);
     let after = [
         (true, serde_json::json!(["bo"])),
-        (true, none.clone()),
-        (false, none.clone()),
-        (false, none),
+        (true, none),
+        (false, nobody.clone()),
+        (false, nobody),
     ];
     assert_eq!(flags(), after);
     // The audit log says which flags, and never who.
@@ -340,6 +346,48 @@ async fn a_flag_does_not_keep_someone_who_is_erased() {
     let off = |key: &str| format!("{key}: nobody is left in its list, so it is off");
     let (theirs, withdrawn) = (off("theirs"), off("withdrawn"));
     assert_eq!(said, ["both", "both", theirs.as_str(), withdrawn.as_str()]);
+}
+
+/// Nor do the accounts and the rules of a flag, which is on for nobody more
+/// than before.
+#[tokio::test]
+async fn a_flag_that_names_someone_erased_elsewhere_reaches_no_one_else() {
+    let h = harness();
+    let token = erase_token(&h).await;
+    let meta = &h.state.meta;
+    let flag = serde_json::json!({
+        "key": "beta", "enabled": true, "rollout": 100, "accounts": ["ana", "acme"],
+        "rules": [
+            { "property": "customer", "op": "in", "values": ["Ana"] },
+            { "property": "team", "op": "not_in", "values": ["ana", "red"] },
+            { "property": "plan", "op": "in", "values": ["ana"] },
+        ],
+    });
+    meta.save_flag("default", "beta", &flag.to_string())
+        .unwrap();
+    let path = "/api/projects/default/people/ana/forget";
+    let (s, v) = api_as(&h, "DELETE", path, &token, "").await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    let stored = meta.flags("default").unwrap().remove(0);
+    let flag: openlens_flags::Flag = serde_json::from_str(&stored).unwrap();
+    assert_eq!(flag.validate(), Ok(()), "it can still be changed");
+    assert_eq!(
+        (flag.enabled, &flag.accounts[..]),
+        (true, &["acme".to_owned()][..])
+    );
+    let values: Vec<&[String]> = flag.rules.iter().map(|r| &r.values[..]).collect();
+    // A plan is not a person, whatever its name.
+    assert_eq!(values, [&["(erased)"][..], &["red", "(erased)"], &["ana"]]);
+    let on = |customer: &str| {
+        let properties = [("customer", customer), ("team", "blue"), ("plan", "ana")]
+            .map(|(k, v)| (k.to_owned(), v.to_owned()));
+        flag.is_on(&openlens_flags::Subject {
+            distinct_id: "bo",
+            properties: &properties,
+            ..Default::default()
+        })
+    };
+    assert!(!on("bo") && !on(""));
 }
 
 /// What the team wrote on a recording goes with it.
@@ -363,4 +411,27 @@ async fn the_comments_on_a_recording_go_with_it() {
     assert_eq!(s, StatusCode::OK, "{v}");
     let left = meta.replay_comment_counts("default").unwrap();
     assert_eq!(left, [("s-bo".to_owned(), 2)]);
+}
+
+/// Somebody erased is no longer among the people of a period, as soon as the
+/// erasure is done.
+#[tokio::test]
+async fn someone_erased_leaves_the_list_of_people_at_once() {
+    let h = harness();
+    let at = (chrono::Utc::now() - chrono::Duration::days(2)).to_rfc3339();
+    let click = |who: &str| serde_json::json!({ "event": "note_saved", "distinct_id": who, "timestamp": at });
+    capture(&h, serde_json::json!([click("ana"), click("bo")])).await;
+    let listed = async || {
+        let r = get(&h, "/api/projects/default/people?period=week", None, true).await;
+        assert_eq!(r.status(), StatusCode::OK);
+        let v: serde_json::Value = serde_json::from_str(&body_text(r).await).unwrap();
+        let people = v["people"].as_array().unwrap().iter();
+        let ids: Vec<String> = people.map(|p| p["id"].as_str().unwrap().into()).collect();
+        (ids, v["totals"]["all"].as_i64().unwrap())
+    };
+    assert_eq!(listed().await, (vec!["ana".to_owned(), "bo".into()], 2));
+    let path = "/api/projects/default/people/ana/forget";
+    let (s, v) = api_as(&h, "DELETE", path, "adm_test", "").await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(listed().await, (vec!["bo".to_owned()], 1));
 }

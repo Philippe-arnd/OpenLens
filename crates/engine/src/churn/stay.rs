@@ -8,7 +8,7 @@
 use openlens_featuremap::FeatureMap;
 use openlens_query::QueryEngine;
 
-use super::{SURVIVAL_AT, median_days, survival};
+use super::{curve, followed, median_days};
 use crate::{Filters, Result, spans};
 
 /// How long the users who arrived in the last 90 days stay (D-275).
@@ -18,8 +18,12 @@ pub struct Stay {
     pub window: i64,
     /// Users counted: those whose first visit ever is in the 90 days.
     pub users: i64,
-    /// (days since the first visit, share still active), Kaplan–Meier.
+    /// (days since the first visit, share still active), Kaplan–Meier, up to
+    /// `followed_days`.
     pub survival: Vec<(i64, f64)>,
+    /// The longest time that one of them was followed, in days since their
+    /// first visit; none without anyone.
+    pub followed_days: Option<i64>,
     /// Median lifetime in days, when the curve crosses one half.
     pub median_days: Option<i64>,
 }
@@ -38,18 +42,19 @@ pub async fn stay(
 ) -> Result<Stay> {
     let window = map.map_or(14, |m| i64::from(m.churn_days()));
     let people = spans::people(q, project, map, f, spans::BACK).await?;
+    let gone = |life: &spans::Life| life.cancelled || life.since > window;
     let lives: Vec<(i64, bool)> = people
         .lives
         .iter()
-        .flat_map(|(life, n)| {
-            let gone = life.cancelled || life.since > window;
-            std::iter::repeat_n((life.days, gone), *n)
-        })
+        .flat_map(|(life, n)| std::iter::repeat_n((life.days, gone(life)), *n))
         .collect();
+    let longest = people.lives.keys();
+    let longest = longest.map(|l| followed(l.days, l.since, gone(l))).max();
     Ok(Stay {
         window,
         users: lives.len() as i64,
-        survival: survival(&lives, &SURVIVAL_AT),
+        survival: curve(&lives, longest),
+        followed_days: longest,
         median_days: median_days(&lives),
     })
 }

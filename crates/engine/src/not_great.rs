@@ -19,7 +19,8 @@ use crate::{Filters, Result, int, text};
 
 /// The KPI's key for the whole app; `not_great:<feature>` per feature.
 pub const KPI: &str = "not_great";
-/// The days the value now reads: the board's 7 days (D-161).
+/// The days the value now reads: a week, as the goals on it do, whatever
+/// the board's period.
 pub const NOW_DAYS: i64 = 7;
 /// The weeks the series covers, as the other weekly KPIs (16 weeks).
 const SERIES_DAYS: i64 = 112;
@@ -75,6 +76,12 @@ pub fn values(w: &Weeks, kpi: &str) -> Option<Values> {
     let key = key_of(kpi)?;
     let series = w.series.get(key).cloned().unwrap_or_default();
     Some((w.now.get(key).map(|x| x.0), series))
+}
+
+/// The share now of `kpi` and the answers behind it ([`Weeks::now`]).
+#[must_use]
+pub fn now(w: &Weeks, kpi: &str) -> Option<(f64, i64)> {
+    w.now.get(key_of(kpi)?).copied()
 }
 
 /// The weekly series of `kpi`; none for another KPI.

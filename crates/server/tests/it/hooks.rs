@@ -229,7 +229,7 @@ async fn a_wrong_secret_answers_like_no_route_and_rotation_retires_the_old_url()
     assert_eq!(send(&h, &fake, body(), &[]).await.0, none);
     assert_eq!(send(&h, "/hooks/deploy/short", body(), &[]).await.0, none);
 
-    // Rotation from the Releases page: the new URL is shown once.
+    // Rotation from the Install page (#1369): the new URL is shown once.
     let cookie = login_cookie(&h).await;
     // Rotating is confirmed in its dialog (#681): the old tick box's `yes`
     // no longer does, and the old URL keeps working.
@@ -252,7 +252,7 @@ async fn a_wrong_secret_answers_like_no_route_and_rotation_retires_the_old_url()
     let dialog = body_text(
         get(
             &h,
-            "/p/default/releases?confirm=rotate",
+            "/p/default/settings/install?confirm=rotate&item=deploy-hook",
             Some(&cookie),
             false,
         )
@@ -269,13 +269,16 @@ async fn a_wrong_secret_answers_like_no_route_and_rotation_retires_the_old_url()
         .take_while(|c| c.is_ascii_alphanumeric() || "/_-".contains(*c))
         .collect();
     assert_ne!(new, old);
+    assert_eq!(page.matches(&new).count(), 1, "once on the page");
+    assert!(page.contains("What arrives"), "the Install page: {page}");
     assert_eq!(
         send(&h, &old, body(), &[]).await.0,
         none,
         "the old URL is gone"
     );
     assert_eq!(send(&h, &new, body(), &[]).await.0, StatusCode::OK);
-    let later = body_text(get(&h, "/p/default/releases", Some(&cookie), false).await).await;
+    let install = "/p/default/settings/install";
+    let later = body_text(get(&h, install, Some(&cookie), false).await).await;
     assert!(!later.contains(&new), "shown once");
     assert!(later.contains("Rotate the URL"));
     let log = h.state.meta.audit_log(10).unwrap();

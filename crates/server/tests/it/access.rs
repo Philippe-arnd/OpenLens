@@ -89,6 +89,34 @@ fn sample(path: &str) -> String {
         .join("/")
 }
 
+/// Whether the route that answers `path` takes someone with `role` who sees
+/// the project, as the table says.
+pub(crate) fn accepts(method: &str, path: &str, role: &str) -> bool {
+    let asked: Vec<&str> = path.split('/').collect();
+    let fits = |route: &str| {
+        let parts: Vec<&str> = route.split('/').collect();
+        parts.len() == asked.len()
+            && parts
+                .iter()
+                .zip(&asked)
+                .all(|(p, a)| p.starts_with('{') || p == a)
+    };
+    // As the router does: a fixed segment before a named one.
+    let route = ROUTES
+        .iter()
+        .filter(|(m, p, _)| *m == method && fits(p))
+        .min_by_key(|(_, p, _)| p.matches('{').count());
+    let Some((_, _, access)) = route else {
+        panic!("no route for {method} {path}");
+    };
+    match access {
+        Public | Signed | Read | Shared => true,
+        Wire => role != "viewer",
+        Write | Admin => role == "admin",
+        Api => false,
+    }
+}
+
 /// Whether the response refuses: a 4xx, or a redirect to the login page.
 async fn refused_as(
     h: &Harness,
@@ -537,7 +565,7 @@ async fn new_data_in_another_project_keeps_this_board_cached() {
 }
 
 #[tokio::test]
-async fn instance_pages_keep_the_project_menu_and_a_breadcrumb() {
+async fn instance_pages_keep_the_project_menu_and_their_tabs() {
     let h = harness();
     let owner = login_cookie(&h).await;
     // Three scopes (#438): the instance's, mine, and the project's.
@@ -555,11 +583,13 @@ async fn instance_pages_keep_the_project_menu_and_a_breadcrumb() {
         ("/me/tokens", "My profile"),
     ] {
         let html = body_text(get(&h, page, Some(&owner), false).await).await;
-        // The only project's menu (#403), the scope's tabs and the trail.
+        // The only project's menu (#403), and the scope's tabs with this one lit.
         assert!(html.contains("class=\"side-nav\""), "{page}");
         assert!(html.contains("href=\"/p/default/events\""), "{page}");
         assert!(html.contains(&format!("aria-label=\"{scope}\"")), "{page}");
-        assert!(html.contains("aria-label=\"Breadcrumb\""), "{page}");
+        let tabs = html.split("class=\"subnav\"").nth(1).unwrap_or_default();
+        let lit = format!("href=\"{page}\" aria-current=\"page\"");
+        assert!(tabs.contains(&lit), "{page}");
         // The theme is chosen in My profile, not in the sidebar.
         assert!(!html.contains("href=\"/theme/dark\""), "{page}");
     }
@@ -573,7 +603,7 @@ async fn instance_pages_keep_the_project_menu_and_a_breadcrumb() {
         "alerts have their own tab"
     );
     let alerts = body_text(get(&h, "/p/default/settings/alerts", Some(&owner), false).await).await;
-    assert!(alerts.contains("name=\"quiet_start\""));
+    assert!(alerts.contains("Quiet hours"));
     for tab in ["install", "sharing", "data"] {
         let r = get(
             &h,
@@ -626,113 +656,46 @@ fn form_fields(form: &str) -> Vec<(String, String)> {
 
 #[tokio::test]
 async fn the_settings_forms_post_the_fields_their_handlers_read() {
-    // #546 changed the markup of these forms only: each still posts to
-    // the same action the fields its handler reads, and posting the form
-    // back as rendered changes what the page then shows.
+    // Each line posts to the action the fields its handler reads (#1420),
+    // and posting them changes what the page then shows.
     let h = harness();
     let owner = login_cookie(&h).await;
-    let names = |f: &[(String, String)]| {
-        f.iter()
-            .map(|x| x.0.clone())
-            .collect::<std::collections::BTreeSet<_>>()
-    };
-
-    // General: `SaveForm` in server/src/settings.rs.
-    let page = body_text(get(&h, "/p/default/settings", Some(&owner), false).await).await;
-    let general = form_fields(form_at(&page, "/p/default/settings"));
-    assert_eq!(
-        names(&general),
-        ["app_url", "name"].map(String::from).into(),
-        "{general:?}"
-    );
-    assert!(form_at(&page, "/p/default/settings").contains("method=\"post\""));
-    let mut body = general
-        .iter()
-        .map(|(n, _)| match n.as_str() {
-            "name" => "name=Renamed%20shop",
-            _ => "app_url=",
-        })
-        .collect::<Vec<_>>()
-        .join("&");
-    // An older form's zone is accepted and ignored (D-137).
-    body.push_str("&timezone=Pacific%2FAuckland");
-    assert_eq!(
-        post_form(&h, "/p/default/settings", &owner, &body).await,
-        StatusCode::SEE_OTHER
-    );
-    let after = body_text(get(&h, "/p/default/settings", Some(&owner), false).await).await;
-    let form = form_at(&after, "/p/default/settings");
-    assert!(
-        form.contains("name=\"name\" value=\"Renamed shop\""),
-        "{form}"
-    );
-    assert!(!after.contains("Pacific/Auckland"), "{form}");
-
-    // Alerts: `AlertsForm`. Every switch on, every threshold changed.
     let uri = "/p/default/settings/alerts";
-    let page = body_text(get(&h, uri, Some(&owner), false).await).await;
-    let alerts = form_fields(form_at(&page, uri));
-    assert_eq!(
-        names(&alerts),
-        [
-            "budget_spent",
-            "cert",
-            "down",
-            "down_wait",
-            "email",
-            "health_path",
-            "quiet_end",
-            "quiet_start",
-        ]
-        .map(String::from)
-        .into(),
-        "{alerts:?}"
-    );
-    let value = |n: &str| match n {
-        "down_wait" => "7",
-        "health_path" => "%2Freadyz",
-        "quiet_start" => "22",
-        "quiet_end" => "6",
-        _ => "",
-    };
-    let body = alerts
-        .iter()
-        .map(|(n, kind)| {
-            if kind == "checkbox" {
-                format!("{n}=on")
-            } else {
-                format!("{n}={}", value(n))
-            }
-        })
-        .collect::<Vec<_>>()
-        .join("&");
-    assert_eq!(
-        post_form(&h, uri, &owner, &body).await,
-        StatusCode::SEE_OTHER,
-        "{body}"
-    );
-    let after = body_text(get(&h, uri, Some(&owner), false).await).await;
-    let form = form_at(&after, uri);
-    for tag in form
-        .split("<input ")
-        .skip(1)
-        .filter(|t| t.contains("type=\"checkbox\""))
-    {
-        let tag = &tag[..tag.find('>').unwrap()];
-        assert!(
-            tag.contains("role=\"switch\"") && tag.contains(" checked"),
-            "{tag}"
-        );
-    }
-    for shown in [
-        "name=\"down_wait\" min=\"1\" max=\"60\" value=\"7\"",
-        "name=\"health_path\" value=\"/readyz\"",
-        "value=\"22\" selected",
-        "value=\"6\" selected",
+    let mut pages = Vec::new();
+    for (line, wanted) in [
+        ("down", [("down_wait", "7"), ("health_path", "%2Freadyz")]),
+        ("quiet", [("quiet_start", "22"), ("quiet_end", "6")]),
     ] {
-        assert!(form.contains(shown), "{shown}: {form}");
+        let at = format!("{uri}?edit={line}");
+        let page = body_text(get(&h, &at, Some(&owner), false).await).await;
+        let open = &page[page.find(&format!("id=\"line-{line}\"")).unwrap()..];
+        let fields = form_fields(form_at(open, uri));
+        let names: Vec<&str> = fields.iter().map(|f| f.0.as_str()).collect();
+        assert_eq!(names, wanted.map(|w| w.0), "{line}");
+        let body = wanted.map(|(name, v)| format!("{name}={v}")).join("&");
+        let saved = post_form(&h, uri, &owner, &body).await;
+        assert_eq!(saved, StatusCode::SEE_OTHER, "{body}");
+        pages.push(body_text(get(&h, &at, Some(&owner), false).await).await);
     }
-    for page in [&page, &after] {
+    for (page, shown) in [
+        (0, "value=\"7\""),
+        (0, "name=\"health_path\" value=\"/readyz\""),
+        (1, "value=\"22\" selected"),
+        (1, "value=\"6\" selected"),
+    ] {
+        assert!(pages[page].contains(shown), "{shown}");
+    }
+    // A switch sends the other value, and nothing else.
+    for name in ["down", "cert", "email"] {
+        let page = body_text(get(&h, uri, Some(&owner), false).await).await;
+        let off = format!("name=\"{name}\" value=\"off\"");
+        assert!(page.contains(&off), "{name} is on");
+        post_form(&h, uri, &owner, &format!("{name}=off")).await;
+        let page = body_text(get(&h, uri, Some(&owner), false).await).await;
+        assert!(!page.contains(&off), "{name} is off");
+        pages.push(page);
+    }
+    for page in &pages {
         // No script but the browser-zone one every dashboard page loads
         // (#858), the add dialog's focus one (#1028 B2), the palette (B3), and the
         // toast and filter ones (B4).
@@ -741,7 +704,8 @@ async fn the_settings_forms_post_the_fields_their_handlers_read() {
             .replace(openlens_ui::dialog_tag(), "")
             .replace(openlens_ui::palette_tag(), "")
             .replace(openlens_ui::filters_tag(), "")
-            .replace(openlens_ui::toast_tag(), "");
+            .replace(openlens_ui::toast_tag(), "")
+            .replace(openlens_ui::info_tag(), "");
         assert!(!page.contains(" style=") && !rest.contains("<script"));
     }
 }
@@ -754,13 +718,11 @@ async fn the_board_tells_admins_what_setup_is_left() {
     openlens_server::flush_now(&h.state).unwrap();
     let owner = login_cookie(&h).await;
     let board = body_text(get(&h, "/p/default", Some(&owner), false).await).await;
-    // The status strip's Setup cell (#614): steps left, linked to Settings.
-    let cell = &board[board.find(r#"aria-label="Production right now""#).unwrap()..];
-    let cell = &cell[cell.find(r#"href="/p/default/settings""#).unwrap()..];
-    let cell = &cell[..cell.find("</a>").unwrap()];
+    // One line on Home, while a required step is left (#1316).
     assert!(
-        cell.contains("Setup") && cell.contains("Required steps left"),
-        "no alert channel yet: {cell}"
+        board.contains(" required setup steps are done.")
+            && board.contains(r#"href="/p/default/setup">Finish the setup</a>"#),
+        "no alert channel yet: {board}"
     );
 }
 
@@ -799,16 +761,20 @@ async fn a_cold_board_streams_its_shell_first_and_a_warm_one_does_not() {
     // the board in the same page.
     let cold = body_text(get(&h, "/p/default", Some(&owner), false).await).await;
     let loading = cold.find("board-waiting").unwrap();
-    let kpis = cold.find(r#"id="out-h""#).unwrap();
+    let kpis = cold.find(r#"class="mtiles""#).unwrap();
     assert!(loading < kpis, "the waiting panel comes before the board");
-    assert!(cold.contains("Computing the board…") && cold.contains("a few seconds"));
+    // Its filters are there before it, and their lists after (D-371).
+    let bar = cold.find(r#"id="ctx-env""#).unwrap();
+    let full = cold.find(r#"<template id="filters-full">"#).unwrap();
+    assert!(bar < loading && loading < full && full < kpis);
+    assert!(cold.contains("Computing Home…") && cold.contains("a few seconds"));
     assert!(cold.contains(r#"aria-live="polite""#));
     assert_eq!(cold.matches("<main").count(), 1, "one page");
     assert!(cold.trim_end().ends_with("</html>"));
     // Warm: the cached board, with no waiting panel.
     let warm = body_text(get(&h, "/p/default", Some(&owner), false).await).await;
-    assert!(warm.contains(r#"id="out-h""#) && !warm.contains("board-waiting"));
-    assert!(!warm.contains("Computing the board"));
+    assert!(warm.contains(r#"class="mtiles""#) && !warm.contains("board-waiting"));
+    assert!(!warm.contains("Computing Home"));
 }
 
 /// Admin pages take the typed extractors (#339): the bearer token is the

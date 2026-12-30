@@ -414,7 +414,10 @@ pub(crate) async fn section(
     let input = ProjectInput {
         project: p.id.clone(),
     };
-    let jobs = cmd::List::run(state, &Caller::default(), input).await.ok();
+    let (jobs, unread) = match cmd::List::run(state, &Caller::default(), input).await {
+        Ok(j) => (Some(j), None),
+        Err(e) => (None, Some(e.to_string())),
+    };
     let (rows, in_availability, max) = jobs.map_or_else(
         || (Vec::new(), false, cmd::MAX_JOBS),
         |j| {
@@ -437,6 +440,7 @@ pub(crate) async fn section(
         },
     );
     openlens_ui::CheckInsView {
+        unread,
         rows,
         in_availability,
         max,

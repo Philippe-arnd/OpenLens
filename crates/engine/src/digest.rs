@@ -1,5 +1,6 @@
-//! The weekly digest: this week against last week, in a few lines, for the
-//! PM's inbox and for agents (`digest` MCP tool).
+//! The weekly digest: a week against the seven days before, in a few lines,
+//! for the PM's inbox and for agents (`digest` MCP tool). Which week, its
+//! measures, its story and what was changed are in the modules below.
 
 use std::collections::BTreeMap;
 
@@ -9,32 +10,56 @@ use openlens_query::{Daily, QueryEngine};
 use serde::Serialize;
 
 use crate::inforce::MapAt;
-
 use crate::keylist::among;
-use crate::{ERROR_COUNT, Filters, NOT_SERVER, Result, Span, USER, int, population, source, text};
+use crate::{
+    ERROR_COUNT, Filters, NOT_SERVER, Result, USER, before, int, population, source, text,
+};
 
-/// One number, this week and last week.
+mod changes;
+mod lines;
+mod measures;
+mod parts;
+mod story;
+mod week;
+
+pub use changes::{OpenAlert, Rollout};
+pub(crate) use changes::{alerts_open, rollouts};
+pub use measures::Measure;
+pub(crate) use measures::read as read_measures;
+pub use parts::{Quote, quotes};
+pub(crate) use parts::{feedback, frictions};
+pub use story::short;
+pub use week::{WEEKS_BACK, Week};
+
+/// One number, the week and the one before.
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct Delta {
-    /// Last 7 days.
+    /// The week.
     pub now: i64,
     /// The 7 days before.
     pub before: i64,
 }
 
 impl Digest {
-    /// Keep of the findings `a` those of the 7 days before `now`, the
-    /// number of the older ones, and when the app was last analysed.
-    pub fn set_findings(&mut self, a: crate::analysed::Analysed, now: DateTime<Utc>) {
-        let since = now - chrono::Duration::days(7);
-        let (week, old): (Vec<_>, Vec<_>) = a
+    /// Keep of the findings `a` those written since 7 days before `until`,
+    /// the number of the older ones, and when the app was last analysed. For
+    /// a past week, only those written before `until`: how many others were
+    /// open then is not kept.
+    pub fn set_findings(&mut self, a: crate::analysed::Analysed, until: DateTime<Utc>) {
+        let since = until - chrono::Duration::days(7);
+        let at = |f: &crate::findings::Finding| DateTime::parse_from_rfc3339(&f.latest.at).ok();
+        let (mut week, old): (Vec<_>, Vec<_>) = a
             .findings
             .into_iter()
-            .partition(|f| DateTime::parse_from_rfc3339(&f.latest.at).is_ok_and(|at| at >= since));
-        self.findings = week;
-        self.older_findings = old.len();
-        self.last_analysis = a.last_analysis;
+            .partition(|f| at(f).is_some_and(|at| at >= since));
         self.findings_unavailable = a.unavailable;
+        if self.week.past() {
+            week.retain(|f| at(f).is_some_and(|at| at < until));
+        } else {
+            self.older_findings = old.len();
+            self.last_analysis = a.last_analysis;
+        }
+        self.findings = week;
     }
 }
 
@@ -45,10 +70,10 @@ impl Delta {
     }
 }
 
-/// A number of people, this week and last week.
+/// A number of people, the week and the one before.
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct PeopleDelta {
-    /// Last 7 days.
+    /// The week.
     pub now: i64,
     /// The 7 days before.
     pub before: i64,
@@ -61,18 +86,22 @@ pub struct PeopleDelta {
     /// over several projects adds up.
     #[serde(skip)]
     pub average: Option<f64>,
+    /// The people counted, before any average: what a share is made from.
+    #[serde(skip)]
+    pub counted: (i64, i64),
 }
 
 impl PeopleDelta {
-    /// `now` and `before` people counted by `daily`, over the last week and
-    /// the one before.
-    fn of(daily: Daily, now: i64, before: i64) -> Self {
-        let (this, last) = (week(0), week(1));
+    /// `now` and `before` people counted by `daily`, over `week` and the one
+    /// before.
+    fn of(week: &Week, daily: Daily, now: i64, before: i64) -> Self {
+        let (this, last) = (week.span(), week.before());
         Self {
             now: this.mean(daily, now),
             before: last.mean(daily, before),
             change: population::change(daily, (this, now), (last, before)),
             average: daily.on().then(|| this.average(daily, now)),
+            counted: (now, before),
         }
     }
 
@@ -84,17 +113,26 @@ impl PeopleDelta {
     }
 }
 
-/// The 7 days that ended `n` weeks ago.
-fn week(n: i64) -> Span {
-    Span {
-        start: (n + 1) * 7 * 86_400,
-        end: n * 7 * 86_400,
-    }
-}
-
 /// The digest of one project.
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct Digest {
+    /// The week it covers, against the seven days before (#1444, D-435).
+    pub week: Week,
+    /// The week in three sentences at most ([`short`]; set by the host).
+    pub story: Vec<String>,
+    /// The measures Home follows and those with a goal, each with the 95%
+    /// range of its change when it is a share (set by the host).
+    pub measures: Vec<Measure>,
+    /// The flags changed in the week (set by the host). None when they could
+    /// not be read.
+    pub rollouts: Option<Vec<Rollout>>,
+    /// The alerts open now (set by the host). None when they could not be
+    /// read, and for a past week.
+    pub alerts_open: Option<Vec<OpenAlert>>,
+    /// The parts that could not be read.
+    pub unread: Vec<String>,
+    /// What exists only now, and is left out of a past week.
+    pub not_kept: Vec<String>,
     /// The decisions waiting for a person now (#1091; set by the host).
     /// None when there is none, or when they could not be read.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -115,13 +153,12 @@ pub struct Digest {
     pub sessions: Delta,
     /// Error events.
     pub errors: Delta,
-    /// Failed requests in the last 7 days (#1010): not errors, but the
+    /// Failed requests of the week (#1010): not errors, but the
     /// digest names them so "0 errors" does not read as "all went well".
     pub failed_requests: i64,
     /// Completed tasks (success events of the feature map), per feature key.
     pub tasks: Vec<(String, Delta)>,
-    /// The open findings on production written or revised in the last 7
-    /// days, by the priority their author gave (#1148, D-212; set by the
+    /// The open findings on production written or revised in the week, by the priority their author gave (#1148, D-212; set by the
     /// host, [`Digest::set_findings`]).
     pub findings: Vec<crate::findings::Finding>,
     /// The open findings that are older: how many.
@@ -139,7 +176,7 @@ pub struct Digest {
     /// The goals and the objectives could not be read.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub goals_unread: bool,
-    /// The production releases first seen in the last 7 days, newest
+    /// The production releases first seen in the week, newest
     /// first: (release, the finding on it) (#522, D-067, D-210; set by
     /// the server from `releases.list`). The names are data from the app,
     /// cleaned and shortened.
@@ -310,8 +347,8 @@ pub fn mark_map_changes(
     }
 }
 
-/// The production releases with traffic first seen in the 7 days before
-/// `now`, newest first, all of them.
+/// The production releases with traffic first seen in the 7 days that ended
+/// at `now`, newest first, all of them.
 fn week_releases(
     r: &crate::releases::Releases,
     now: chrono::DateTime<chrono::Utc>,
@@ -323,7 +360,7 @@ fn week_releases(
         .filter(|x| x.environment == crate::releases::PRODUCTION && x.events > 0)
         .filter_map(|x| {
             let at = crate::board_window::parse_local(&x.first_seen, &r.timezone)?;
-            (at >= since).then_some((at, x))
+            (at >= since && at < now).then_some((at, x))
         })
         .collect();
     rows.sort_by_key(|a| std::cmp::Reverse(a.0));
@@ -379,17 +416,18 @@ pub fn release_week(
     }))
 }
 
-/// Compute the digest (production environment, all roles).
+/// Compute the digest of `week` (production environment, all roles).
 pub async fn digest(
     q: &QueryEngine,
     project: &str,
     map: Option<(&FeatureMap, i64)>,
+    week: &Week,
 ) -> Result<Digest> {
     let f = Filters::default();
     let q = &q.with_params(&f.params()?);
     let src = source(map.map(|(m, _)| m));
-    let w = f.clause(14)?;
-    let now = "timestamp >= now() - INTERVAL '7 days'";
+    let w = f.clause_span(week.both(), week.now())?;
+    let now = format!("timestamp >= {}", before(week.now(), week.span().start));
     // Users are people (#950, D-150): the board's rule, in a query of
     // their own.
     // People of the week; with anonymous users each one once a day, and the
@@ -399,7 +437,7 @@ pub async fn digest(
     };
     let users_sql = format!(
         "SELECT {} AS u1, {} AS u0 FROM {src} WHERE {w} AND {USER}",
-        people(now),
+        people(&now),
         people(&format!("NOT ({now})")),
     );
     let sql = format!(
@@ -449,8 +487,9 @@ pub async fn digest(
     // totals: when they cannot be read they are left out and the digest
     // still goes out.
     let vitals = async {
-        let now_sql = crate::vitals::p75_sql(&src, &f.clause(7)?);
-        let before_sql = crate::vitals::p75_sql(&src, &f.clause_span(week(1), Utc::now())?);
+        let sql = |span| f.clause_span(span, week.now());
+        let now_sql = crate::vitals::p75_sql(&src, &sql(week.span())?);
+        let before_sql = crate::vitals::p75_sql(&src, &sql(week.before())?);
         let (v1, v0) = futures::try_join!(q.sql(project, &now_sql), q.sql(project, &before_sql))?;
         Ok::<_, crate::EngineError>(crate::digest_week::vital_changes(
             &p75s(&v1.rows[..]),
@@ -463,16 +502,22 @@ pub async fn digest(
     );
     let (totals, users) = core?;
     let daily = q.daily(project).await?;
+    let mut unread = Vec::new();
+    if vitals.is_err() {
+        unread.push("the Web Vitals".to_owned());
+    }
     let mut d = Digest {
+        week: *week,
+        unread,
         population: crate::population::of(q, project, &f.environment).await,
         vitals: vitals.unwrap_or_default(),
         ..Digest::default()
     };
     if let Some(r) = users.rows.first() {
-        d.users = PeopleDelta::of(daily, int(r, "u1"), int(r, "u0"));
+        d.users = PeopleDelta::of(week, daily, int(r, "u1"), int(r, "u0"));
     }
     if let Some(r) = totals.rows.first() {
-        d.visitors = PeopleDelta::of(daily.of_all(), int(r, "v1"), int(r, "v0"));
+        d.visitors = PeopleDelta::of(week, daily.of_all(), int(r, "v1"), int(r, "v0"));
         d.sessions = Delta {
             now: int(r, "s1"),
             before: int(r, "s0"),
@@ -499,10 +544,10 @@ pub async fn digest(
         }
         d.tasks.sort_by_key(|t| std::cmp::Reverse(t.1.now));
     }
-    // How people feel (#1118): the board's own read, over the last 7 days
-    // and the 7 before, as every number of the digest.
-    let spans = (week(0), week(1));
-    d.mood = crate::mood_score::read(q, project, &src, &f, spans, Utc::now()).await?;
+    // How people feel (#1118): the board's own read, over the two weeks of
+    // every number of the digest.
+    let spans = (week.span(), week.before());
+    d.mood = crate::mood_score::read(q, project, &src, &f, spans, week.now()).await?;
     Ok(d)
 }
 
@@ -516,9 +561,9 @@ fn people_trend(d: &PeopleDelta) -> String {
 
 fn trend_of(change: Option<f64>, now: i64, before: i64) -> String {
     match change {
-        Some(c) if c.abs() < 0.005 => "→ same as last week".into(),
+        Some(c) if c.abs() < 0.005 => "→ same as the week before".into(),
         Some(c) => format!(
-            "{} {:+.0}% vs last week ({before})",
+            "{} {:+.0}% vs the week before ({before})",
             if c > 0.0 { "↗" } else { "↘" },
             c * 100.0
         ),
@@ -565,6 +610,9 @@ fn findings_markdown(d: &Digest, now: DateTime<Utc>) -> String {
         s.push_str(&format!("{}.\n", crate::analysed::UNREAD));
         return s;
     }
+    if d.week.past() && d.findings.is_empty() {
+        return String::new();
+    }
     let last = d
         .last_analysis
         .as_ref()
@@ -572,10 +620,13 @@ fn findings_markdown(d: &Digest, now: DateTime<Utc>) -> String {
             at: l.at.clone(),
             by: String::new(),
         });
-    let line = crate::analysed::last_line(last.as_ref(), now);
-    s.push_str(&format!("{line}.{}\n", older_findings(d.older_findings)));
-    if !d.findings.is_empty() {
-        s.push('\n');
+    // When the app was last analysed is known for now only.
+    if !d.week.past() {
+        let line = crate::analysed::last_line(last.as_ref(), now);
+        s.push_str(&format!("{line}.{}\n", older_findings(d.older_findings)));
+        if !d.findings.is_empty() {
+            s.push('\n');
+        }
     }
     for f in &d.findings {
         let said = &f.latest.said;
@@ -623,8 +674,7 @@ pub fn digest_markdown(project_name: &str, board_url: &str, d: &Digest) -> Strin
             w.titles.join("; ")
         ));
     }
-    s.push_str(&crate::digest_week::story(d).join(" "));
-    s.push_str("\n\n");
+    s.push_str(&lines::opening(d));
     if let Some(c) = &d.map_change {
         let from = c
             .from
@@ -636,7 +686,7 @@ pub fn digest_markdown(project_name: &str, board_url: &str, d: &Digest) -> Strin
     }
     let a_day = if d.population.is_some() { " a day" } else { "" };
     s.push_str(&format!(
-        "- **Active users{a_day}:** {} {}\n",
+        "- **Active people{a_day}:** {} {}\n",
         d.users.now,
         people_trend(&d.users)
     ));
@@ -659,6 +709,8 @@ pub fn digest_markdown(project_name: &str, board_url: &str, d: &Digest) -> Strin
     if let Some(b) = &d.population {
         s.push_str(&format!("\n{}\n", b.note));
     }
+    s.push_str(&lines::measures(d));
+    s.push_str(&lines::changes(d));
     if !d.tasks.is_empty() {
         s.push_str("\n## Completed tasks\n\n");
         for (k, t) in &d.tasks {
@@ -687,7 +739,7 @@ pub fn digest_markdown(project_name: &str, board_url: &str, d: &Digest) -> Strin
         }
     }
     if !d.frictions.is_empty() {
-        s.push_str("\n## Frictions in the recorded sessions\n\n");
+        s.push_str("\n## Struggles in the recorded sessions\n\n");
         for f in &d.frictions {
             let page = f
                 .page
@@ -726,7 +778,7 @@ pub fn digest_markdown(project_name: &str, board_url: &str, d: &Digest) -> Strin
         ));
         for (name, points) in &a.falls {
             s.push_str(&format!(
-                "- {name}: {points} points of active users against the 30 days before\n"
+                "- {name}: {points} points of active people against the 30 days before\n"
             ));
         }
     }
@@ -755,7 +807,7 @@ pub fn digest_markdown(project_name: &str, board_url: &str, d: &Digest) -> Strin
             s.push_str(&format!("- {line} — **{st}**\n"));
         }
     }
-    s.push_str(&format!("\nOpen the board: {board_url}\n"));
+    s.push_str(&format!("\nOpen Home: {board_url}\n"));
     s
 }
 
@@ -787,7 +839,7 @@ pub fn digests_markdown(portfolio_url: &str, sections: &[DigestSection<'_>]) -> 
                 }
             }
             Err(why) => s.push_str(&format!(
-                "## {}: your week\n\nNot available now: {why}\n\nOpen the board: {}\n",
+                "## {}: your week\n\nNot available now: {why}\n\nOpen Home: {}\n",
                 sec.name, sec.board_url
             )),
         }

@@ -1,7 +1,7 @@
 //! Micro-surveys (D-016).
 //!
-//! - Admin (bearer): `GET /api/projects/{id}/surveys` (definitions and
-//!   results), `PUT|DELETE /api/projects/{id}/surveys/{key}`.
+//! - Admin (bearer): `GET /api/projects/{id}/surveys` (`surveys.list`:
+//!   definitions and results), `PUT|DELETE /api/projects/{id}/surveys/{key}`.
 //! - Public: eligible surveys ride along with `GET /flags` (see `flags.rs`).
 //! - Dashboard: `/p/{id}/surveys` (results), `POST /p/{id}/surveys/{key}`
 //!   (admins: switch on/off, sample).
@@ -10,11 +10,14 @@
 //!   or an edit never switches it on, and changing its question or target
 //!   switches it off ([`Survey::held_off`]).
 
-use axum::extract::{Form, Path, State};
+use axum::extract::{Form, Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Redirect, Response};
 use axum::routing::{get, post, put};
 use axum::{Json, Router};
+use openlens_engine::commands::surveys::{self, UNREAD};
+use openlens_engine::commands::{Caller, Command, Error};
+use openlens_engine::surveys::SurveyResults;
 use openlens_flags::survey::Survey;
 use serde::Deserialize;
 use serde_json::json;
@@ -51,6 +54,14 @@ pub(crate) async fn read(state: &AppState, project: &str) -> Result<Vec<Survey>,
         .collect())
 }
 
+/// The page, when they cannot be read.
+pub(crate) fn unread(err: &str) -> Response {
+    crate::web::html_page(
+        StatusCode::SERVICE_UNAVAILABLE,
+        openlens_ui::message(UNREAD, err),
+    )
+}
+
 /// [`read`], for what has no way to say that they could not be read: none
 /// then.
 pub(crate) async fn load(state: &AppState, project: &str) -> Vec<Survey> {
@@ -77,32 +88,71 @@ async fn project(state: &AppState, id: &str) -> Option<openlens_meta::Project> {
         .ok()?
 }
 
+/// The answers to `surveys` over 30 days, or why they cannot be read, in words
+/// for anyone who may open the page: the error itself is for the server's log.
+/// The free answers come with them when `texts`: for an admin only, as those
+/// of the feedback (D-116).
 pub(crate) async fn results(
     state: &AppState,
     project: &str,
-) -> Vec<openlens_engine::SurveyResults> {
-    let map = crate::load_map(state, project).await;
-    let src = openlens_engine::source(map.as_ref().map(|(m, _)| m));
-    openlens_engine::survey_results(
-        &state.query,
-        project,
-        &src,
-        &openlens_engine::Filters::default(),
-    )
-    .await
-    .unwrap_or_default()
+    surveys: &[Survey],
+    texts: bool,
+) -> Result<Vec<SurveyResults>, String> {
+    let f = openlens_engine::Filters::default();
+    let read = async {
+        let period = f.period(&state.query, project, 30).await?;
+        surveys::results(state, project, surveys, (&f, &period), texts).await
+    };
+    read.await.map_err(|err| {
+        tracing::warn!(project, %err, "the answers of the surveys could not be read");
+        openlens_engine::UnreadReason::of(&err).words().to_owned()
+    })
 }
 
+#[derive(Deserialize)]
+struct ListQuery {
+    #[serde(flatten)]
+    f: crate::api::FilterQuery,
+    /// Days read (a string: a flattened query takes no numbers).
+    days: Option<String>,
+}
+
+/// `GET /api/projects/{id}/surveys` (bearer): `surveys.list`, the free answers
+/// included.
 async fn admin_list(
     State(state): State<AppState>,
     headers: HeaderMap,
     Path(id): Path<String>,
+    Query(q): Query<ListQuery>,
 ) -> Response {
     if !auth::has_bearer(&state, &headers) {
         return err(StatusCode::UNAUTHORIZED, "admin bearer token required");
     }
-    Json(json!({ "surveys": load(&state, &id).await, "results": results(&state, &id).await }))
-        .into_response()
+    let days = q.days.as_deref().map(str::trim).filter(|d| !d.is_empty());
+    let days = match days.map(str::parse).transpose() {
+        Ok(d) => d,
+        Err(_) => {
+            return err(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "days must be a whole number",
+            );
+        }
+    };
+    let input = surveys::ListInput {
+        project: id,
+        filters: q.f.filters("UTC"),
+        days,
+    };
+    let caller = Caller {
+        detail: true,
+        ..Caller::default()
+    };
+    match surveys::List::run(&state, &caller, input).await {
+        Ok(v) => Json(v).into_response(),
+        Err(Error::NotFound) => err(StatusCode::NOT_FOUND, "unknown project"),
+        Err(Error::Invalid(m)) => err(StatusCode::UNPROCESSABLE_ENTITY, &m),
+        Err(e) => err(StatusCode::SERVICE_UNAVAILABLE, &e.to_string()),
+    }
 }
 
 async fn admin_put(
@@ -118,7 +168,11 @@ async fn admin_put(
         return err(StatusCode::NOT_FOUND, "unknown project");
     }
     s.key = key;
-    let old = load(&state, &id).await.into_iter().find(|x| x.key == s.key);
+    // Unread, it could not say what keeps a follow-up question off.
+    let old = match read(&state, &id).await {
+        Ok(all) => all.into_iter().find(|x| x.key == s.key),
+        Err(e) => return err(StatusCode::SERVICE_UNAVAILABLE, &format!("{UNREAD}: {e}")),
+    };
     let s = s.held_off(old.as_ref());
     match save(&state, &id, &s).await {
         Ok(()) => {
@@ -164,20 +218,41 @@ async fn page(
             openlens_ui::message("Not found", "No such project."),
         );
     };
-    let (surveys, res) = (load(&state, &p.id).await, results(&state, &p.id).await);
-    let sizes = crate::cohorts::sizes(&state, &p.id, &surveys).await;
+    let caller = crate::commands::caller(&state, &headers);
+    let input = surveys::ListInput {
+        project: p.id.clone(),
+        ..surveys::ListInput::default()
+    };
+    let read = match surveys::List::run(&state, &caller, input).await {
+        Ok(r) => r,
+        Err(e) => return unread(&e.to_string()),
+    };
+    if let Some(why) = &read.results_unread {
+        tracing::warn!(project = %p.id, why, "the answers of the surveys could not be read");
+    }
+    let asked: Vec<Survey> = read.surveys.iter().map(|x| x.survey.clone()).collect();
+    let (sizes, map) = tokio::join!(
+        crate::cohorts::sizes(&state, &p.id, &asked),
+        crate::load_map(&state, &p.id)
+    );
     let viewer = auth::viewer(&state, &headers);
-    let admin = viewer.as_ref().is_some_and(|v| v.admin);
-    let may_change = viewer.is_some_and(|v| v.can_wire());
     let info = openlens_ui::ProjectInfo {
         id: &p.id,
         name: &p.name,
         key: &p.api_key,
     };
-    crate::web::html_page(
-        StatusCode::OK,
-        openlens_ui::surveys(&info, &surveys, &res, &sizes, admin, may_change),
-    )
+    let unknown = read.results_unread.as_deref().unwrap_or(UNREAD);
+    let view = openlens_ui::SurveysView {
+        surveys: &read.surveys,
+        results: read.results.as_deref().ok_or(unknown),
+        days: &(&read.period).into(),
+        texts: read.texts,
+        map: map.as_ref().map(|(m, _)| m),
+        sizes: &sizes,
+        admin: viewer.as_ref().is_some_and(|v| v.admin),
+        may_change: viewer.is_some_and(|v| v.can_wire()),
+    };
+    crate::web::html_page(StatusCode::OK, openlens_ui::surveys(&info, &view))
 }
 
 #[derive(Deserialize)]
@@ -194,7 +269,10 @@ async fn page_update(
     Path((id, key)): Path<(String, String)>,
     Form(form): Form<SurveyForm>,
 ) -> Response {
-    let all = load(&state, &id).await;
+    let all = match read(&state, &id).await {
+        Ok(s) => s,
+        Err(e) => return unread(&e),
+    };
     let Some(old) = all.into_iter().find(|s| s.key == key) else {
         return err(StatusCode::NOT_FOUND, "no such survey");
     };

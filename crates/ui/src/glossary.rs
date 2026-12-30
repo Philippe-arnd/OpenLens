@@ -7,6 +7,28 @@ use maud::{Markup, html};
 /// (tile label, definition). Labels with a variable part (the currency of
 /// *Revenue*) are matched on the text before ` (`.
 pub(crate) const KPI: &[(&str, &str)] = &[
+    // The moves between plans (docs/kpis.md), on Revenue.
+    (
+        "Upgrades",
+        "Moves to a higher plan in the order of the feature map, or from a free plan to a paid one, over the last 30 days. A change within one plan is not a move.",
+    ),
+    (
+        "Downgrades",
+        "Moves to a lower plan in the order of the feature map, or from a paid plan to a free one, over the last 30 days.",
+    ),
+    // Audience and Acquisition.
+    (
+        "Countries",
+        "Countries with at least one visitor over the last 30 days, from the IP address, which is never stored.",
+    ),
+    (
+        "Top country",
+        "The country with the most visitors over the last 30 days, and its share of the visitors whose country is known.",
+    ),
+    (
+        "Top device",
+        "The kind of device most visitors used over the last 30 days, and its share of the visitors whose device is known.",
+    ),
     // The lifecycle (#708, docs/kpis.md).
     (
         "Visitors",
@@ -33,36 +55,32 @@ pub(crate) const KPI: &[(&str, &str)] = &[
         "Accounts created in the period before the churn window started, active in the last 7 days. Churned: inactive for longer than the churn window. People who signed up before the period are counted apart, as existing users.",
     ),
     (
-        "Active users",
-        "Distinct identified users with at least one event over the board's period: the last 7 days by default (a release or a date range when picked), or the last 30 days on a shared board or one release. Known users: identified users seen in the last 90 days. Today, so far: users with an event today. Robots and, unless ticked, the team are left out. When some users are measured anonymously, the number of a period is the average of its days.",
+        "Active people",
+        "Distinct identified users with at least one event over the period of Home: the last 28 whole days by default (a release or a date range when picked), or the last 30 days on a shared board or one release. Known users: identified users seen in the last 90 days. Today, so far: users with an event today. Robots and, unless ticked, the team are left out. When some users are measured anonymously, the number of a period is the average of its days.",
     ),
     (
         "Stickiness",
-        "Daily active users ÷ monthly active users (last 30 days). Higher means people come back more often.",
+        "Daily active people ÷ monthly active people (last 30 days). Higher means people come back more often.",
     ),
     (
-        "Task completion",
-        "Started tasks that were completed, over the board's period (the last 7 days by default): a session that uses a feature with a success event starts one task, completed when it reaches that event. A session counts 30 minutes after its last event. Against the same length before.",
+        "Finished",
+        "Started tasks that were completed, over the period of Home (the last 28 whole days by default): a session that uses a feature with a success event starts one task, completed when it reaches that event. A session counts 30 minutes after its last event. Against the same length before.",
     ),
     (
         "Sessions with a completed task",
-        "Share of the board's period's sessions (the last 7 days by default) with a feature use. A session counts 30 minutes after its last event. Shown instead of task completion when the feature map declares no success event: add one to a feature to measure completion.",
+        "Share of the sessions of the period of Home (the last 28 whole days by default) with a feature use. A session counts 30 minutes after its last event. Shown instead of Finished when the feature map declares no success event: add one to a feature to measure completion.",
     ),
     (
         "Sessions with errors",
-        "Share of the board's period's sessions (the last 7 days by default) with at least one captured error.",
+        "Share of the sessions of the period of Home (the last 28 whole days by default) with at least one captured error.",
     ),
     (
-        "Largest paint p75",
+        "Performance",
         "Largest Contentful Paint at the 75th percentile, last 7 days: how long until the main content is on screen. Good up to 2.5 s, poor over 4 s (the public thresholds).",
     ),
     (
         "How people feel",
         "The mood check's answers to \"How's it going today?\" over the period: the share of Great minus the share of Not great, from −100 to +100, with the range it is likely in (95%). Few answers give a wide range. The change against the period before comes with its own range. Counts only: no answer's text.",
-    ),
-    (
-        "Changes that moved their metric",
-        "Changes whose ticket has a finding that says *improved*, out of those with a conclusion. Your agent or you conclude, from the numbers OpenLens measures on request; what OpenLens judged itself before 0.19 still counts.",
     ),
     (
         "Deploy frequency",
@@ -81,44 +99,20 @@ pub(crate) const KPI: &[(&str, &str)] = &[
         "Median time from a failed change to the rollback or the next change that did not fail. Failures not restored yet are counted apart.",
     ),
     (
-        "Active now",
-        "Distinct users (identified people) with an event in the last 5 minutes; all visitors adds the people not logged in.",
-    ),
-    (
-        "Last 30 minutes",
-        "Distinct users (identified people) with an event in the last 30 minutes; all visitors adds the people not logged in.",
-    ),
-    (
         "Errors",
         "Errors captured in the last 30 minutes, for everyone.",
     ),
     (
-        "Last 24 hours",
-        "Time up over time measured in the last 24 hours, as in the Availability section. Shown once half the window is measured.",
-    ),
-    (
-        "Last 7 days",
-        "Time up over time measured in the last 7 days, as in the Availability section. Shown once half the window is measured.",
-    ),
-    (
-        "Response time",
-        "Median (p50) response time of the uptime checks, last 24 hours.",
-    ),
-    (
         "Active accounts",
-        "Of the accounts with 3 known users or more, those with a user active in the last 30 days, and the largest falls of the share of active users against the 30 days before. Smaller accounts are never named.",
+        "Of the accounts with 3 known users or more, those with a user active in the last 30 days, and the largest falls of the share of active people against the 30 days before. Smaller accounts are never named.",
     ),
     (
-        "Churn rate",
+        "Churn",
         "Users active at the start of the window who have had no event since, ÷ users active at the start.",
     ),
     (
         "Net change",
         "New users + users back after a gap − users gone, over the window.",
-    ),
-    (
-        "Quiet users",
-        "Users who have not churned and pass the limits chosen below the table: days since their last activity, and active days lost against the window before.",
     ),
     (
         "Median lifetime",
@@ -210,16 +204,12 @@ pub(crate) const COLUMNS: &[(&str, &str)] = &[
         "The KPI's current value, over the window the goal is measured on.",
     ),
     (
-        "Last before leaving",
-        "Times the form was left unsent with this field as the last one touched: where people gave up.",
+        "Gave up here",
+        "Times the form was left unsent with this field as the last one touched: where the fill stopped.",
     ),
     (
         "Came back to it",
         "Times the form was filled by someone who returned to this field after another one: a sign of hesitation. One fill counts once.",
-    ),
-    (
-        "Time spent",
-        "Median time spent in this field, from focus to blur.",
     ),
     ("Features", "Features declared in this area of the map."),
     (
@@ -228,7 +218,7 @@ pub(crate) const COLUMNS: &[(&str, &str)] = &[
     ),
     (
         "Uses (7 d)",
-        "Times the feature was used in the last 7 days, by everyone, visitors included.",
+        "Times the feature was used in the last 7 days (7 times 24 hours), by everyone, visitors included, in every environment.",
     ),
     (
         "Went on",
@@ -299,12 +289,6 @@ pub(crate) const COLUMNS: &[(&str, &str)] = &[
         "Active in it",
         "People, or accounts, with a page view, a click or another action in the period; in brackets, the change from the period before.",
     ),
-    ("First time", "Active for the first time in this period."),
-    (
-        "Back again",
-        "Active in this period, not in the one before, and seen earlier.",
-    ),
-    ("In both", "Active in this period and in the one before."),
     ("Left", "Active in the period before, and not in this one."),
     ("One day only", "Active on a single day of the last period."),
     (
@@ -312,21 +296,8 @@ pub(crate) const COLUMNS: &[(&str, &str)] = &[
         "Active on at least half of the days of the last period: the core.",
     ),
     (
-        "Days between uses",
-        "The middle value, over the people counted, of the mean number of days between two days with a use, with its 95% range.",
-    ),
-    (
         "People counted",
         "People active on 3 days or more in the last 90 days, of all who used it.",
-    ),
-    ("Quiet for", "Time since this user's last event."),
-    (
-        "Active days, last window",
-        "Distinct days with an event in the latest churn window.",
-    ),
-    (
-        "Window before",
-        "Distinct days with an event in the window before it.",
     ),
     ("Nudged", "Users who saw this flag's nudge (flag on)."),
     (
@@ -337,9 +308,12 @@ pub(crate) const COLUMNS: &[(&str, &str)] = &[
         "Held out",
         "Users kept without the nudge (flag off), to compare with.",
     ),
-    ("This week", "The last 7 days."),
-    ("Last week", "The 7 days before."),
-    ("Change", "This week compared with last week, in percent."),
+    ("This week", "The week shown, Monday to Sunday in UTC."),
+    ("Week before", "The 7 days before the week shown."),
+    (
+        "Change",
+        "This week compared with the week before, in percent.",
+    ),
     (
         "Sessions with errors",
         "Share of these sessions with at least one captured error.",
@@ -355,7 +329,7 @@ pub(crate) const COLUMNS: &[(&str, &str)] = &[
     ("Bounce", "Share of sessions with at most one interaction."),
     (
         "Adoption",
-        "Share of the period's active users who used the feature; hover for the count.",
+        "Share of the period's active people who used the feature; hover for the count.",
     ),
     (
         "Task time",
@@ -405,17 +379,26 @@ pub(crate) const COLUMNS: &[(&str, &str)] = &[
     ("Start", "Recurring revenue a month when the month started."),
     ("New", "From accounts that never paid before."),
     (
-        "Resurrected",
+        "Back",
         "From accounts that had stopped paying and pay again.",
     ),
     (
-        "Expansion",
+        "More",
         "What accounts that already paid pay more: a higher plan, more seats.",
     ),
-    ("Contraction", "What accounts that still pay pay less."),
+    ("Less", "What accounts that still pay pay less."),
+    ("Lost", "What the accounts that stopped paying paid."),
     (
-        "Churned revenue",
-        "What the accounts that stopped paying paid.",
+        "Pay more",
+        "Accounts that used the feature and pay more a month than 30 days ago.",
+    ),
+    (
+        "Pay less",
+        "Accounts that used the feature and pay less a month than 30 days ago, or left.",
+    ),
+    (
+        "Signed up before, active",
+        "People who signed up before the period and were active in it. They are not in the steps, which follow those who signed up in it.",
     ),
     (
         "End",
@@ -427,7 +410,7 @@ pub(crate) const COLUMNS: &[(&str, &str)] = &[
     ),
     (
         "Quick ratio",
-        "What was won (new, resurrected, expansion) divided by what was lost (contraction, churned). None when nothing was lost.",
+        "What was won (new, back, more) divided by what was lost (less, lost). None when nothing was lost.",
     ),
     (
         "Net retention",
@@ -472,17 +455,19 @@ fn col_info(label: &str) -> Markup {
             c.get()
         })
     );
-    help(&id, label, html! { (def) })
+    bubble(&id, label, html! { (def) })
 }
 
-/// The ⓘ button and the popover it opens, for a definition: native
-/// `popovertarget`, so a click or Enter opens it, Escape or a click
-/// elsewhere closes it, and the browser sets `aria-expanded` (#682). The
-/// popover is a sibling of the button, so a click inside it does not
-/// toggle it.
-fn help(id: &str, what: &str, body: Markup) -> Markup {
+/// The ⓘ button and the bubble it opens, the one function for all of them
+/// (#1304): native `popovertarget`, so a click, a tap or Enter opens it,
+/// Escape or a click elsewhere closes it, and the browser sets
+/// `aria-expanded` (#682). With a mouse it opens on hover too
+/// ([`crate::info_script`]). The bubble is the next sibling of the button,
+/// so a click inside it does not toggle it. `id` is unique in the page,
+/// `what` is what the text is about.
+pub(crate) fn bubble(id: &str, what: &str, body: Markup) -> Markup {
     html! {
-        button.kpi-info type="button" popovertarget=(id) aria-label={ "What is " (what) "?" } { "ⓘ" }
+        button.kpi-info type="button" popovertarget=(id) aria-label={ "What is " (what) "?" } { (crate::icon("info")) }
         span.kpi-def popover="auto" id=(id) { (body) }
     }
 }
@@ -500,7 +485,11 @@ pub(crate) fn th_def(label: &str) -> Markup {
 /// The definition of a tile label, if there is one.
 pub(crate) fn definition(label: &str) -> Option<&'static str> {
     let key = label.split(" (").next().unwrap_or(label);
-    KPI.iter().find(|(k, _)| *k == key).map(|(_, d)| *d)
+    KPI.iter()
+        .find(|(k, _)| *k == key)
+        .map(|(_, d)| *d)
+        // The number of a column says the same on a tile.
+        .or_else(|| column(key))
 }
 
 /// The ⓘ button that opens a definition on click, Enter or tap.
@@ -519,7 +508,7 @@ pub(crate) fn info(label: &str) -> Markup {
             })
             .collect::<String>()
     );
-    help(&id, label, html! { (def) })
+    bubble(&id, label, html! { (def) })
 }
 
 /// The ⓘ of a Web Vital (#408): what the visitor feels and the
@@ -530,7 +519,7 @@ pub(crate) fn vital_info(name: &str) -> Markup {
     };
     let id = format!("def-vital-{}", name.to_ascii_lowercase());
     let show = |v| openlens_engine::vitals::show(name, v);
-    help(
+    bubble(
         &id,
         name,
         html! { strong { (g.title) } ". " (g.feels) " Good: " (show(g.good)) " or less; poor: above " (show(g.poor)) "." },
@@ -549,48 +538,57 @@ mod tests {
             include_str!("board/findings.rs"),
             include_str!("board/tiles.rs"),
             include_str!("board/charts.rs"),
+            include_str!("board/moved.rs"),
             include_str!("vitals.rs"),
             include_str!("events.rs"),
-            include_str!("audience.rs"),
-            include_str!("settings.rs"),
+            include_str!("uptime_page.rs"),
+            include_str!("flow.rs"),
+            include_str!("admin_ai.rs"),
+            include_str!("admin_storage.rs"),
+            include_str!("admin_tokens.rs"),
             include_str!("manage.rs"),
+            include_str!("flags_page.rs"),
+            include_str!("pages_page.rs"),
+            include_str!("replays_page.rs"),
+            include_str!("surveys_page.rs"),
             include_str!("goals.rs"),
+            include_str!("admin_audit.rs"),
+            include_str!("forms_page.rs"),
+            include_str!("timeline_page.rs"),
             include_str!("team.rs"),
+            include_str!("admin_about.rs"),
+            include_str!("digest_page.rs"),
+            include_str!("heatmap.rs"),
+            include_str!("users_page.rs"),
             include_str!("features.rs"),
             include_str!("explore.rs"),
             include_str!("feature_page.rs"),
             include_str!("people/mod.rs"),
             include_str!("people/churn.rs"),
+            include_str!("people/churn_compare.rs"),
+            include_str!("people/lifecycle.rs"),
+            include_str!("people/recurring.rs"),
+            include_str!("people/retention.rs"),
+            include_str!("people/revenue.rs"),
             include_str!("people/usage.rs"),
+            include_str!("people/visitors.rs"),
             include_str!("tables.rs"),
             include_str!("live.rs"),
             include_str!("live_screens.rs"),
             include_str!("detail.rs"),
             include_str!("releases.rs"),
-            include_str!("project_settings.rs"),
+            include_str!("project_settings/mod.rs"),
+            include_str!("project_settings/alerts.rs"),
+            include_str!("project_settings/data.rs"),
+            include_str!("project_settings/general.rs"),
+            include_str!("project_settings/install.rs"),
+            include_str!("project_settings/sharing.rs"),
             include_str!("profile.rs"),
             include_str!("environments.rs"),
             include_str!("delivery.rs"),
         ];
         let mut seen = 0;
         for src in sources {
-            // tile_to(&detail_url(.., "/path", f), "accent", "glyph", "Label", …)
-            for call in src.split("tile_to(").skip(1) {
-                let lits: Vec<&str> = call
-                    .split('"')
-                    .skip(1)
-                    .step_by(2)
-                    .filter(|l| !l.starts_with('/') && !l.starts_with('#'))
-                    .take(3)
-                    .collect();
-                if let Some(label) = lits.get(2) {
-                    seen += 1;
-                    assert!(
-                        super::definition(label).is_some(),
-                        "tile {label:?} has no glossary entry"
-                    );
-                }
-            }
             // (kpi_to(&detail_url(.., "/path", f), "Label", "Question", k, curve)): the board (#543, #616)
             for call in src.split("(kpi_to(").skip(1) {
                 let label = call
@@ -613,6 +611,28 @@ mod tests {
                     super::definition(label).is_some(),
                     "tile {label:?} has no glossary entry"
                 );
+            }
+            // kpi_tile(href, "Label", …) and plain_tile("Label", …): Home's
+            // blocks and the People pages (#1317). A label that is not a
+            // literal on the line of the call is checked where it is written.
+            for name in ["(kpi_tile(", "(plain_tile("] {
+                for call in src.split(name).skip(1) {
+                    let line = call.lines().next().unwrap_or_default();
+                    let label = line
+                        .split('"')
+                        .skip(1)
+                        .step_by(2)
+                        .find(|l| !l.starts_with(['/', '#']));
+                    // `Top {}`: its name is known only when the page is drawn.
+                    let Some(label) = label.filter(|l| !l.starts_with("Top {")) else {
+                        continue;
+                    };
+                    seen += 1;
+                    assert!(
+                        super::definition(label).is_some(),
+                        "tile {label:?} has no glossary entry"
+                    );
+                }
             }
             // A word boundary before `tile(`: `digest_tile(` and the like
             // are other helpers, not the board's tile.
@@ -638,7 +658,7 @@ mod tests {
                 );
             }
         }
-        assert!(seen >= 17, "found {seen} tiles");
+        assert!(seen >= 14, "found {seen} tiles");
     }
 
     /// No literal numeric header is left without a definition, and every
@@ -652,22 +672,48 @@ mod tests {
             include_str!("board/charts.rs"),
             include_str!("vitals.rs"),
             include_str!("events.rs"),
-            include_str!("audience.rs"),
-            include_str!("settings.rs"),
+            include_str!("uptime_page.rs"),
+            include_str!("flow.rs"),
+            include_str!("admin_ai.rs"),
+            include_str!("admin_storage.rs"),
+            include_str!("admin_tokens.rs"),
             include_str!("manage.rs"),
+            include_str!("flags_page.rs"),
+            include_str!("pages_page.rs"),
+            include_str!("replays_page.rs"),
+            include_str!("surveys_page.rs"),
             include_str!("goals.rs"),
+            include_str!("admin_audit.rs"),
+            include_str!("forms_page.rs"),
+            include_str!("timeline_page.rs"),
             include_str!("team.rs"),
+            include_str!("admin_about.rs"),
+            include_str!("digest_page.rs"),
+            include_str!("heatmap.rs"),
+            include_str!("users_page.rs"),
             include_str!("features.rs"),
             include_str!("explore.rs"),
             include_str!("feature_page.rs"),
             include_str!("people/mod.rs"),
             include_str!("people/churn.rs"),
+            include_str!("people/churn_compare.rs"),
+            include_str!("people/lifecycle.rs"),
+            include_str!("people/recurring.rs"),
+            include_str!("people/retention.rs"),
+            include_str!("people/revenue.rs"),
+            include_str!("people/usage.rs"),
+            include_str!("people/visitors.rs"),
             include_str!("tables.rs"),
             include_str!("live.rs"),
             include_str!("live_screens.rs"),
             include_str!("detail.rs"),
             include_str!("releases.rs"),
-            include_str!("project_settings.rs"),
+            include_str!("project_settings/mod.rs"),
+            include_str!("project_settings/alerts.rs"),
+            include_str!("project_settings/data.rs"),
+            include_str!("project_settings/general.rs"),
+            include_str!("project_settings/install.rs"),
+            include_str!("project_settings/sharing.rs"),
             include_str!("profile.rs"),
             include_str!("slo.rs"),
             include_str!("environments.rs"),

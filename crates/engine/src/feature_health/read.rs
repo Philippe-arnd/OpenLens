@@ -18,6 +18,7 @@ use super::{
 };
 use crate::mapdays::MapDays;
 use crate::maphealth::ROUTE_SQL;
+use crate::performance::{MEASURED, Visits, good_sql, visits_of};
 use crate::population::user_days;
 use crate::ttfb::{Sample, TtfbBreakdown};
 use crate::vital_parts::PHASES;
@@ -296,6 +297,8 @@ struct Lcp {
     /// Slow measurements that carried the parts.
     timed: i64,
     first_byte: Option<f64>,
+    /// Their mean load time.
+    load: Option<f64>,
 }
 
 /// A finite, non-negative number of `r`.
@@ -393,6 +396,7 @@ pub(crate) async fn speed(
                 phase,
                 timed,
                 first_byte: (timed > 0).then(|| float(r, "ttfb") / timed as f64),
+                load: (timed > 0 && all > 0.0).then_some(all / timed as f64),
             },
         );
     }
@@ -420,8 +424,11 @@ pub(crate) async fn speed(
                     let t = ttfb
                         .get(path)
                         .and_then(|b| Some((b.leading()?, b.median_ms.as_ref().map(|x| x.server))));
+                    let share = m.phase.map(|(_, share)| share);
                     SlowCause {
-                        share: m.phase.map(|(_, share)| share),
+                        share,
+                        part_ms: share.zip(m.load).map(|(share, load)| share * load),
+                        load_ms: m.load,
                         samples: m.timed,
                         ..slow_cause(m.phase.map(|(k, _)| k), t, m.first_byte)
                     }
@@ -443,9 +450,50 @@ pub(crate) async fn speed(
     Ok((out, total))
 }
 
+/// Performance on each of `pages`, its routes, last [`DAYS`] days, and over
+/// all of them together: the visits that sent a measure there, and those that
+/// did well, by the rule of Home ([`crate::performance`]). A page that nobody
+/// measured is not in the first.
+pub(crate) async fn performance(
+    q: &QueryEngine,
+    project: &str,
+    src: &str,
+    f: &Filters,
+    pages: &[(String, i64)],
+) -> Result<(BTreeMap<String, Visits>, Visits)> {
+    let paths: Vec<String> = pages.iter().map(|(p, _)| p.clone()).collect();
+    let Some(l) = list(&paths)? else {
+        return Ok((BTreeMap::new(), Visits::default()));
+    };
+    // A visit is grouped per page, then over them all: that row has no page.
+    let sql = format!(
+        "SELECT page, count(*) AS visits, sum(CASE WHEN {good} THEN 1 ELSE 0 END) AS good FROM \
+         (SELECT session_id, page, {worst} FROM \
+          (SELECT session_id, {ROUTE_SQL} AS page, event, vital_name, vital_value, \
+                  vital_render_delay FROM {src} \
+           WHERE {w} AND event = '$vital' AND session_id IS NOT NULL AND {ROUTE_SQL} IN ({l})) e \
+          GROUP BY GROUPING SETS ((session_id, page), (session_id))) v \
+         WHERE {MEASURED} GROUP BY page",
+        good = good_sql(),
+        worst = openlens_query::visit_vitals_sql(),
+        w = f.clause(DAYS)?,
+    );
+    let q = q.with_params(&f.params()?);
+    let (mut by, mut all) = (BTreeMap::new(), Visits::default());
+    for r in &q.sql(project, &sql).await?.rows {
+        match text(r, "page") {
+            Some(page) => {
+                by.insert(page, visits_of(r));
+            }
+            None => all = visits_of(r),
+        }
+    }
+    Ok((by, all))
+}
+
 /// The slow first bytes of `pages` (routes), last [`DAYS`] days, as TTFB's
-/// breakdown per page (#958).
-async fn first_bytes(
+/// breakdown per page (#958); the latest when there are too many.
+pub(super) async fn first_bytes(
     q: &QueryEngine,
     project: &str,
     src: &str,
@@ -460,7 +508,7 @@ async fn first_bytes(
         "SELECT {ROUTE_SQL} AS page, vital_value AS v, ttfb_wait AS wait, ttfb_dns AS dns, ttfb_connect AS connect, \
          ttfb_server AS server, net_rtt AS rtt, net_type AS network \
          FROM {src} WHERE {w} AND event = '$vital' AND vital_name = 'TTFB' AND vital_value > {good} \
-         AND {ROUTE_SQL} IN ({l}) LIMIT {}",
+         AND {ROUTE_SQL} IN ({l}) ORDER BY timestamp DESC, uuid LIMIT {}",
         crate::ttfb::MAX_SAMPLES
     );
     let mut by: BTreeMap<String, Vec<Sample>> = BTreeMap::new();

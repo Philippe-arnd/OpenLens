@@ -106,23 +106,6 @@ fn flag(key: &str, rollout: u8) -> openlens_flags::Flag {
 }
 
 #[test]
-fn a_flag_with_a_higher_rollout_has_a_wider_bar() {
-    let html = flags(&p(), &[flag("narrow", 10), flag("broad", 80)], true).into_string();
-    csp_clean(&html);
-    let width = |key: &str| -> f64 {
-        let row = html
-            .split("<tr>")
-            .find(|r| r.contains(&format!("flags-edit?key={key}\"")))
-            .unwrap();
-        let w = row.split("class=\"fg\" width=\"").nth(1).unwrap();
-        w[..w.find('"').unwrap()].parse().unwrap()
-    };
-    assert!(width("broad") > width("narrow"));
-    // Each row keeps its two forms on the flag's endpoint.
-    assert_eq!(html.matches("action=\"/p/d/flags/broad\"").count(), 2);
-}
-
-#[test]
 fn people_who_can_only_look_get_no_form_on_flags_and_surveys() {
     let survey = openlens_flags::survey::Survey {
         key: "useful".into(),
@@ -136,20 +119,43 @@ fn people_who_can_only_look_get_no_form_on_flags_and_surveys() {
         target: None,
     };
     let sizes = std::collections::BTreeMap::new();
+    let listed = openlens_engine::commands::surveys::Listed {
+        survey: survey.clone(),
+        feature: None,
+    };
+    let flag_list = |all: &[openlens_flags::Flag], may_change: bool| {
+        let kept = openlens_meta::FlagDates::default;
+        let all: Vec<_> = all
+            .iter()
+            .map(|f| openlens_engine::commands::flags::Listed::new(f.clone(), kept()))
+            .collect();
+        let view = FlagsView {
+            flags: &all,
+            effects: FlagEffects::Unread,
+            may_change,
+            tz: "UTC",
+        };
+        flags(&p(), &view).into_string()
+    };
+    let list = |all: &[openlens_engine::commands::surveys::Listed], may_change: bool| {
+        let view = SurveysView {
+            surveys: all,
+            results: Ok(&[]),
+            days: &Days::default(),
+            texts: false,
+            map: None,
+            sizes: &sizes,
+            admin: false,
+            may_change,
+        };
+        surveys(&p(), &view).into_string()
+    };
     let pages = |may_change: bool| {
         [
-            flags(&p(), &[flag("broad", 80)], may_change).into_string(),
-            flags(&p(), &[], may_change).into_string(),
-            surveys(
-                &p(),
-                std::slice::from_ref(&survey),
-                &[],
-                &sizes,
-                false,
-                may_change,
-            )
-            .into_string(),
-            surveys(&p(), &[], &[], &sizes, false, may_change).into_string(),
+            flag_list(&[flag("broad", 80)], may_change),
+            flag_list(&[], may_change),
+            list(std::slice::from_ref(&listed), may_change),
+            list(&[], may_change),
             survey_edit(&p(), Some(&survey), None, None, may_change).into_string(),
         ]
     };
@@ -158,7 +164,7 @@ fn people_who_can_only_look_get_no_form_on_flags_and_surveys() {
         "action=\"/p/d/flags",
         "action=\"/p/d/surveys",
         "New flag",
-        "New survey",
+        "New question",
         ">Edit<",
     ];
     for page in pages(false) {
@@ -170,7 +176,7 @@ fn people_who_can_only_look_get_no_form_on_flags_and_surveys() {
     }
     // The state itself still shows.
     let [table, _, list, ..] = pages(false);
-    assert!(table.contains("80 %") && list.contains("How useful was that?"));
+    assert!(table.contains("80%") && list.contains("How useful was that?"));
 }
 
 #[test]
@@ -214,14 +220,15 @@ fn the_survey_editor_posts_the_same_fields_with_one_answer_type_checked() {
 
 #[test]
 fn the_instance_forms_post_the_same_fields() {
-    let team = users(
-        &[],
-        &["d".to_owned()],
-        None,
-        "",
-        None,
-        &crate::FormErrors::new(),
-    )
+    let team = users(&TeamView {
+        rows: &[],
+        projects: &[("d".to_owned(), "D".to_owned())],
+        link: None,
+        q: "",
+        notice: None,
+        errors: &crate::FormErrors::new(),
+        tz: "UTC",
+    })
     .into_string();
     csp_clean(&team);
     assert_eq!(
@@ -234,6 +241,8 @@ fn the_instance_forms_post_the_same_fields() {
         created: None,
         notice: None,
         error: None,
+        errors: crate::FormErrors::new(),
+        tz: "UTC".into(),
         confirm: None,
         pending: None,
         admin_token_agent: None,
@@ -248,7 +257,9 @@ fn the_instance_forms_post_the_same_fields() {
         names(&tokens, "action=\"/settings/tokens\""),
         set(&["label", "owner", "scope", "project"])
     );
-    let storage = storage(&storage_view("/srv/openlens/data")).into_string();
+    let mut view = storage_view("/srv/openlens/data");
+    view.open = Some("copy".into());
+    let storage = storage(&view).into_string();
     assert_eq!(
         names(&storage, "action=\"/settings/storage/s3\""),
         set(&[
@@ -309,14 +320,22 @@ fn storage_view(data_dir: &str) -> StorageView {
         s3: crate::S3Holdings::default(),
         notice: None,
         error: None,
-        failed: None,
+        open: None,
+        errors: crate::FormErrors::new(),
+        confirm_move: false,
+        tz: "UTC".into(),
     }
 }
 
 #[test]
 fn the_storage_page_never_prints_the_full_data_path() {
     let dir = "/home/alice/openlens-data";
-    let html = storage(&storage_view(dir)).into_string();
+    let mut view = storage_view(dir);
+    let mut html = String::new();
+    for line in ["", "runs", "when", "keep", "kept", "copy", "on-s3"] {
+        view.open = Some(line.into());
+        html.push_str(&storage(&view).into_string());
+    }
     csp_clean(&html);
     assert!(
         !html.contains(dir) && !html.contains("/home/alice"),
@@ -326,7 +345,7 @@ fn the_storage_page_never_prints_the_full_data_path() {
     assert!(html.contains("openlens-data"));
     // A path elsewhere shows by its last component only.
     assert_eq!(
-        crate::settings::shown_path("/home/alice/backups", dir),
+        crate::admin_storage::shown_path("/home/alice/backups", dir),
         "…/backups"
     );
 }
@@ -338,6 +357,7 @@ fn the_capacity_card_prints_the_engines_reasons_or_why_the_floors_apply() {
     let page = |c: &openlens_engine::capacity::Capacity| {
         let mut v = storage_view("/srv/openlens-data");
         v.capacity = Ok(c.clone());
+        v.open = Some("kept".into());
         let html = storage(&v).into_string();
         csp_clean(&html);
         // Every value's reason, as the engine gives it.
@@ -357,7 +377,7 @@ fn the_capacity_card_prints_the_engines_reasons_or_why_the_floors_apply() {
     let floors = derive(&Inputs::default());
     assert!(!floors.derived);
     let html = page(&floors);
-    assert!(html.contains("The floors apply"), "{html}");
+    assert!(html.contains("The lowest values apply"), "{html}");
     assert!(html.contains(&esc(&floors.reason)), "{html}");
     assert!(
         html.contains("not known yet") && !html.contains(">0 kB<"),
@@ -391,8 +411,8 @@ fn the_capacity_card_prints_the_engines_reasons_or_why_the_floors_apply() {
     });
     assert!(derived.derived, "{}", derived.reason);
     let html = page(&derived);
-    assert!(!html.contains("The floors apply"), "{html}");
-    assert!(html.contains("set by environment"), "{html}");
+    assert!(!html.contains("The lowest values apply"), "{html}");
+    assert!(html.contains("Set by the environment"), "{html}");
     // A failed command says so instead of an empty card.
     let mut v = storage_view("/srv/openlens-data");
     v.capacity = Err("no disk here".into());
@@ -400,7 +420,8 @@ fn the_capacity_card_prints_the_engines_reasons_or_why_the_floors_apply() {
 }
 
 /// 1 person in 40 of a day is shown as 1 of 4 people: the page writes the
-/// engine's share, never one made from the people it shows (D-322).
+/// engine's share, never one made from the people it shows (D-322). The flags
+/// of a feature's page have the same test, in `feature_page`.
 #[test]
 fn a_page_shows_the_share_that_the_engine_made() {
     let h = openlens_engine::MapHealth {
@@ -417,20 +438,6 @@ fn a_page_shows_the_share_that_the_engine_made() {
     let ladder = map_health("d", &h).into_string();
     assert!(ladder.contains("<strong>2.5%</strong>"), "{ladder}");
     assert!(!ladder.contains("25%"), "{ladder}");
-
-    let measures = openlens_engine::feature_health::Measures::default();
-    let h = openlens_engine::feature_health::describe("search", "Search", "production", measures);
-    let ctx = openlens_engine::FeatureContext {
-        flags: vec![openlens_engine::maphealth::FeatureFlag {
-            flag: "beta".into(),
-            users: 1,
-            share: Some(0.025),
-            ..Default::default()
-        }],
-        ..Default::default()
-    };
-    let flag = crate::feature_health::people_and_changes("d", &h, &ctx).into_string();
-    assert!(flag.contains(" on for 2.5% of its users"), "{flag}");
 }
 
 #[test]

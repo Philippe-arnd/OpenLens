@@ -22,8 +22,10 @@ use serde::{Deserialize, Serialize};
 use super::{Access, Caller, Command, Error, Host};
 
 pub mod activity;
+pub mod arrivals;
 mod checklist;
 pub use activity::{Activity, GetActivity, Note, project_activity};
+pub use arrivals::{Arrivals, Arrived, FeaturesSeen, GetArrivals};
 pub use checklist::{By, ProjectSetup, ProjectStep, RELEASE_SEEN, with_map_coverage};
 
 /// The settings where the server keeps the admin token's last client and

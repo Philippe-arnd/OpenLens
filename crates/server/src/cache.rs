@@ -255,8 +255,18 @@ pub struct Caches {
     /// The handbook (#1081, D-174): every feature's health per project,
     /// environment and map version, read in the background (an hour).
     pub(crate) handbook: Bounded<String, std::sync::Arc<openlens_engine::handbook::Read>>,
+    /// The newest production release per project, as the last board computed
+    /// knew it (#1306): a line of the palette (a day).
+    pub(crate) latest_release: Bounded<String, String>,
     /// The handbook reads running now, so each starts once.
     pub(crate) handbook_reading: Bounded<String, ()>,
+    /// The drafts of alert rules (#1375), per project and zone, read in the
+    /// background (a week; they are read again after a day).
+    pub(crate) rule_drafts:
+        Bounded<String, std::sync::Arc<openlens_engine::commands::rules::Suggested>>,
+    /// The projects whose drafts are being read now, and since when: one
+    /// read at a time.
+    pub(crate) rule_drafts_reading: Bounded<String, Instant>,
     /// Held while an export's rows are in memory, until they are sent: one
     /// export at a time ([`crate::api::export_turn`]).
     pub(crate) exports: std::sync::Arc<tokio::sync::Mutex<()>>,
@@ -328,7 +338,10 @@ impl Default for Caches {
                 openlens_engine::capacity::window::DEFAULT_WINDOW_S.unsigned_abs(),
             ),
             handbook: Bounded::new(1_000, 60 * MIN),
+            latest_release: Bounded::new(1_000, 24 * 60 * MIN),
             handbook_reading: Bounded::new(1_000, 30 * MIN),
+            rule_drafts: Bounded::new(100, 7 * 24 * 60 * MIN),
+            rule_drafts_reading: Bounded::new(1_000, 30 * MIN),
             exports: std::sync::Arc::default(),
             erasures: std::sync::Arc::default(),
             erased_until: Bounded::new(10_000, 24 * 60 * MIN),
@@ -362,8 +375,54 @@ impl Caches {
         self.release_seen.remove_where(its);
         self.anonymous_users_seen.remove_where(its);
         self.handbook.remove_where(its);
+        self.latest_release.remove_where(its);
+        self.forget_drafts(project);
         self.erased_until.remove_where(its);
         self.imported.remove_where(|(p, _)| p == project);
+    }
+
+    /// Claim the read of the drafts of `project`; none while one runs. A
+    /// stuck one expires with its claim.
+    pub(crate) fn claim_drafts(&self, project: &str) -> Option<Instant> {
+        let (reading, key) = (&self.rule_drafts_reading, project.to_owned());
+        // Looked at first: `update` makes an entry last longer.
+        if reading.get(&key).is_some() {
+            return None;
+        }
+        let now = Instant::now();
+        reading.update(key, |running| match running {
+            Some(at) => (Some(at), None),
+            None => (Some(now), Some(now)),
+        })?
+    }
+
+    /// End the read claimed with `claim` and keep what it says, unless the
+    /// drafts of `project` were forgotten meanwhile.
+    pub(crate) fn keep_drafts(
+        &self,
+        project: &str,
+        claim: Instant,
+        key: String,
+        read: Option<std::sync::Arc<openlens_engine::commands::rules::Suggested>>,
+    ) {
+        if let Some(read) = read {
+            self.rule_drafts.insert(key.clone(), read);
+        }
+        // Looked at last: whoever forgets them later drops them too.
+        let project = project.to_owned();
+        if self.rule_drafts_reading.get(&project) == Some(claim) {
+            self.rule_drafts_reading.remove(&project);
+        } else {
+            self.rule_drafts.remove(&key);
+        }
+    }
+
+    /// Events of `project` were erased, moved or imported, or it is deleted:
+    /// drop its drafts, and those being read.
+    pub(crate) fn forget_drafts(&self, project: &str) {
+        self.rule_drafts_reading.remove(&project.to_owned());
+        self.rule_drafts
+            .remove_where(|k| k.split_once('\n').is_some_and(|(p, _)| p == project));
     }
 
     /// Entries per cache, for `/metrics`.
@@ -403,7 +462,10 @@ impl Caches {
             ("board_jobs", n(self.board_jobs.len())),
             ("otlp_series", n(self.otlp_series.len())),
             ("handbook", n(self.handbook.len())),
+            ("latest_release", n(self.latest_release.len())),
             ("handbook_reading", n(self.handbook_reading.len())),
+            ("rule_drafts", n(self.rule_drafts.len())),
+            ("rule_drafts_reading", n(self.rule_drafts_reading.len())),
             ("imported", n(self.imported.len())),
         ]
     }
@@ -413,7 +475,7 @@ impl Caches {
 mod tests {
     use std::time::Duration;
 
-    use super::Bounded;
+    use super::{Bounded, Caches};
 
     #[test]
     fn a_bounded_cache_never_exceeds_its_capacity() {
@@ -429,6 +491,35 @@ mod tests {
             c.insert(5, 5);
         }
         assert!(c.inner.lock().unwrap().order.len() <= 2 * 100 + 16);
+    }
+
+    /// Drafts read before an erasure, an import or a deletion never come
+    /// back, even when their read ends later.
+    #[test]
+    fn drafts_forgotten_while_they_are_read_are_not_kept() {
+        let c = Caches::default();
+        let key = |p: &str| format!("{p}\nUTC");
+        let (p, other) = (c.claim_drafts("p").unwrap(), c.claim_drafts("p2").unwrap());
+        assert!(c.claim_drafts("p").is_none(), "one read at a time");
+        c.forget_drafts("p");
+        c.keep_drafts("p", p, key("p"), Some(Default::default()));
+        c.keep_drafts("p2", other, key("p2"), Some(Default::default()));
+        assert!(c.rule_drafts.get(&key("p")).is_none());
+        assert!(c.rule_drafts.get(&key("p2")).is_some());
+        // The next read is kept, until the project is deleted.
+        let again = c.claim_drafts("p").unwrap();
+        c.keep_drafts("p", again, key("p"), Some(Default::default()));
+        assert!(c.rule_drafts.get(&key("p")).is_some());
+        c.forget_project("p");
+        assert!(c.rule_drafts.get(&key("p")).is_none());
+        // One that failed keeps nothing and lets the next one start.
+        let failed = c.claim_drafts("p2").unwrap();
+        c.keep_drafts("p2", failed, key("p2"), None);
+        assert!(
+            c.rule_drafts.get(&key("p2")).is_some(),
+            "the last ones stay"
+        );
+        assert!(c.claim_drafts("p2").is_some());
     }
 
     #[test]

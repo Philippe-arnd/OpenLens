@@ -76,10 +76,16 @@ pub(super) fn drop_events(root: &Path, days: &[chrono::NaiveDate]) {
 /// Rewrite every `person_day` file without the interaction columns, as
 /// written before #937.
 pub(super) fn strip_interactions(root: &Path) {
+    strip(root, "person_day", |column| column.contains("interaction"));
+}
+
+/// Rewrite every file of `table` without the columns that are `gone`, as a
+/// release before them wrote it.
+pub(super) fn strip(root: &Path, table: &str, gone: impl Fn(&str) -> bool) {
     use parquet::arrow::{ArrowWriter, arrow_reader::ParquetRecordBatchReaderBuilder};
     let dir = rollup::rollups_dir(root, "p").unwrap();
     for e in std::fs::read_dir(dir).unwrap() {
-        let p = e.unwrap().path().join("person_day.parquet");
+        let p = e.unwrap().path().join(format!("{table}.parquet"));
         let r = ParquetRecordBatchReaderBuilder::try_new(std::fs::File::open(&p).unwrap())
             .unwrap()
             .build()
@@ -88,7 +94,7 @@ pub(super) fn strip_interactions(root: &Path) {
             .map(|b| {
                 let b = b.unwrap();
                 let keep: Vec<usize> = (0..b.num_columns())
-                    .filter(|&i| !b.schema().field(i).name().contains("interaction"))
+                    .filter(|&i| !gone(b.schema().field(i).name()))
                     .collect();
                 b.project(&keep).unwrap()
             })
@@ -241,12 +247,20 @@ async fn the_retention_curve_is_the_churn_reports_on_rolled_days() {
             window: r.window,
             users: r.arrived,
             survival: r.survival,
+            followed_days: r.followed_days,
             median_days: r.median_days,
         });
     }
     assert_eq!(told[0].users, 5);
     assert_ne!(told[0].survival, told[1].survival, "someone cancelled");
     assert_eq!(told[2].users, 3);
+    // Until now for who is still here, until they left for the others: the
+    // curve goes no further.
+    let followed: Vec<_> = told.iter().map(|t| t.followed_days).collect();
+    assert_eq!(followed, [Some(40), Some(40), Some(30)]);
+    for t in &told {
+        assert_eq!(t.survival.last().map(|p| p.0), t.followed_days);
+    }
 
     // From the events, then from the tables of the days that are over, whose
     // events are gone.
@@ -343,6 +357,7 @@ async fn long_time_customers_are_not_new_users() {
             window: r.window,
             users: r.arrived,
             survival: r.survival,
+            followed_days: r.followed_days,
             median_days: r.median_days,
         };
         assert_eq!(stay(&q, "p", None, &f).await.unwrap(), told);

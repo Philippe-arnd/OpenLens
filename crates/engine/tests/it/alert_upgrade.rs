@@ -354,3 +354,15 @@ async fn a_project_that_wants_no_rule_is_not_asked_to_review_the_drafts() {
     Decline::run(&h, &me, input).await.unwrap();
     assert!(upgrade::to_review(h.meta(), &p.id) > 0);
 }
+
+/// The upgrade runs once: targets that cannot be read leave the draft of
+/// the alert that watched them, instead of dropping it without a word.
+#[tokio::test]
+async fn unreadable_targets_keep_the_draft_of_their_alert() {
+    let (h, p) = before();
+    let m = h.meta();
+    m.set_project_setting(&p.id, "uptime_targets", "{\"cut")
+        .unwrap();
+    upgrade::run(m, Utc::now().timestamp()).unwrap();
+    assert!(keys(&h, &p).contains(&"was-budget-burning".to_owned()));
+}

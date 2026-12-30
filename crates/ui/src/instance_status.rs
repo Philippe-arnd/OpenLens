@@ -1,5 +1,5 @@
-//! The instance status page (#803) and its settings page. The public page
-//! follows the project page's rules (no shell, no script, no form, no
+//! The instance status page (#803) (its settings are in
+//! `admin_status`). It follows the project page's rules (no shell, no script, no form, no
 //! inline style, a refresh every minute, the system's theme) and prints
 //! only what [`InstancePublic`] holds: sections under their public names,
 //! never a project id. Each section shows its app's icon, addressed by
@@ -8,9 +8,7 @@
 
 use openlens_engine::commands::instance_status_page::{ICON_PATH, InstancePublic, Section};
 
-use super::status_page::{
-    announcement, app_name, art, at, component, day_bars, no_address, span, state_mark,
-};
+use super::status_page::{announcement, app_name, art, at, component, day_bars, span, state_mark};
 use super::*;
 
 /// From this many apps, the page gives each one row (#1156).
@@ -171,120 +169,4 @@ pub fn instance_status_page(v: &InstancePublic, open: Option<usize>) -> Markup {
             }
         }
     }
-}
-
-/// One project of the settings page.
-#[derive(Debug, Clone, Default)]
-pub struct InstanceStatusRow {
-    /// Project id (the form's field names).
-    pub project: String,
-    /// The project's name.
-    pub name: String,
-    /// Its public name on the page; empty: the project's name.
-    pub public_name: String,
-    /// Its own page's slug; `None` when that page is off.
-    pub slug: Option<String>,
-    /// Its app address, when one is set.
-    pub address: Option<String>,
-    /// Its section name links to the app (D-147).
-    pub link: bool,
-    /// Shown on the instance page.
-    pub shown: bool,
-    /// Its place on the page, from 1.
-    pub order: Option<usize>,
-}
-
-/// What the settings page shows.
-#[derive(Debug, Clone, Default)]
-pub struct InstanceStatusSettings<'a> {
-    /// The page is on.
-    pub enabled: bool,
-    /// Its title.
-    pub title: String,
-    /// Its full address.
-    pub url: String,
-    /// Selected projects first, then the others whose own page is on.
-    pub rows: Vec<InstanceStatusRow>,
-    /// Projects shown at most.
-    pub max: usize,
-    /// A notice after saving.
-    pub notice: Option<&'a str>,
-    /// Why saving failed.
-    pub error: Option<&'a str>,
-}
-
-/// Administration → Status page.
-#[must_use]
-pub fn instance_status_settings(v: &InstanceStatusSettings<'_>) -> Markup {
-    layout(
-        "Instance status page",
-        None,
-        html! {
-            div.heading { div {
-                h1 { "Administration" }
-                p.muted { "One public status page for the whole instance, with the projects you choose." }
-            } }
-            @if let Some(n) = v.notice { (flash(n)) }
-            @if let Some(e) = v.error { p.alert role="alert" { (e) } }
-            section.card.wide.form-card #instance-status {
-                div {
-                    h2 { (icon("pulse")) "Instance status page" }
-                    p.muted.small {
-                        "A read-only page anyone can open without signing in, with one section per project: its state, its components and their 90 daily bars, and the announcements and planned maintenance of every project shown, merged and labelled. "
-                        "Each section is what the project's own status page shows, so only projects whose own page is on can be listed, and turning that page off takes the project off this one. Off by default."
-                    }
-                    p.small { @if v.enabled { span.tag.tone-good { "On" } " " a href=(v.url) { (v.url) } } @else { span.tag.tone-info { "Off" } " Its address will be " (v.url) } }
-                }
-                form method="post" action="/settings/status-page" {
-                    div.form-grid {
-                        div.field {
-                            span { "Page" }
-                            label.check { input type="checkbox" name="enabled" checked[v.enabled]; " Serve it to anyone" }
-                            small { "Off: /status and its JSON, badge and feed answer 404." }
-                        }
-                        label.field {
-                            span { "Title" }
-                            input type="text" name="title" value=(v.title) placeholder="Status" maxlength="60";
-                            small { "Shown at the top of the page and in the feed." }
-                        }
-                    }
-                    @if v.rows.is_empty() {
-                        p.muted { "No project has its own status page on yet. Turn one on in its Settings → Sharing, then come back to list it here." }
-                    } @else {
-                        div.table-scroll { table {
-                            thead { tr { th { "Show" } th { "Project" } th { "Public name" } th { "Link to the app" } th { "Order" } } }
-                            tbody { @for r in &v.rows {
-                                tr {
-                                    td { input type="checkbox" name={ "show:" (r.project) } checked[r.shown] aria-label={ "Show " (r.name) }; }
-                                    td {
-                                        (r.name)
-                                        @match &r.slug {
-                                            Some(s) => { " " span.muted.small.mono { "/status/" (s) } }
-                                            None => { " " span.tag.tone-warn { "Its own page is off: not shown" } }
-                                        }
-                                    }
-                                    td { input type="text" name={ "name:" (r.project) } value=(r.public_name) placeholder=(r.name) maxlength="60" aria-label={ "Public name of " (r.name) }; }
-                                    td {
-                                        label.check {
-                                            input type="checkbox" name={ "link:" (r.project) } checked[r.link] aria-label={ "Link " (r.name) " to its app" };
-                                            @match &r.address {
-                                                Some(a) => { " " span.muted.small.mono { (a) } }
-                                                None => { " " (no_address(&r.project)) }
-                                            }
-                                        }
-                                    }
-                                    td { input type="number" name={ "order:" (r.project) } value=[r.order] min="1" max=(v.max) aria-label={ "Place of " (r.name) }; }
-                                }
-                            } }
-                        } }
-                    }
-                    small.muted { (v.max) " projects at most. Link to the app makes that project's app address public on this page and in its JSON (off by default). A dedicated host name (status.example.com) is a reverse-proxy rule: see the deploy guide." }
-                    div.form-foot {
-                        button.btn.primary type="submit" { "Save" }
-                        p { "Saving replaces the published page at once." }
-                    }
-                }
-            }
-        },
-    )
 }

@@ -103,7 +103,7 @@ impl Outcomes {
             window: OUTCOMES_WINDOW.to_owned(),
             population: b.population.clone(),
             reach: b.users.wau,
-            visitors: b.users.mau + b.users.anonymous,
+            visitors: b.users.all_visitors(),
             sessions: s.count,
             value: s.value.rate.filter(|_| any),
             value_is_completion: s.value.completion,
@@ -115,7 +115,8 @@ impl Outcomes {
                 .find(|v| v.name == "LCP" && v.samples > 0)
                 .map(|v| v.p75),
             not_enough_data,
-            mood: b.mood.clone(),
+            // Over the same 7 days as the sessions.
+            mood: b.mood_7d.clone(),
         }
     }
 }

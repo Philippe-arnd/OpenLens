@@ -4,8 +4,8 @@
 //! compute a board: a pass that asks for one fails.
 
 use openlens_engine::commands::Host;
-use openlens_engine::commands::goals::{hourly, measured, snapshot};
-use openlens_engine::goals::{self, Goal, Guardrail, KPIS, Weekly};
+use openlens_engine::commands::goals::{hourly, measured, ranges, snapshot};
+use openlens_engine::goals::{self, Goal, Guardrail, KPIS, Spread, Weekly};
 use openlens_engine::recurring;
 use openlens_featuremap::FeatureMap;
 use openlens_meta::Project;
@@ -27,7 +27,7 @@ fn map() -> FeatureMap {
 
 /// An app where every KPI has a value: twelve people who came six weeks ago
 /// and since, a visitor, and a subscription.
-fn shop() -> (TestHost, Project) {
+pub(super) fn shop() -> (TestHost, Project) {
     let (host, p) = TestHost::new();
     host.set_map(map());
     let mut events: Vec<Event> = Vec::new();
@@ -106,7 +106,7 @@ fn shop() -> (TestHost, Project) {
 }
 
 /// A goal on `kpi`, out of reach either way, with these guardrails.
-fn goal(kpi: &str, guardrails: Vec<Guardrail>) -> Goal {
+pub(super) fn goal(kpi: &str, guardrails: Vec<Guardrail>) -> Goal {
     let day = |ahead: i64| (Utc::now() + Duration::days(ahead)).format("%Y-%m-%d");
     let (_, up, _) = goals::kpi_info(kpi);
     Goal {
@@ -120,10 +120,12 @@ fn goal(kpi: &str, guardrails: Vec<Guardrail>) -> Goal {
         created: day(-30).to_string(),
         guardrails,
         releases: None,
+        releases_from: None,
+        ended: None,
     }
 }
 
-fn set(host: &TestHost, p: &Project, all: &[Goal]) {
+pub(super) fn set(host: &TestHost, p: &Project, all: &[Goal]) {
     let json = serde_json::to_string(all).unwrap();
     host.meta()
         .set_project_setting(&p.id, "goals", &json)
@@ -181,6 +183,26 @@ async fn every_kpi_read_alone_is_the_one_of_the_board() {
         let (st, _) = goals::status(&g, want, &series, today);
         assert_eq!(status, st.label(), "{kpi}");
         assert!(suggestion.is_none(), "it has a goal already");
+        // Its range too (D-376): a share has one, which holds its value.
+        let behind = ranges(host.meta(), &p.id).unwrap()[&kpi];
+        assert_eq!(behind, goals::behind(&b, &w, &kpi), "{kpi}");
+        let (_, _, share) = goals::kpi_info(&kpi);
+        match behind.spread {
+            Spread::Range(r) => {
+                assert!(share, "{kpi}: a range is a share's");
+                assert!(
+                    want.is_some_and(|v| r.low <= v && v <= r.high),
+                    "{kpi}: {r:?}"
+                );
+            }
+            Spread::Exact => {
+                assert!(
+                    ["dau", "mau", "active_people"].contains(&kpi.as_str()),
+                    "{kpi}"
+                );
+            }
+            Spread::Unknown => assert!(!share, "{kpi}: a share without its range"),
+        }
     }
 }
 
@@ -238,7 +260,7 @@ async fn the_target_suggested_without_a_goal_is_the_boards() {
 #[tokio::test]
 async fn a_pass_judges_nothing_without_a_block_it_needs() {
     /// A piece of SQL that only the block of the KPI has.
-    const BLOCKS: [(&str, &str); 4] = [
+    const BLOCKS: [(&str, &str); 5] = [
         ("dau", "AS dau, "),
         (
             "lcp_p75",
@@ -249,6 +271,7 @@ async fn a_pass_judges_nothing_without_a_block_it_needs() {
             "paid_conversion",
             "SELECT plan, count(DISTINCT distinct_id) AS users",
         ),
+        ("churn", "ELSE 0 END) AS at_start, "),
     ];
     for (kpi, sql) in BLOCKS {
         let (mut host, p) = shop();

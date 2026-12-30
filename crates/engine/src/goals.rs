@@ -7,18 +7,29 @@
 //! releases, and what moved a goal. Business outcomes (#714, D-119):
 //! revenue, free → paid conversion, the visitor → account rate, week-1
 //! retention and a feature's adoption, each offered only when its data
-//! exists.
+//! exists. Churn, Performance and the active people are read as Home shows
+//! them (D-388).
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 
 use chrono::{Datelike, NaiveDate};
 use openlens_featuremap::{FeatureMap, RevenueSettings};
 use serde::{Deserialize, Serialize};
 
-use crate::{Board, FullBoard};
+use crate::{Aside, FullBoard};
 
+mod ended;
+mod home;
+mod release_points;
+mod standing;
 mod users;
 mod weekly;
+pub use ended::{Ended, RELEASE_DAYS};
+pub use home::HomeDays;
+pub use release_points::{ReleasePoint, release_points};
+pub use standing::{
+    Behind, GoalStanding, Spread, Standing, behind, goal_of, reached, standing, standings, wanted,
+};
 pub use users::{AdoptionSeries, WeekUsers, fold_adoption, fold_users};
 pub use weekly::weekly;
 pub(crate) use weekly::{WeeklyPart, weekly_of};
@@ -31,11 +42,11 @@ pub const KPIS: &[(&str, &str, bool, bool)] = &[
     ("error_rate", "Sessions with errors", false, true),
     ("bounce_rate", "Bounce rate", false, true),
     ("avg_secs", "Average session (s)", true, false),
-    ("task_completion", "Task completion", true, true),
+    ("task_completion", "Finished", true, true),
     ("tasks_per_session", "Tasks per session", true, false),
     ("stickiness", "Stickiness (DAU ÷ MAU)", true, true),
-    ("dau", "Daily active users", true, false),
-    ("mau", "Monthly active users", true, false),
+    ("dau", "Daily active people", true, false),
+    ("mau", "Monthly active people", true, false),
     ("lcp_p75", "Largest paint p75 (ms)", false, false),
     ("inp_p75", "Interaction delay p75 (ms)", false, false),
     ("cls_p75", "Layout shift p75", false, false),
@@ -50,6 +61,9 @@ pub const KPIS: &[(&str, &str, bool, bool)] = &[
     ("signup_rate", "Visitor → account rate", true, true),
     ("weekly_retention", "Week-1 retention", true, true),
     ("not_great", "Not great answers", false, true),
+    ("churn", "Churn", false, true),
+    ("performance", "Performance", true, true),
+    ("active_people", "Active people", true, false),
 ];
 
 /// KPIs kept for the goals set on them before, never offered for a new
@@ -66,6 +80,8 @@ pub fn business_kpis(map: Option<&FeatureMap>) -> Vec<String> {
         "paid_conversion",
         "signup_rate",
         "weekly_retention",
+        "churn",
+        "performance",
     ]
     .iter()
     .map(|k| (*k).to_owned())
@@ -114,6 +130,7 @@ pub fn why_not(kpi: &str, map: Option<&FeatureMap>, b: &FullBoard, w: &Weekly) -
         }
         "signup_rate" => {
             let rate = b
+                .aside
                 .lifecycle
                 .as_ref()
                 .and_then(|l| l.total.visitor_rate.as_ref());
@@ -129,6 +146,7 @@ pub fn why_not(kpi: &str, map: Option<&FeatureMap>, b: &FullBoard, w: &Weekly) -
                 Some(_) => (!has()).then(|| "no visitor in the last 30 days".to_owned()),
             }
         }
+        "churn" | "performance" => (!has()).then(|| home::why_not(kpi, b)),
         "weekly_retention" => (!has())
             .then(|| "no weekly cohort of new users has finished its first week yet".to_owned()),
         k => {
@@ -143,8 +161,8 @@ pub fn why_not(kpi: &str, map: Option<&FeatureMap>, b: &FullBoard, w: &Weekly) -
 
 /// The visitor → account rate of the last 30 days (the lifecycle's lower
 /// bound, D-111); none without anonymous traffic or in cookieless mode.
-fn signup_rate(b: &Board) -> Option<f64> {
-    b.lifecycle
+fn signup_rate(a: &Aside) -> Option<f64> {
+    a.lifecycle
         .as_ref()?
         .total
         .visitor_rate
@@ -157,15 +175,25 @@ fn signup_rate(b: &Board) -> Option<f64> {
 /// cohorts (docs/kpis.md): (cohort week, share active the week after),
 /// only for cohorts whose week 1 is over, oldest first.
 fn retention_series(b: &FullBoard) -> Vec<(String, f64)> {
-    let mut v: Vec<(String, f64)> = b
-        .detail
+    let mut v: Vec<(String, f64)> = first_weeks(b).map(|(r, x)| (r.week.clone(), x)).collect();
+    v.sort_by(|a, b| a.0.cmp(&b.0));
+    v
+}
+
+/// The cohorts whose week 1 is over, with the share active in it.
+fn first_weeks(b: &FullBoard) -> impl Iterator<Item = (&crate::RetentionRow, f64)> {
+    b.detail
         .retention
         .iter()
         .filter(|r| r.users > 0 && r.weeks.len() > 1)
-        .filter_map(|r| Some((r.week.clone(), *r.weeks.first()?)))
-        .collect();
-    v.sort_by(|a, b| a.0.cmp(&b.0));
-    v
+        .filter_map(|r| Some((r, *r.weeks.first()?)))
+}
+
+/// The newest point of [`retention_series`], and the users it is out of.
+fn retention_newest(b: &FullBoard) -> Option<(f64, i64)> {
+    first_weeks(b)
+        .max_by(|a, b| a.0.week.cmp(&b.0.week))
+        .map(|(r, share)| (share, r.users))
 }
 
 /// A KPI that must not get worse while a goal is pursued (#272).
@@ -283,29 +311,15 @@ pub struct Move {
 /// Releases since the goal was set, ranked by how much they moved its KPI.
 #[must_use]
 pub fn movers(b: &FullBoard, goal: &Goal) -> Vec<Move> {
-    let (_, series) = kpi_values(b, &goal.kpi);
-    let names: HashMap<String, String> = b
-        .detail
-        .releases
-        .iter()
-        .map(|r| {
-            (
-                r.first_seen.get(..10).unwrap_or(&r.first_seen).to_owned(),
-                r.release.clone(),
-            )
-        })
-        .collect();
-    let mut out: Vec<Move> = series
+    let points = release_points::of_board(b, &goal.kpi);
+    let mut out: Vec<Move> = points
         .windows(2)
-        .filter(|w| w[1].0 >= goal.created)
+        .filter(|w| w[1].day >= goal.created)
         .filter_map(|w| {
-            let delta = w[1].1 - w[0].1;
+            let delta = w[1].value - w[0].value;
             (delta.abs() > 1e-12).then(|| Move {
-                release: names
-                    .get(&w[1].0)
-                    .cloned()
-                    .unwrap_or_else(|| w[1].0.clone()),
-                day: w[1].0.clone(),
+                release: w[1].release.clone(),
+                day: w[1].day.clone(),
                 delta,
                 good: (delta > 0.0) == goal.up,
             })
@@ -340,8 +354,12 @@ pub struct Weekly {
     /// Per feature of the map: share of the last 30 days' active users
     /// who used it.
     pub adoption_now: BTreeMap<String, f64>,
+    /// The active users that `adoption_now` is a share of.
+    pub adoption_of: i64,
     /// The share of *Not great* answers, for the app and per feature (#1124).
     pub not_great: crate::not_great::Weeks,
+    /// What is read over the days of Home (D-388).
+    pub home: HomeDays,
 }
 
 /// Revenue for goals (#714): the 30 days ending today and ending each
@@ -436,6 +454,9 @@ pub fn kpi_values_with(b: &FullBoard, w: &Weekly, kpi: &str) -> (Option<f64>, Ve
     if let Some(v) = crate::not_great::values(&w.not_great, kpi) {
         return v;
     }
+    if let Some(v) = home::values(b, w, kpi) {
+        return v;
+    }
     let (current, series) = kpi_values(b, kpi);
     if !series.is_empty() {
         return (current, series);
@@ -451,7 +472,8 @@ pub fn kpi_values_with(b: &FullBoard, w: &Weekly, kpi: &str) -> (Option<f64>, Ve
         "recurring_revenue" => (w.recurring.now, w.recurring.series.clone()),
         "paid_conversion" => (
             None,
-            b.plans
+            b.aside
+                .plans
                 .as_ref()
                 .and_then(|p| p.conversion.as_ref())
                 .map(|c| c.weekly.clone())
@@ -486,7 +508,8 @@ pub fn weekly_series(w: &Weekly, kpi: &str) -> Vec<(String, f64)> {
     }
     match kpi {
         "dau" => w.dau.clone(),
-        "mau" => w.mau.clone(),
+        // Four weeks are 28 days: the active people at the end of each.
+        "mau" | "active_people" => w.mau.clone(),
         "stickiness" => w.stickiness.clone(),
         "lcp_p75" => w.vitals.get("LCP").cloned().unwrap_or_default(),
         "inp_p75" => w.vitals.get("INP").cloned().unwrap_or_default(),
@@ -531,6 +554,13 @@ pub struct Goal {
     /// Set when the deadline was given in releases (#272): how many.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub releases: Option<u32>,
+    /// The day these releases are counted from, when it is not the one it
+    /// was set on (D-380).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub releases_from: Option<String>,
+    /// How it ended, once its time is over (D-381).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ended: Option<Ended>,
 }
 
 /// Where a goal stands.
@@ -577,14 +607,29 @@ pub fn kpi_info(kpi: &str) -> (String, bool, bool) {
     )
 }
 
+/// Is the KPI named `label` a share? A past objective keeps the label of
+/// its KPIs, not their key: the one it had then, for a KPI renamed since.
+#[must_use]
+pub fn label_is_share(label: &str) -> bool {
+    label == "Task completion"
+        || KPIS.iter().any(|k| k.1 == label && k.3)
+        || ["success:", "feature_adoption:", "not_great"]
+            .iter()
+            .any(|kpi| {
+                let (named, _, share) = kpi_info(kpi);
+                share && label.starts_with(&named)
+            })
+}
+
 /// The KPIs that come from the people measured in detail alone, in a project
 /// with anonymous users (D-322).
-const OF_PEOPLE: [&str; 5] = [
+const OF_PEOPLE: [&str; 6] = [
     "stickiness",
     "paid_conversion",
     "signup_rate",
     "weekly_retention",
     "not_great",
+    "churn",
 ];
 
 /// Whether a goal is on one of [`OF_PEOPLE`], from its label or from its
@@ -600,74 +645,15 @@ pub(crate) fn of_people(line: &str) -> bool {
 /// day, value), from the board.
 #[must_use]
 pub fn kpi_values(b: &FullBoard, kpi: &str) -> (Option<f64>, Vec<(String, f64)>) {
-    let mut rel: Vec<&crate::ReleaseRow> = b.detail.releases.iter().collect();
-    rel.reverse();
-    let series = |f: &dyn Fn(&crate::ReleaseRow) -> f64| -> Vec<(String, f64)> {
-        rel.iter()
-            .filter(|r| r.sessions > 0)
-            .map(|r| {
-                (
-                    r.first_seen.get(..10).unwrap_or(&r.first_seen).to_owned(),
-                    f(r),
-                )
-            })
-            .collect()
+    let now = match kpi {
+        "tasks_per_session" => b.detail.releases.first().map(|r| r.tasks_per_session),
+        "weekly_retention" => retention_newest(b).map(|x| x.0),
+        k => standing::home_value(b, Some(&b.aside), k),
     };
-    match kpi {
-        "error_rate" => (Some(b.sessions.error_rate), series(&|r| r.error_rate)),
-        "bounce_rate" => (Some(b.sessions.bounce_rate), series(&|r| r.bounce_rate)),
-        "avg_secs" => (Some(b.sessions.avg_secs), series(&|r| r.avg_secs)),
-        "tasks_per_session" => (
-            b.detail.releases.first().map(|r| r.tasks_per_session),
-            series(&|r| r.tasks_per_session),
-        ),
-        // Task completion (D-165) only: a map without success events has
-        // no task started, and its share of sessions is not this KPI.
-        "task_completion" => (
-            b.sessions
-                .value
-                .rate
-                .filter(|_| b.sessions.value.completion),
-            rel.iter()
-                .filter(|r| r.value.completion)
-                .filter_map(|r| {
-                    Some((
-                        r.first_seen.get(..10).unwrap_or(&r.first_seen).to_owned(),
-                        r.value.rate?,
-                    ))
-                })
-                .collect(),
-        ),
-        "stickiness" => (Some(b.users.stickiness), Vec::new()),
-        "dau" => (Some(b.users.dau as f64), Vec::new()),
-        "mau" => (Some(b.users.mau as f64), Vec::new()),
-        "paid_conversion" => (
-            b.plans
-                .as_ref()
-                .and_then(|p| p.conversion.as_ref())
-                .map(crate::plans::Conversion::rate),
-            Vec::new(),
-        ),
-        "signup_rate" => (signup_rate(b), Vec::new()),
-        "weekly_retention" => (retention_series(b).last().map(|x| x.1), Vec::new()),
-        "lcp_p75" | "inp_p75" | "cls_p75" => {
-            let name = kpi.get(..3).unwrap_or("").to_uppercase();
-            (
-                b.vitals.iter().find(|v| v.name == name).map(|v| v.p75),
-                Vec::new(),
-            )
-        }
-        k => match k.strip_prefix("success:") {
-            Some(f) => (
-                b.features
-                    .iter()
-                    .find(|x| x.key == f)
-                    .and_then(|x| x.success_rate),
-                Vec::new(),
-            ),
-            None => (None, Vec::new()),
-        },
-    }
+    (
+        now,
+        release_points::series(release_points::of_board(b, kpi)),
+    )
 }
 
 /// A reachable target: the best release so far or the baseline improved
@@ -697,12 +683,14 @@ pub fn suggest(current: f64, series: &[(String, f64)], up: bool, share: bool) ->
         }
         _ => step,
     };
+    let most = if share { 1.0 } else { f64::INFINITY };
     if share {
         target = target.clamp(0.0, 1.0);
     }
     if (target - baseline).abs() < 1e-9 {
+        // A share that is whole already has nowhere to go.
         target = if up {
-            baseline + if share { 0.01 } else { 1.0 }
+            (baseline + if share { 0.01 } else { 1.0 }).min(most)
         } else {
             (baseline - if share { 0.01 } else { 1.0 }).max(0.0)
         };
@@ -724,12 +712,7 @@ pub fn status(
     let Some(now) = current else {
         return (Status::NotMeasured, None);
     };
-    let reached = if goal.up {
-        now >= goal.target
-    } else {
-        now <= goal.target
-    };
-    if reached {
+    if reached(now, goal.target, goal.up) {
         return (Status::Reached, None);
     }
     let Ok(deadline) = NaiveDate::parse_from_str(&goal.deadline, "%Y-%m-%d") else {

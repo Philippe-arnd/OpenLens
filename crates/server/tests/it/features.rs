@@ -198,7 +198,7 @@ async fn quiet_hours_hold_non_urgent_alerts_and_down_shows_on_the_board() {
         &h,
         "/p/default/settings/alerts",
         &owner,
-        "down=on&down_wait=2&health_path=%2F",
+        "quiet_start=&quiet_end=",
     )
     .await;
     openlens_server::alert_tick(&h.state, 3).await;
@@ -217,11 +217,10 @@ async fn quiet_hours_hold_non_urgent_alerts_and_down_shows_on_the_board() {
     openlens_server::alert_tick(&h.state, 4).await;
     openlens_server::alert_tick(&h.state, 6).await;
     let board = body_text(get(&h, "/p/default", Some(&owner), false).await).await;
-    // The status strip's App cell says it in words (#614).
-    let strip = &board[board.find(r#"aria-label="Production right now""#).unwrap()..];
+    // One line on Home says so in words (#1316).
     assert!(
-        strip.contains("<strong class=\"v\">Down</strong>") && strip.contains("Down since"),
-        "the strip on the board: {strip}"
+        board.contains("<strong>1 incident is open</strong>: down."),
+        "the incident on Home: {board}"
     );
 }
 
@@ -403,12 +402,14 @@ async fn map_health_finds_planted_defects_and_versions_keep_author_and_message()
     let page = body_text(get(&h, "/p/default/features/reading", Some(&owner), false).await).await;
     assert!(page.contains("aria-label=\"Breadcrumb\""), "{page}");
     assert!(
-        page.contains("href=\"/p/default/features\">Feature map"),
+        page.contains("href=\"/p/default/features\">Features"),
         "{page}"
     );
-    assert!(page.contains("aria-current=\"page\">Overview"), "{page}");
+    assert!(page.contains("More about Reading"), "{page}");
+    let used = "/p/default/features/reading?tab=use";
+    let used = body_text(get(&h, used, Some(&owner), false).await).await;
     assert!(
-        page.contains("href=\"/p/default/features/edit\""),
+        used.contains("href=\"/p/default/features/edit\""),
         "a related feature links"
     );
     let hist = body_text(
@@ -421,7 +422,7 @@ async fn map_health_finds_planted_defects_and_versions_keep_author_and_message()
         .await,
     )
     .await;
-    assert!(hist.contains("aria-current=\"page\">History") && hist.contains("Map versions"));
+    assert!(hist.contains("‹ Back to Reading") && hist.contains("Map versions"));
     // Every tab carries the filters and has its own view (#411).
     assert!(
         page.contains("/p/default/features/reading?tab=errors&amp;env="),
@@ -446,6 +447,12 @@ async fn map_health_finds_planted_defects_and_versions_keep_author_and_message()
     }
     let old = get(&h, "/p/default/features/docs", Some(&owner), false).await;
     assert!(old.status().is_redirection());
+    // The tab and the filters go with it.
+    let asked = "?tab=errors&env=staging&release=1.4.0";
+    let old = format!("/p/default/features/docs{asked}");
+    let old = get(&h, &old, Some(&owner), false).await;
+    let to = format!("/p/default/features/reading{asked}");
+    assert_eq!(old.headers()["location"], to.as_str());
     let gone = get(&h, "/p/default/features/nope", Some(&owner), false).await;
     assert_eq!(gone.status(), StatusCode::NOT_FOUND);
     assert!(body_text(gone).await.contains("Back to the feature map"));
@@ -453,7 +460,7 @@ async fn map_health_finds_planted_defects_and_versions_keep_author_and_message()
     let yaml = get(&h, "/p/default/features/map.yaml", Some(&owner), false).await;
     assert_eq!(yaml.status(), StatusCode::OK);
     // The map lists each feature as a link to its page.
-    let map = body_text(get(&h, "/p/default/features", Some(&owner), false).await).await;
+    let map = body_text(get(&h, "/p/default/map", Some(&owner), false).await).await;
     assert!(map.contains("href=\"/p/default/features/reading\""));
 
     let versions: serde_json::Value = serde_json::from_str(
@@ -465,7 +472,7 @@ async fn map_health_finds_planted_defects_and_versions_keep_author_and_message()
     assert_eq!(versions["versions"][0]["author"], "api (admin token)");
 
     let owner = login_cookie(&h).await;
-    let page = body_text(get(&h, "/p/default/features", Some(&owner), false).await).await;
+    let page = body_text(get(&h, "/p/default/map", Some(&owner), false).await).await;
     assert!(
         page.contains("Map health, last 30 days")
             && page.contains("Adoption ladder")
@@ -955,7 +962,7 @@ async fn a_map_stored_before_a_check_is_still_the_projects_map() {
     let health = get(&h, "/api/projects/default/feature-map/health", None, true).await;
     assert_eq!(health.status(), StatusCode::OK);
     let owner = login_cookie(&h).await;
-    let page = body_text(get(&h, "/p/default/features", Some(&owner), false).await).await;
+    let page = body_text(get(&h, "/p/default/map", Some(&owner), false).await).await;
     assert!(page.contains("/p/default/features/files"), "{page}");
     assert!(page.contains("features[0].entry.routes[1]"), "{page}");
     let one = get(&h, "/p/default/features/files", Some(&owner), false).await;

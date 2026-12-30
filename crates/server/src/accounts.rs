@@ -1,6 +1,6 @@
 //! Account health (#719, D-117): `GET /api/projects/{id}/accounts`, the
-//! engine's `accounts.list` as JSON. People › Audience shows the same
-//! command, when the app sends `account`.
+//! engine's `accounts.list` as JSON. The Accounts page shows the
+//! same command.
 
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
@@ -65,23 +65,4 @@ pub(crate) async fn api(
         Err(Error::Invalid(m)) => crate::apierr::json(StatusCode::BAD_REQUEST, m),
         Err(e) => crate::apierr::json(StatusCode::SERVICE_UNAVAILABLE, e.to_string()),
     }
-}
-
-/// The accounts of `env` for People › Audience, sorted by the column
-/// `sort` (an unknown one: the default); none when it cannot be read.
-pub(crate) async fn of_project(
-    state: &AppState,
-    project: &str,
-    env: &str,
-    sort: Option<&str>,
-) -> Option<openlens_engine::accounts::Accounts> {
-    let input = ListInput {
-        project: project.to_owned(),
-        environment: Some(env.to_owned()),
-        sort: sort
-            .filter(|s| openlens_engine::accounts::Sort::parse(s).is_some())
-            .map(str::to_owned),
-        ..ListInput::default()
-    };
-    List::run(state, &Caller::default(), input).await.ok()
 }

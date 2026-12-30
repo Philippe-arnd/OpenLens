@@ -1,0 +1,28 @@
+/* UI v4: Uptime (#1373) */
+@layer components {
+  /* An ordinary day is grey here; the public status pages keep their green. */
+  .calm .bars .up { fill: var(--fill-calm); }
+  :is(.grid.even, .grid.live) { align-items: stretch; }
+  .up-figs { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(180px, 100%), 1fr)); gap: 16px 24px; margin: 4px 0 16px; }
+  .up-n strong, strong.up-n { font-size: 30px; font-weight: 600; line-height: 1.2; letter-spacing: -.03em; font-variant-numeric: tabular-nums; }
+  .up-n strong { color: var(--ink); } .up-n strong.muted { color: var(--muted); }
+  .up-fig { min-width: 0; overflow-wrap: anywhere; }
+  .up-left .thin.tone-use { --c: var(--ink-2); }
+  .up-left { margin: 0; padding-top: 14px; border-top: 1px solid var(--line-2); } .up-left p { margin: 0 0 8px; } .up-left p:last-child { margin: 8px 0 0; }
+  .up-fig + .up-fig { padding-left: 20px; border-left: 1px solid var(--line-2); }
+  .outages { list-style: none; margin: 0 0 14px; padding: 0; }
+  .outages li, .outages-head { display: grid; grid-template-columns: minmax(0, 4fr) minmax(0, 3fr) minmax(0, 1.5fr) minmax(0, 1.7fr); align-items: center; gap: 6px 24px; padding: 14px 0; }
+  .outages-head { padding: 8px 0; } .outages li { border-top: 1px solid var(--line-2); }
+  .outages .what { overflow-wrap: anywhere; } .outages .what::first-letter { text-transform: uppercase; } .outages .long { display: grid; grid-template-columns: 74px minmax(0, 1fr); align-items: center; gap: 12px; } .only-phone { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .job-rows { list-style: none; margin: 0 0 12px; padding: 0; }
+  .job-rows li { display: flex; align-items: center; gap: 12px; padding: 10px 0; border-top: 1px solid var(--line-2); } .job-rows li:first-child { border-top: 0; }
+  .job-rows li > div { flex: 1; min-width: 0; overflow-wrap: anywhere; } .job-rows .end { text-align: right; } .job-rows .end .state-words { justify-content: flex-end; } .job-rows .strong { font-weight: 600; }
+  .offers { margin: 0 0 14px; padding: 0; }
+  @media (max-width: 640px) {
+    .up-figs { grid-template-columns: repeat(2, minmax(0, 1fr)); } .up-figs > :last-child { grid-column: 1 / -1; order: -1; }
+    .up-n strong, strong.up-n { font-size: 26px; }
+    .up-fig + .up-fig { padding-left: 0; border-left: 0; }
+    .outages li { grid-template-columns: minmax(0, 1fr) auto; } .outages :is(.what, .long) { grid-column: 1 / -1; } .outages-head { display: none; } .only-phone { position: static; width: auto; height: auto; clip-path: none; }
+    .how-much .btn, .offers .btn { min-height: 44px; }
+  }
+}

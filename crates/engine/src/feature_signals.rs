@@ -131,7 +131,10 @@ mod tests {
             user_days: users,
             share: None,
             success_rate: None,
+            success_of: users,
             declared,
+            before: None,
+            no_before: None,
         }
     }
 

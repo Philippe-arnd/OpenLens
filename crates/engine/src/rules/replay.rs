@@ -18,6 +18,7 @@ use serde::Serialize;
 
 use super::hours::Hours;
 use super::pass::{asks_reach, budget, holds, judge, reached, watching};
+use super::points::{self, Point, Worst};
 use super::read::{self, Ask, Got, Grid, Slot};
 use super::{Against, Condition, Measure, Rule, Subject};
 use crate::commands::Host;
@@ -47,7 +48,7 @@ pub struct Firing {
 }
 
 /// What the replay of a rule says.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
 pub struct Replay {
     /// It was read. False: `note` says why, and `times` says nothing.
     pub read: bool,
@@ -62,6 +63,11 @@ pub struct Replay {
     pub times: usize,
     /// Those times, the latest first, at most [`MAX_LISTED`].
     pub firings: Vec<Firing>,
+    /// The worst value of each day for the condition, the oldest first, at
+    /// most [`DAYS`]; a day on which nothing was judged has none.
+    pub points: Vec<Point>,
+    /// The limit, in the unit of the points.
+    pub limit: Option<f64>,
     /// Why it was not read, or what limits it.
     pub note: Option<String>,
 }
@@ -212,21 +218,28 @@ async fn leave_out<H: Host>(
     Ok(false)
 }
 
+/// A time the rule fires, from its start to its end; none while it lasts.
+type Span = (DateTime<Utc>, Option<DateTime<Utc>>);
+
 /// When the rule would have fired, as spans of announced time.
 struct Fired {
-    spans: Vec<(DateTime<Utc>, Option<DateTime<Utc>>)>,
+    spans: Vec<Span>,
     wait: Duration,
     since: Option<DateTime<Utc>>,
     checked: usize,
+    worst: Worst,
 }
 
 impl Fired {
-    fn new(rule: &Rule) -> Self {
+    /// `tz` is used when the rule names no zone.
+    fn new(rule: &Rule, tz: chrono_tz::Tz) -> Self {
+        let own = rule.tz.as_deref().and_then(|t| t.parse().ok());
         Self {
             spans: Vec::new(),
             wait: Duration::minutes(i64::from(rule.wait_minutes)),
             since: None,
             checked: 0,
+            worst: Worst::new(rule, own.unwrap_or(tz)),
         }
     }
 
@@ -256,11 +269,11 @@ impl Fired {
 }
 
 /// Run `rule` over its history, up to `now`.
-fn run(rule: &Rule, h: &History, now: DateTime<Utc>) -> Fired {
+fn run(rule: &Rule, h: &History, tz: chrono_tz::Tz, now: DateTime<Utc>) -> Fired {
     if rule.condition == Condition::Nothing {
-        return silence(rule, h, now);
+        return silence(rule, h, tz, now);
     }
-    let mut fired = Fired::new(rule);
+    let mut fired = Fired::new(rule, tz);
     let hours = Hours::of(rule);
     let shift = back(rule) / h.grid.step.max(1);
     for i in 0..h.grid.n {
@@ -288,34 +301,48 @@ fn run(rule: &Rule, h: &History, now: DateTime<Utc>) -> Fired {
             } else {
                 hours.open_at(start).is_some_and(|(_, close)| end <= close)
             };
-        let verdict = holds(rule, &judge(rule, got, base)).filter(|firing| on || !firing);
+        let check = judge(rule, got, base);
+        let verdict = holds(rule, &check).filter(|firing| on || !firing);
         fired.see(end, verdict);
+        if let Some(v) = points::judged(rule, &check).filter(|_| on) {
+            fired.worst.see(end, v);
+        }
     }
     fired
 }
 
 /// Silence, watched every step: nothing since the instant that leaves the
 /// rule's window of watched time.
-fn silence(rule: &Rule, h: &History, now: DateTime<Utc>) -> Fired {
-    let mut fired = Fired::new(rule);
+fn silence(rule: &Rule, h: &History, tz: chrono_tz::Tz, now: DateTime<Utc>) -> Fired {
+    let mut fired = Fired::new(rule, tz);
     let hours = Hours::of(rule);
     let window = i64::from(rule.window_minutes) * 60;
     // The end of the last window with something in it.
     let mut heard = h.from;
+    // The seconds watched since.
+    let mut length = 0;
     for (i, got) in h.got.iter().enumerate() {
         let i = i as i64;
-        let t = h.grid.at(i + 1);
+        let (start, t) = (h.grid.at(i), h.grid.at(i + 1));
         if t > now || t <= h.from {
             continue;
         }
         if got.value.is_some_and(|v| v > 0.0) {
             heard = t;
+            length = 0;
             fired.see(t, Some(false));
+            if watching(rule, t) {
+                fired.worst.see(t, 0.0);
+            }
             continue;
+        }
+        if hours.always() || hours.open_at(start).is_some() {
+            length += (t - start.max(heard)).num_seconds();
         }
         if !watching(rule, t) {
             continue;
         }
+        fired.worst.see(t, (length / 60) as f64);
         // Not silent long enough: nothing fires, and nothing ends.
         let silent = (t - heard).num_seconds() >= window
             && hours.since(t, window).is_some_and(|s| heard <= s);
@@ -343,18 +370,8 @@ fn when(start: DateTime<Utc>, end: Option<DateTime<Utc>>, tz: chrono_tz::Tz) -> 
     }
 }
 
-fn told(
-    rule: &Rule,
-    tz: chrono_tz::Tz,
-    from: DateTime<Utc>,
-    now: DateTime<Utc>,
-    f: Fired,
-) -> Replay {
-    let tz = rule
-        .tz
-        .as_deref()
-        .and_then(|t| t.parse().ok())
-        .unwrap_or(tz);
+fn told(rule: &Rule, from: DateTime<Utc>, now: DateTime<Utc>, f: Fired) -> Replay {
+    let tz = f.worst.tz();
     if f.checked == 0 {
         return Replay::unread(
             "Nothing to judge in the history: no full window, or too small a sample",
@@ -377,6 +394,8 @@ fn told(
                 when: when(a, b, tz),
             })
             .collect(),
+        points: f.worst.points(DAYS as usize),
+        limit: points::limit(rule),
         note: None,
     }
 }
@@ -386,7 +405,41 @@ pub(crate) fn over(rule: &Rule, h: &History, tz: chrono_tz::Tz, now: DateTime<Ut
     if rule.value.is_none() && rule.condition != Condition::Nothing {
         return Replay::unread("No value yet: choose one to see how often it would have fired");
     }
-    told(rule, tz, h.from, now, run(rule, h, now))
+    told(rule, h.from, now, run(rule, h, tz, now))
+}
+
+/// The times a rule on jobs is announced, from the `spans` in which one job
+/// is over its value. As live: one incident while any job is, opened in the
+/// rule's hours, and announced after its wait.
+fn announced(rule: &Rule, mut spans: Vec<Span>, now: DateTime<Utc>) -> Vec<Span> {
+    spans.sort();
+    let mut joined: Vec<Span> = Vec::new();
+    for (start, end) in spans {
+        match joined.last_mut() {
+            Some(last) if last.1.is_none_or(|e| start <= e) => {
+                last.1 = last.1.zip(end).map(|(a, b)| a.max(b));
+            }
+            _ => joined.push((start, end)),
+        }
+    }
+    let wait = Duration::minutes(i64::from(rule.wait_minutes));
+    // The first check from `t` on that is in the rule's hours.
+    let watched = |mut t: DateTime<Utc>, end: Option<DateTime<Utc>>| {
+        while end.map_or(t <= now, |e| t < e) {
+            if watching(rule, t) {
+                return Some(t);
+            }
+            t += Duration::seconds(STEP);
+        }
+        None
+    };
+    joined
+        .into_iter()
+        .filter_map(|(start, end)| {
+            let opened = watched(start, end)?;
+            Some((watched(opened + wait, end)?, end))
+        })
+        .collect()
 }
 
 /// The replay of a rule on jobs, over the check-ins kept: each one is
@@ -400,10 +453,11 @@ fn jobs(
 ) -> Replay {
     let limit = rule.value.unwrap_or(f64::NAN);
     let at = |t: i64| DateTime::from_timestamp(t, 0).unwrap_or(now);
-    let mut f = Fired::new(rule);
+    let mut f = Fired::new(rule, tz);
     let mut first = now;
     for job in super::jobs::watched(rule, all) {
-        for n in 1..=job.runs.len() {
+        // Under the rule's minimum of runs, a job is not judged.
+        for n in (rule.min_sample as usize).max(1)..=job.runs.len() {
             let so_far = Job {
                 runs: job.runs.get(..n).unwrap_or_default().to_vec(),
                 ..job.clone()
@@ -422,6 +476,17 @@ fn jobs(
             };
             first = first.min(at(last).max(since));
             f.checked += 1;
+            // A gap grows until the next run: each day is judged at its end.
+            let (mut day, stop) = (at(last).max(since), at(end));
+            loop {
+                day = f.worst.day_end(day).min(stop);
+                if let Some(v) = super::jobs::share(rule.measure, &s, day.timestamp()) {
+                    f.worst.see(day, v);
+                }
+                if day >= stop {
+                    break;
+                }
+            }
             if v > limit {
                 let late = match rule.measure {
                     Measure::JobGap => (s.every.unwrap_or(0) as f64 * limit / 100.0).round() as i64,
@@ -431,8 +496,8 @@ fn jobs(
             }
         }
     }
-    f.spans.sort();
-    told(rule, tz, first, now, f)
+    f.spans = announced(rule, std::mem::take(&mut f.spans), now);
+    told(rule, first, now, f)
 }
 
 /// The replay of `rule` over the last [`DAYS`] days before `now`; its
@@ -450,13 +515,16 @@ pub async fn replay<H: Host>(
     let since = now - Duration::days(DAYS);
     match rule.measure {
         Measure::ErrorBudget => {
-            let mut f = Fired::new(rule);
+            let mut f = Fired::new(rule, tz);
             for back in (0..DAYS).rev() {
                 let t = now - Duration::days(back);
                 let c = budget(host.meta(), &p.id, rule, t);
                 f.see(t, holds(rule, &c));
+                if let Some(v) = points::judged(rule, &c) {
+                    f.worst.see(t, v);
+                }
             }
-            told(rule, tz, since, now, f)
+            told(rule, since, now, f)
         }
         Measure::JobGap | Measure::JobTime => {
             let Ok(all) = host.meta().jobs(&p.id) else {
@@ -478,10 +546,23 @@ pub async fn replay<H: Host>(
                 .filter_map(|e| DateTime::from_timestamp(e.first, 0))
                 .collect();
             at.sort();
-            let mut f = Fired::new(rule);
+            let mut f = Fired::new(rule, tz);
+            let from = first.max(since);
+            // A day without a new error counts none. Half days: no change of
+            // the clocks skips one.
+            let mut t = now;
+            while t > from {
+                f.worst.see(t, 0.0);
+                t -= Duration::hours(12);
+            }
+            for e in &list {
+                if let Some(t) = DateTime::from_timestamp(e.first, 0) {
+                    f.worst.see(t, e.users as f64);
+                }
+            }
             f.checked = list.len().max(1);
             f.spans = at.into_iter().map(|t| (t, Some(t))).collect();
-            told(rule, tz, first.max(since), now, f)
+            told(rule, from, now, f)
         }
         _ => {
             let map = if rule.measure.subject() == Subject::Feature {

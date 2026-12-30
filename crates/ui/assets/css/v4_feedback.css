@@ -1,0 +1,6 @@
+/* UI v4: the text for an agent, beside "Read all". */
+@layer components {
+  .fb-mood { margin-top: 16px; } .disclose summary > .btn { margin-left: auto; }
+  .for-agent > summary { list-style: none; } .for-agent > summary::-webkit-details-marker { display: none; }
+  .for-agent[open] { flex: 1 1 100%; } .for-agent pre { white-space: pre-wrap; overflow-wrap: anywhere; margin: 10px 0; }
+}

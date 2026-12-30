@@ -62,13 +62,14 @@ impl Command for List {
             mut list,
             small,
             truncated,
+            unread,
             none,
         } = health(host, &p.id, &f).await?;
         // How the people of each account feel (#1120): only from 3
         // different people who answered, so no figure is one person's.
-        let felt = crate::mood_score::per_account(host.query(), &p.id, &f, accounts::DAYS)
-            .await
-            .unwrap_or_default();
+        let felt = crate::mood_score::per_account(host.query(), &p.id, &f, accounts::DAYS).await;
+        let mood_unread = !matches!(&felt, Ok((_, false)));
+        let felt = felt.map(|(felt, _)| felt).unwrap_or_default();
         for a in &mut list {
             a.mood = felt
                 .get(&a.account)
@@ -99,6 +100,8 @@ impl Command for List {
             small,
             invitations: None,
             truncated,
+            unread,
+            mood_unread,
             note,
         };
         let map = host.feature_map(&p.id).await.map(|(m, _)| m);
@@ -151,6 +154,8 @@ struct Health {
     small: accounts::SmallAccounts,
     /// More accounts than one read returns.
     truncated: bool,
+    /// Known accounts left out: the read was cut before them.
+    unread: usize,
     /// The app sends no account at all.
     none: bool,
 }
@@ -168,42 +173,14 @@ async fn health<H: Host>(host: &H, project: &str, f: &crate::Filters) -> Result<
             crate::EngineError::InvalidFilter(_) => Error::Invalid(e.to_string()),
             _ => Error::Unavailable(e.to_string()),
         })?;
+    let none = known.is_empty() && activity.is_empty();
+    let (known, unread) = accounts::readable(known, &activity, truncated);
     let (list, small) = accounts::assemble(&known, &activity, now.date_naive());
     Ok(Health {
         list,
         small,
         truncated,
-        none: known.is_empty() && activity.is_empty(),
+        unread,
+        none,
     })
-}
-
-/// The *Active accounts* tile of the board (#1060, D-216) in
-/// `environment`: `accounts.list`'s counts and its largest falls, read
-/// with the board in its background job, without what the tile does not
-/// show (the mood, the invitations and the seats). `Ok(None)` when no
-/// account has enough users to be listed (the tile is left out); an error
-/// when the accounts cannot be read, which is not the same.
-///
-/// # Errors
-/// When the project or its accounts cannot be read.
-pub async fn tile<H: Host>(
-    host: &H,
-    project: &str,
-    environment: &str,
-) -> Result<Option<crate::board_focus::AccountsTile>, Error> {
-    let p = host.project(project).await.ok_or(Error::NotFound)?;
-    let f = filters(Some(environment));
-    let mut h = health(host, &p.id, &f).await?;
-    let (listed, active) = (h.list.len(), h.list.iter().filter(|a| a.active > 0).count());
-    // The whole list: the tile takes the first ones that fell, and an
-    // account that did not can come before them (D-240).
-    accounts::sort(&mut h.list, Sort::Change);
-    let a = Accounts {
-        accounts: h.list,
-        listed,
-        active,
-        truncated: h.truncated,
-        ..Accounts::default()
-    };
-    Ok(crate::board_focus::AccountsTile::of(&a))
 }

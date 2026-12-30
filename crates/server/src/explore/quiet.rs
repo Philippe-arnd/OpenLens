@@ -7,12 +7,12 @@ use axum::response::{IntoResponse, Redirect, Response};
 use openlens_engine::churn::Quiet;
 use openlens_engine::commands::explore as cmd;
 use openlens_engine::commands::{Caller, Command, Error};
+use openlens_ui::FormErrors;
 
 use super::{not_found, project};
 use crate::AppState;
 use crate::api::FilterQuery;
 use crate::auth;
-use crate::web::html_page;
 
 /// The limits of the quiet users in a page's query or a form, as typed: an
 /// empty box is no limit, and one that cannot be read or is out of range
@@ -60,7 +60,7 @@ pub(crate) async fn quiet_export(
         filters: Some(q.filters(&auth::tz_for(&state, &headers))),
         quiet: quiet_of(&raw),
     };
-    let Ok(c) = cmd::Churn::run(&state, &Caller::default(), input).await else {
+    let Ok(quiet) = cmd::quiet_people(&state, input).await else {
         return StatusCode::BAD_REQUEST.into_response();
     };
     crate::privacy::audit(
@@ -68,29 +68,18 @@ pub(crate) async fn quiet_export(
         &headers,
         Some(&p.id),
         "churn.export",
-        &format!("{} quiet users ({file})", c.quiet.len()),
+        &format!("{} quiet users ({file})", quiet.len()),
     );
     let (body, mime) = match file.as_str() {
         "quiet.json" => (
-            serde_json::to_string_pretty(&c.quiet).unwrap_or_default(),
+            serde_json::to_string_pretty(&quiet).unwrap_or_default(),
             "application/json",
         ),
         "quiet.csv" => {
-            let cell = |s: &str| {
-                let s = if s.starts_with(['=', '+', '-', '@']) {
-                    format!("'{s}")
-                } else {
-                    s.to_owned()
-                };
-                if s.contains([',', '"', '\n', '\r']) {
-                    format!("\"{}\"", s.replace('"', "\"\""))
-                } else {
-                    s
-                }
-            };
+            let cell = super::sql::csv_cell;
             let mut s =
                 String::from("distinct_id,role,last_day,idle_days,recent_days,before_days\n");
-            for a in &c.quiet {
+            for a in &quiet {
                 s.push_str(&format!(
                     "{},{},{},{},{},{}\n",
                     cell(&a.distinct_id),
@@ -124,7 +113,7 @@ pub(crate) struct AudienceForm {
     #[serde(flatten)]
     f: FilterQuery,
     #[serde(default)]
-    holdout: Option<u8>,
+    holdout: String,
     #[serde(default)]
     idle_days: String,
     #[serde(default)]
@@ -133,7 +122,8 @@ pub(crate) struct AudienceForm {
 
 /// `POST /p/{id}/churn/audience` (admins, #269): a flag, off, listing the
 /// quiet users the form's limits keep, with a control group, for a win-back nudge behind
-/// `openlens.isEnabled(key)`.
+/// `openlens.isEnabled(key)`. Refused, the page comes back with the dialog
+/// open and the reason inside.
 pub(crate) async fn make_audience(
     _: crate::access::ProjectWrite,
     State(state): State<AppState>,
@@ -144,31 +134,42 @@ pub(crate) async fn make_audience(
     let Some(p) = project(&state, &id).await else {
         return not_found("No such project.");
     };
-    let input = cmd::MakeAudienceInput {
-        project: p.id.clone(),
-        holdout: form.holdout,
-        quiet: quiet_typed(&form.idle_days, &form.min_drop),
-        filters: Some(form.f.filters(&auth::tz_for(&state, &headers))),
-    };
-    let key = match cmd::MakeAudience::run(&state, &Caller::default(), input).await {
-        Ok(made) => made.key,
-        Err(Error::NotFound) => return not_found("No such project."),
-        Err(Error::Unavailable(e)) => return not_found(&e),
-        Err(Error::Invalid(e)) => {
-            return html_page(
-                StatusCode::BAD_REQUEST,
-                openlens_ui::message("Nobody to list", &e),
-            );
+    let filters = form.f.filters(&auth::tz_for(&state, &headers));
+    let quiet = quiet_typed(&form.idle_days, &form.min_drop);
+    let field = openlens_ui::HOLDOUT_FIELD;
+    let typed = form.holdout.trim();
+    let made = match typed.parse::<u8>().ok().filter(|share| *share <= 50) {
+        None if !typed.is_empty() => {
+            Err(FormErrors::field(field, "Give a share between 0 and 50."))
         }
-        Err(Error::Storage(e)) => {
-            return html_page(
-                StatusCode::BAD_REQUEST,
-                openlens_ui::message("Can't make it", &e),
-            );
+        holdout => {
+            let input = cmd::MakeAudienceInput {
+                project: p.id.clone(),
+                holdout,
+                quiet,
+                filters: Some(filters.clone()),
+            };
+            match cmd::MakeAudience::run(&state, &Caller::default(), input).await {
+                Ok(made) => Ok(made),
+                Err(Error::NotFound) => return not_found("No such project."),
+                Err(Error::Unavailable(e)) => return not_found(&e),
+                Err(Error::Invalid(e) | Error::Storage(e)) => Err(FormErrors::form(&e)),
+            }
         }
     };
-    crate::privacy::audit(&state, &headers, Some(&p.id), "flag.save", &key);
-    Redirect::to(&format!("/p/{}/flags-edit?key={key}", p.id)).into_response()
+    let made = match made {
+        Ok(made) => made,
+        Err(errors) => {
+            let asked = super::churn::Asked {
+                quiet,
+                admin: true,
+                flag_errors: errors.keep(field, typed),
+            };
+            return super::churn::content(state, p, filters, asked).await;
+        }
+    };
+    crate::privacy::audit(&state, &headers, Some(&p.id), "flag.save", &made.said);
+    Redirect::to(&format!("/p/{}/flags-edit?key={}", p.id, made.key)).into_response()
 }
 
 /// `GET /api/projects/{id}/churn[?idle_days=][&min_drop=]` with the page's
@@ -192,5 +193,17 @@ pub(crate) async fn api_churn(
         Ok(c) => axum::Json(c).into_response(),
         Err(Error::NotFound) => crate::apierr::json(StatusCode::NOT_FOUND, "unknown project"),
         Err(e) => crate::apierr::json(StatusCode::BAD_REQUEST, e.to_string()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_formula_behind_a_tab_or_a_carriage_return_is_text() {
+        let cell = super::super::sql::csv_cell;
+        assert_eq!(cell("=1+1"), "'=1+1");
+        assert_eq!(cell("\t=1+1"), "'\t=1+1");
+        assert_eq!(cell("\r=1+1"), "\"'\r=1+1\"");
+        assert_eq!(cell("ana"), "ana");
     }
 }

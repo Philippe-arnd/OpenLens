@@ -23,7 +23,7 @@ const PAGES = [
   `${P}/errors`, `${P}/routes`, `${P}/replays`, `${P}/uptime`,
   `${P}/events`, `${P}/pages`, `${P}/heatmap`, `${P}/forms`, `${P}/flows`,
   `${P}/audience`, `${P}/retention`, `${P}/churn`, `${P}/revenue`, `${P}/acquisition`,
-  `${P}/features`, `${P}/goals`, `${P}/flags`, `${P}/surveys`, `${P}/actions`, `${P}/tickets`, `${P}/digest`, `${P}/timeline`,
+  `${P}/features`, `${P}/map`, `${P}/goals`, `${P}/flags`, `${P}/surveys`, `${P}/actions`, `${P}/actions/history`, `${P}/digest`, `${P}/timeline`,
   `${P}/setup`, `${P}/settings`, `${P}/settings/install`, `${P}/settings/alerts`, `${P}/settings/sharing`,
   `${P}/settings/environments`, `${P}/settings/data`,
 ];
@@ -105,7 +105,7 @@ async function finishSetup(tab) {
   });
   log.map = `${r.status()} ${(await r.text()).slice(0, 300)}`;
   try {
-    await tab.goto(`${server}/p/default/settings`);
+    await tab.goto(`${server}/p/default/settings?edit=address`);
     await tab.fill("#project-url", "https://app.example.com");
     await Promise.all([tab.waitForNavigation(), tab.locator("#project-url").press("Enter")]);
     log.app_url = "submitted";

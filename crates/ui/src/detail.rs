@@ -18,7 +18,9 @@ pub enum Confirm {
     /// Delete or remove the page's subject: a flag, a survey, an
     /// announcement, a team member, or the project (Settings → Data).
     Delete,
-    /// Sign out every other session (Settings → API tokens).
+    /// Erase what the project collected, and keep it (Settings → Data).
+    EraseData,
+    /// Sign out every other session (Administration → API tokens).
     SignOut,
     /// Remove one row: a goal, an objective, a scheduled job (#681).
     Remove,
@@ -26,6 +28,9 @@ pub enum Confirm {
     Revoke,
     /// Rotate a secret: the capture key or the deploy hook URL (#681).
     Rotate,
+    /// Move the old days of events to S3, which becomes their only copy
+    /// (Storage, #1429).
+    Move,
 }
 
 impl Confirm {
@@ -34,10 +39,12 @@ impl Confirm {
         match raw? {
             "forget" => Some(Self::Forget),
             "delete" => Some(Self::Delete),
+            "erase-data" => Some(Self::EraseData),
             "sign-out" => Some(Self::SignOut),
             "remove" => Some(Self::Remove),
             "revoke" => Some(Self::Revoke),
             "rotate" => Some(Self::Rotate),
+            "move" => Some(Self::Move),
             _ => None,
         }
     }
@@ -47,10 +54,12 @@ impl Confirm {
         match self {
             Self::Forget => "forget",
             Self::Delete => "delete",
+            Self::EraseData => "erase-data",
             Self::SignOut => "sign-out",
             Self::Remove => "remove",
             Self::Revoke => "revoke",
             Self::Rotate => "rotate",
+            Self::Move => "move",
         }
     }
 
@@ -166,8 +175,8 @@ pub(crate) fn entity(mono: &str, title: Markup, facts: Markup, actions: Markup) 
 /// One block of a danger zone: what it does, and its button.
 pub(crate) fn danger_item(title: &str, text: Markup, action: Markup) -> Markup {
     html! {
-        div.item {
-            div { b { (title) } p { (text) } }
+        div.danger-row {
+            span.ll-title { strong { (title) } " " span.muted.small { (text) } }
             (action)
         }
     }
@@ -177,7 +186,7 @@ pub(crate) fn danger_item(title: &str, text: Markup, action: Markup) -> Markup {
 pub(crate) fn danger_zone(id: &str, title: &str, items: Markup) -> Markup {
     html! {
         section.card.danger aria-labelledby=(id) {
-            h2 id=(id) { (icon("alert")) (title) }
+            h2 id=(id) { (title) }
             (items)
         }
     }
@@ -245,6 +254,7 @@ mod tests {
                 events: &[],
                 plans: &[],
                 story: None,
+                activity: None,
                 mood: &[],
             },
             "UTC",
@@ -301,110 +311,6 @@ mod tests {
     }
 
     #[test]
-    fn the_danger_zone_is_the_last_card_of_the_person_page() {
-        for confirm in [None, Some("forget")] {
-            let html = person_page(confirm);
-            let last = html.rfind("class=\"card").unwrap();
-            assert!(
-                html[last..].starts_with("class=\"card danger\""),
-                "{confirm:?}: {}",
-                &html[last..]
-            );
-            assert!(
-                !html.contains("style=")
-                    && !crate::palette_script::without_palette(&html).contains("<script")
-            );
-        }
-    }
-
-    /// A busy person's page lists their latest events only, links to all
-    /// of them, and still ends on the danger zone (#590).
-    #[test]
-    fn the_person_page_lists_the_latest_events_and_links_to_all() {
-        let rows: Vec<EventRow> = (0..crate::explore::LATEST + 40)
-            .map(|i| EventRow {
-                timestamp: format!("2026-11-26 {:02}:{:02}:00", 23 - i / 60, 59 - i % 60),
-                uuid: format!("e{i}"),
-                event: format!("ev-{i}"),
-                distinct_id: "ana".into(),
-                role: None,
-                path: Some("/home".into()),
-                feature: None,
-                release: None,
-                session_id: None,
-            })
-            .collect();
-        let html = person(
-            &P,
-            crate::PersonPage {
-                who: "ana",
-                person: None,
-                roles: &[],
-                replays: &[],
-                events: &rows,
-                plans: &[],
-                story: None,
-                mood: &[],
-            },
-            "UTC",
-            true,
-            None,
-        )
-        .into_string();
-        let listed = rows
-            .iter()
-            .filter(|r| html.contains(&format!(">{}<", r.event)))
-            .count();
-        assert!(listed > 0 && listed < rows.len(), "{listed}");
-        assert!(listed <= crate::explore::LATEST);
-        // The newest are the ones listed.
-        assert!(html.contains(">ev-0<"));
-        let all = "href=\"/p/p1/events?person=ana&amp;days=90\"";
-        assert!(html.matches(all).count() >= 2, "header and table head");
-        // The trail ends on the person, its section one step back.
-        let trail = &html[html.find("class=\"crumbs\"").unwrap()..];
-        let trail = &trail[..trail.find("</nav>").unwrap()];
-        assert!(trail.contains("aria-current=\"page\">ana<"), "{trail}");
-        assert!(trail.contains("href=\"/p/p1/audience\""), "{trail}");
-        let last = html.rfind("class=\"card").unwrap();
-        assert!(html[last..].starts_with("class=\"card danger\""));
-        // One action in view; export and forget under ⋯, forget last
-        // and through its confirmation (v3 B6).
-        let head = &html[html.find("class=\"entity\"").unwrap()..];
-        let head = &head[..head.find("class=\"kpis\"").unwrap()];
-        assert_eq!(head.matches("class=\"btn\"").count(), 1, "{head}");
-        let menu = &head[head.find("id=\"person-more\" popover").unwrap()..];
-        let export = menu.find("href=\"/p/p1/people/ana/export.json\"").unwrap();
-        let forget = menu
-            .find("href=\"/p/p1/people/ana?confirm=forget\"")
-            .unwrap();
-        assert!(export < forget, "{menu}");
-    }
-
-    #[test]
-    fn a_viewer_gets_no_danger_zone_and_no_dialog() {
-        let html = person(
-            &P,
-            crate::PersonPage {
-                who: "ana",
-                person: None,
-                roles: &[],
-                replays: &[],
-                events: &[],
-                plans: &[],
-                story: None,
-                mood: &[],
-            },
-            "UTC",
-            false,
-            Some(Confirm::Forget),
-        )
-        .into_string();
-        assert!(!html.contains("card danger") && !html.contains("<dialog"));
-        assert!(!html.contains("person-more") && !html.contains("export.json"));
-    }
-
-    #[test]
     fn a_persons_mood_answers_show_to_an_admin_only() {
         // #1120: their own answers, with what they wrote, for an admin.
         let answers = [openlens_engine::mood_score::PersonAnswer {
@@ -424,6 +330,7 @@ mod tests {
                     events: &[],
                     plans: &[],
                     story: None,
+                    activity: None,
                     mood: &answers,
                 },
                 "UTC",
@@ -485,6 +392,8 @@ mod tests {
             created: None,
             notice: None,
             error: None,
+            errors: crate::FormErrors::new(),
+            tz: "UTC".into(),
             confirm: None,
             pending: None,
             admin_token_agent: None,
@@ -527,6 +436,8 @@ mod tests {
             created: None,
             notice: None,
             error: None,
+            errors: crate::FormErrors::new(),
+            tz: "UTC".into(),
             confirm: None,
             pending: None,
             admin_token_agent: None,

@@ -41,6 +41,17 @@ pub enum Error {
 /// Result alias for this crate.
 pub type Result<T> = std::result::Result<T, Error>;
 
+/// The name under which a release's source maps are kept: what a file name
+/// cannot hold is `_`, as `openlens-cli sourcemaps` sends it (`web/1.4.2`).
+#[must_use]
+pub fn map_release(release: &str) -> String {
+    let kept = |c: char| c.is_ascii_alphanumeric() || "-_.@+".contains(c);
+    release
+        .chars()
+        .map(|c| if kept(c) { c } else { '_' })
+        .collect()
+}
+
 /// An original position.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Original {
@@ -235,8 +246,33 @@ pub fn valid_name(s: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b"-_.@+".contains(&b))
 }
 
+/// Is `s` usable as the file name of a bundle? What [`valid_name`] takes, and
+/// what frameworks write in the names of their dynamic routes, such as
+/// `[id]-3f9a.js` or `($lang)-3f9a.js`. None of these separates folders.
+fn valid_bundle(s: &str) -> bool {
+    valid_name(&s.replace(['[', ']', '(', ')', '$'], "_"))
+}
+
+/// A segment of an address without its `%5B`: some frameworks ask for
+/// `[id]-3f9a.js` that way, and the stack then says it so. Decoded once;
+/// `None` when it is not text.
+fn decoded(segment: &str) -> Option<String> {
+    let mut out = Vec::with_capacity(segment.len());
+    let mut bytes = segment.bytes();
+    while let Some(b) = bytes.next() {
+        if b != b'%' {
+            out.push(b);
+            continue;
+        }
+        let mut digit = || char::from(bytes.next()?).to_digit(16);
+        let (high, low) = (digit()?, digit()?);
+        out.push(u8::try_from(high * 16 + low).ok()?);
+    }
+    String::from_utf8(out).ok()
+}
+
 fn map_path(root: &Path, project: &str, release: &str, bundle: &str) -> Result<PathBuf> {
-    if ![project, release, bundle].iter().all(|s| valid_name(s)) {
+    if !(valid_name(project) && valid_name(release) && valid_bundle(bundle)) {
         return Err(Error::InvalidName);
     }
     Ok(root
@@ -309,8 +345,8 @@ pub fn frames(stack: &str) -> Vec<Frame> {
             let column = parts.next()?.parse().ok()?;
             let line = parts.next()?.parse().ok()?;
             let url = parts.next()?;
-            let bundle = url.split(['?', '#']).next()?.rsplit('/').next()?.to_owned();
-            valid_name(&bundle).then(|| Frame {
+            let bundle = decoded(url.split(['?', '#']).next()?.rsplit('/').next()?)?;
+            valid_bundle(&bundle).then(|| Frame {
                 function: function.map(str::to_owned),
                 bundle,
                 line,
@@ -437,6 +473,75 @@ mod tests {
             ("a.ts", 3, Some("boom"))
         );
         assert!(at("v2").is_none(), "maps are per release");
+    }
+
+    /// The bundles of dynamic routes: `[id]` as a file, and in the address of
+    /// a stack as it is or encoded.
+    #[test]
+    fn a_bundle_named_after_a_dynamic_route_resolves() {
+        let d = tempfile::tempdir().unwrap();
+        for (name, encoded) in [
+            ("[id]-3f9a.js", "%5Bid%5D-3f9a.js"),
+            ("[[...slug]]-3f9a.js", "%5b%5b...slug%5d%5d-3f9a.js"),
+            ("($lang).posts.$id-3f9a.js", "(%24lang).posts.%24id-3f9a.js"),
+        ] {
+            store(d.path(), "p", "v1", name, MAP).unwrap();
+            for shown in [name, encoded] {
+                for stack in [
+                    format!("Error: boom\n    at f (https://x/a/{shown}:1:12)"),
+                    format!("Error: boom\n    at https://x/a/{shown}?v=1:1:12"),
+                    format!("f@https://x/a/{shown}:1:12"),
+                ] {
+                    let o = resolve(d.path(), "p", &[Some(("v1", stack.as_str()))]).remove(0);
+                    assert_eq!(o.map(|o| o.line), Some(3), "{stack}");
+                }
+            }
+        }
+    }
+
+    /// A name never leaves the folder of its release, encoded or not.
+    #[test]
+    fn a_hostile_bundle_name_is_neither_stored_nor_read() {
+        let d = tempfile::tempdir().unwrap();
+        for bad in [
+            "",
+            ".",
+            "..",
+            "../x.js",
+            "[id]/../../x.js",
+            "/etc/x.js",
+            "a\\b.js",
+            "[id]\0.js",
+            "[id]\n.js",
+            "[id].js:x",
+            "%5Bid%5D.js",
+            "..%2Fx.js",
+            "[é].js",
+            "a b.js",
+            "*.js",
+        ] {
+            assert!(store(d.path(), "p", "v1", bad, MAP).is_err(), "{bad:?}");
+        }
+        assert!(store(d.path(), "p", "v1", &"[".repeat(129), MAP).is_err());
+        // Only the name of a bundle may hold them.
+        assert!(store(d.path(), "[p]", "v1", "a.js", MAP).is_err());
+        assert!(store(d.path(), "p", "[v1]", "a.js", MAP).is_err());
+        assert_eq!(std::fs::read_dir(d.path()).unwrap().count(), 0);
+
+        for bad in [
+            "..%2Fx.js",
+            "%2e%2e",
+            "%2E%2E%5Cx.js",
+            "%252Fx.js",
+            "%00.js",
+            "%5",
+            "%zz.js",
+            "%+5.js",
+            "%ff.js",
+        ] {
+            let stack = format!("at f (https://x/{bad}:1:12)");
+            assert!(frames(&stack).is_empty(), "{bad}");
+        }
     }
 
     #[test]

@@ -11,9 +11,8 @@ use super::cache::{Inner, Key};
 pub(super) enum Work {
     /// Compute a board again.
     Refresh(Key),
-    /// Read the recordings whose frictions a board left out (#1060), of a
-    /// project, an environment and a release.
-    Frictions(String, String, Option<String>),
+    /// Compare the newest releases of a project and an environment (#1367).
+    Releases(String, String),
 }
 
 /// The work is being done until this is dropped, at the end of its task or
@@ -56,8 +55,8 @@ mod tests {
         let busy = start("a").unwrap();
         assert!(start("a").is_none(), "one at a time");
         assert!(start("b").is_some(), "other boards do not wait");
-        let frictions = Work::Frictions("a".into(), String::new(), None);
-        assert!(Busy::with(&boards, frictions).is_some(), "nor other work");
+        let releases = Work::Releases("a".into(), String::new());
+        assert!(Busy::with(&boards, releases).is_some(), "nor other work");
         let task = tokio::spawn(async move {
             let _busy = busy;
             panic!("a bug");

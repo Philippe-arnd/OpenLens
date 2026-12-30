@@ -43,6 +43,8 @@ const ANSWERS: &[&str] = &[
     "lifecycle",
     "next-actions",
     "pages",
+    "people",
+    "recurring-revenue",
     "releases",
     "rhythm",
     "routes",
@@ -55,8 +57,10 @@ const ANSWERS: &[&str] = &[
 
 /// The pages with numbers of people: the word after `/p/{project}/`.
 const PAGES: &[&str] = &[
+    "accounts",
     "acquisition",
     "actions",
+    "ask",
     "audience",
     "breakdown",
     "churn",
@@ -68,6 +72,7 @@ const PAGES: &[&str] = &[
     "goals",
     "handbook",
     "handbook.md",
+    "map",
     "pages",
     "releases",
     "retention",
@@ -76,6 +81,7 @@ const PAGES: &[&str] = &[
     "rules",
     "surveys",
     "tickets",
+    "timeline",
 ];
 
 tokio::task_local! {
@@ -86,6 +92,12 @@ tokio::task_local! {
 /// For `openlens_ui`: the current request's [`WORDS`].
 pub(crate) fn current_words() -> Option<String> {
     WORDS.try_with(Clone::clone).ok().flatten()
+}
+
+/// `page`, with `words` for the current request's [`WORDS`]. A page that is
+/// sent in two parts is finished after the request: it takes them along.
+pub(crate) async fn with_words<F: Future>(words: Option<String>, page: F) -> F::Output {
+    WORDS.scope(words, page).await
 }
 
 /// The environment a page or an answer is about.
@@ -121,8 +133,10 @@ fn split<'a>(path: &'a str, under: &str) -> Option<(&'a str, &'a str)> {
 
 /// Does `rest`, after the project, answer with numbers of people?
 fn answers(method: &Method, rest: &str) -> bool {
-    // An impact is asked with a body.
-    (method == Method::GET || (method == Method::POST && rest == "impact"))
+    // An impact is asked with a body, and one person's profile holds no
+    // number of people.
+    !rest.starts_with("people/")
+        && (method == Method::GET || (method == Method::POST && rest == "impact"))
         && ANSWERS.iter().any(|a| {
             rest.strip_prefix(a)
                 .is_some_and(|more| more.is_empty() || more.starts_with('/'))
@@ -169,7 +183,7 @@ pub(crate) async fn layer(State(state): State<AppState>, req: Request, next: Nex
         } else {
             None
         };
-        return WORDS.scope(words, next.run(req)).await;
+        return with_words(words, next.run(req)).await;
     }
     let asked = split(&path, "/api/projects/").filter(|(_, rest)| answers(req.method(), rest));
     let r = next.run(req).await;
@@ -272,6 +286,7 @@ mod tests {
     fn only_reads_with_numbers_of_people_are_completed() {
         let (get, post) = (Method::GET, Method::POST);
         assert!(answers(&get, "churn") && answers(&get, "releases/v1/report"));
+        assert!(answers(&get, "people") && !answers(&get, "people/ann"));
         assert!(answers(&post, "impact") && !answers(&post, "goals"));
         // The board carries its own.
         for other in [

@@ -111,6 +111,20 @@ async fn the_handbook_lists_every_feature_then_its_health() {
     assert_eq!(health["summary"], page["summary"], "{read}");
     assert_eq!(health["feedback"][0], 6, "{read}");
     assert_eq!(read["areas"][1]["features"][0]["health"]["users"], 0);
+    // Who uses each feature is what Home says (#1442).
+    let home = get(&h, "/api/projects/default/board", None, true).await;
+    let home: serde_json::Value = serde_json::from_str(&body_text(home).await).unwrap();
+    assert_eq!(read["use_period"], home["window"]["label"], "{read}");
+    for (area, key) in [(0, "checkout"), (1, "export")] {
+        let used = &read["areas"][area]["features"][0]["use"];
+        let all = home["features"].as_array().unwrap();
+        let on_home = all.iter().find(|x| x["key"] == key).unwrap();
+        for k in ["users", "share"] {
+            assert_eq!(used[k], on_home[k], "{key} {k}: {used}");
+        }
+        // Neither has a success event: that is not 0% of its users.
+        assert!(used.get("finished").is_none(), "{used}");
+    }
     let markdown = read["markdown"].as_str().unwrap();
     assert!(markdown.starts_with("# Product handbook"), "{markdown}");
     assert!(markdown.contains("### Checkout (`checkout`)"), "{markdown}");
@@ -138,7 +152,21 @@ async fn the_handbook_lists_every_feature_then_its_health() {
             .unwrap()
             .starts_with("text/markdown")
     );
-    assert!(body_text(md).await.starts_with("# Product handbook"));
+    let md = body_text(md).await;
+    assert!(md.starts_with("# Product handbook"));
+    // The page holds that text, whole, for *Copy for your agent* (#1443).
+    let block = page.split_once(r#"id="handbook-text""#).unwrap().1;
+    let block = block.split_once("<code>").unwrap().1;
+    let block = block.split_once("</code></pre>").unwrap().0;
+    let block = [
+        ("&lt;", "<"),
+        ("&gt;", ">"),
+        ("&quot;", "\""),
+        ("&amp;", "&"),
+    ]
+    .iter()
+    .fold(block.to_owned(), |text, (from, to)| text.replace(from, to));
+    assert_eq!(block, md);
     let (_, token) = h
         .state
         .meta

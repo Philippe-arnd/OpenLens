@@ -13,6 +13,8 @@ use openlens_engine::commands::status_page::{
 };
 
 use super::*;
+use crate::setting_line::{Line, LineForm, LinesOf, card_head, edit_href, setting_lines};
+use openlens_engine::shares::availability;
 
 /// A time as the page shows it: `27 Nov 2026, 14:02 UTC`.
 pub(crate) fn at(t: i64) -> String {
@@ -78,12 +80,12 @@ fn last_check(c: &PublicComponent, now: i64) -> String {
 }
 
 fn pct(a: Option<f64>) -> String {
-    a.map_or_else(|| "—".to_owned(), |a| format!("{:.2}%", a * 100.0))
+    a.map_or_else(|| "—".to_owned(), |a| format!("{}%", availability(a, 2)))
 }
 
 fn day_title(d: &PublicDay) -> String {
     match d.availability {
-        Some(a) => format!("{} (UTC): {:.2}% available", d.day, a * 100.0),
+        Some(a) => format!("{} (UTC): {}% available", d.day, availability(a, 2)),
         None if d.state != "none" => format!("{} (UTC): still measuring", d.day),
         None => format!("{} (UTC): not checked", d.day),
     }
@@ -341,61 +343,114 @@ pub struct StatusPageCard {
     pub admin: bool,
 }
 
-/// Settings → Sharing: the public status page's card, a v2 form card.
-#[must_use]
-pub fn status_page_card(p: &ProjectInfo<'_>, v: &StatusPageCard) -> Markup {
+/// A form that posts one part of the status page's settings.
+fn part<'a>(action: &'a str, fields: Markup) -> LineForm<'a> {
+    LineForm {
+        action,
+        fields,
+        submit: "Save",
+        more: html! {},
+    }
+}
+
+/// The components as a form: which ones, their public name, their response
+/// time.
+fn components_form(v: &StatusPageCard) -> Markup {
     html! {
-        section.card.form-card #status-page {
-            div {
-                h2 { (icon("pulse")) "Public status page" }
-                p.muted.small {
-                    "A read-only page anyone can open without signing in: whether the app works now, 90 days of daily bars, availability, announcements and planned maintenance. "
-                    "It never shows the app's address (unless you link it), a health path, an error text, an event or a person. Off by default."
+        input type="hidden" name="shows" value="1";
+        div.table-scroll { table {
+            thead { tr { th { "Show" } th { "Environment" } th { "Public name" } th { "Response time" } } }
+            tbody { @for c in &v.components {
+                @let prod = c.environment == "production";
+                tr {
+                    td { @if prod { input type="checkbox" checked disabled aria-label="Production is always shown"; } @else { input type="checkbox" name={ "show:" (c.environment) } checked[c.shown] aria-label={ "Show " (c.environment) }; } }
+                    td.mono { (c.environment) }
+                    td { input type="text" name={ "name:" (c.environment) } value=(c.name) placeholder=(if prod { "App" } else { "API" }) maxlength="60" aria-label={ "Public name of " (c.environment) }; }
+                    td { input type="checkbox" name={ "rt:" (c.environment) } checked[c.response_time] aria-label={ "Show the response time of " (c.environment) }; }
                 }
-                @if let Some(u) = &v.url {
-                    p.small { @if v.enabled { span.tag.tone-good { "On" } " " a href=(u) { (u) } } @else { span.tag.tone-info { "Off" } " Its address is kept: " (u) } }
-                }
+            } }
+        } }
+        small.muted { "Another environment can be shown once it is watched: see the Environments tab." }
+    }
+}
+
+/// *Status page of this app* on the *Sharing* tab (#561, #1421): one line
+/// for each setting. Nothing is public before the switch is on, and the
+/// switch comes after an address.
+#[must_use]
+pub(crate) fn status_page_card(p: &ProjectInfo<'_>, v: &StatusPageCard, of: LinesOf<'_>) -> Markup {
+    let action = format!("/p/{}/settings/status-page", p.id);
+    let er = of.errors;
+    let chosen = !v.slug.is_empty();
+    let shown: Vec<&str> = v
+        .components
+        .iter()
+        .filter(|c| c.shown)
+        .map(|c| {
+            if c.name.is_empty() {
+                &c.environment
+            } else {
+                &c.name
             }
-            @if v.admin {
-                form method="post" action={ "/p/" (p.id) "/settings/status-page" } {
-                    div.form-grid {
-                        div.field {
-                            span { "Page" }
-                            label.check { input type="checkbox" name="enabled" checked[v.enabled]; " Serve it to anyone" }
-                            small { "Off: the page and its JSON, badge and feed answer 404." }
-                        }
-                        label.field {
-                            span { "Address" }
-                            input type="text" name="slug" value=(v.slug) placeholder="my-app" pattern="[a-z0-9][a-z0-9-]{1,38}[a-z0-9]" minlength="3" maxlength="40";
-                            small { "/status/<address>: 3 to 40 lowercase letters, digits and dashes. One project per address." }
-                        }
-                        div.field {
-                            span { "App link" }
-                            label.check { input type="checkbox" name="link" checked[v.link]; " Link to the app" }
-                            @match &v.address {
-                                Some(a) => small { "Makes " span.mono { (a) } " public: the page's icon and name open it, and its JSON holds it. Off by default." },
-                                None => (no_address(p.id)),
-                            }
-                        }
-                    }
-                    div.table-scroll { table {
-                        thead { tr { th { "Show" } th { "Environment" } th { "Public name" } th { "Response time" } } }
-                        tbody { @for c in &v.components {
-                            @let prod = c.environment == "production";
-                            tr {
-                                td { @if prod { input type="checkbox" checked disabled aria-label="Production is always shown"; } @else { input type="checkbox" name={ "show:" (c.environment) } checked[c.shown] aria-label={ "Show " (c.environment) }; } }
-                                td.mono { (c.environment) }
-                                td { input type="text" name={ "name:" (c.environment) } value=(c.name) placeholder=(if prod { "App" } else { "API" }) maxlength="60" aria-label={ "Public name of " (c.environment) }; }
-                                td { input type="checkbox" name={ "rt:" (c.environment) } checked[c.response_time] aria-label={ "Show the response time of " (c.environment) }; }
-                            }
-                        } }
-                    } }
-                    small.muted { "Other environments can be shown once they are monitored (Environments tab). A dedicated host name (status.example.com) is a reverse-proxy rule: see the deploy guide." }
-                    div.form-foot {
-                        button.btn.primary type="submit" { "Save" }
-                        p { "Saving replaces the published page at once." }
-                    }
+        })
+        .map(String::as_str)
+        .collect();
+    let first = || html! { span.muted { "Choose its address first" } };
+    let link_note = match &v.address {
+        Some(a) => format!("It makes {a} public: the icon and the name on the page open it."),
+        None => String::new(),
+    };
+    let lines = [
+        Line {
+            note: if v.enabled { "" } else { "Off: the page, its data, its badge and its feed answer that they do not exist." },
+            action: html! {
+                @if v.admin {
+                    @if chosen { (crate::project_settings::switch_button(&action, "enabled", "Show a public status page", v.enabled)) }
+                    @else { a.btn.ghost.sm href=(edit_href(of.page, "address")) { "Choose an address" } }
+                } @else { (crate::list_cells::on_off(v.enabled)) }
+            },
+            ..Line::switch("page", "Show a public status page", v.enabled, html! {})
+        },
+        Line {
+            form: v.admin.then(|| part(&action, html! {
+                label.field { "Address" (er.message("status-slug"))
+                    input #status-slug type="text" name="slug" required value=(er.value("status-slug", Some(&v.slug)).unwrap_or_default()) placeholder="my-app" pattern="[a-z0-9][a-z0-9-]{1,38}[a-z0-9]" minlength="3" maxlength="40"
+                        aria-invalid=[er.invalid("status-slug")] aria-describedby=[er.described_by("status-slug")];
+                    small { "The end of /status/…: 3 to 40 lowercase letters, digits and dashes. It does not make the page public." }
                 }
+            })),
+            ..Line::shown(
+                "address",
+                "Address",
+                html! { @match &v.url { Some(u) => (u), None => span.muted { "None yet" } } },
+            )
+        },
+        Line {
+            note: "Up or down now, 90 days, maintenance and announcements. Never an error or a person.",
+            form: (v.admin && chosen).then(|| part(&action, components_form(v))),
+            ..Line::shown(
+                "shows",
+                "What it shows",
+                if chosen { html! { (shown.join(", ")) } } else { first() },
+            )
+        },
+        Line {
+            note: &link_note,
+            value: html! {
+                @if v.address.is_none() { (no_address(p.id)) }
+                @else if !chosen { (first()) }
+            },
+            ..Line::switch("link", "Link to your app", v.link, html! {
+                @if v.admin && chosen && v.address.is_some() { (crate::project_settings::switch_button(&action, "link", "Link to your app", v.link)) }
+            })
+        },
+    ];
+    html! {
+        section.card.wide #status-page aria-labelledby="status-page-h" {
+            (card_head("status-page-h", "Status page of this app", Some(html! { "Anyone can open it without signing in, once it is on. It never shows an error text, an event or a person, nor the address of the app unless you link it." }), html! {}))
+            (setting_lines(of, &lines))
+            @if let Some(u) = v.url.as_deref().filter(|_| v.enabled) {
+                p { a.btn href=(u) { "Open the page" } }
             }
         }
     }

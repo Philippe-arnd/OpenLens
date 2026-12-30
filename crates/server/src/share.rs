@@ -24,6 +24,12 @@ pub(crate) struct NewLink {
     /// Space- or comma-separated origins allowed to embed it.
     #[serde(default)]
     embed: String,
+    /// What the link is for, for the team.
+    #[serde(default)]
+    note: String,
+    /// The form's own random value: sent again, it makes no second link.
+    #[serde(default)]
+    once: String,
 }
 
 /// Origins for `frame-ancestors`: https only (http on localhost).
@@ -81,7 +87,8 @@ pub(crate) async fn create(
             "share-days",
             &f.days.map(|d| d.to_string()).unwrap_or_default(),
         )
-        .keep("share-embed", &f.embed);
+        .keep("share-embed", &f.embed)
+        .keep("share-note", &f.note);
     let refused = |errors: openlens_ui::FormErrors| {
         crate::settings::tab_failed(
             state.clone(),
@@ -99,6 +106,11 @@ pub(crate) async fn create(
     if !(0..=366).contains(&days) {
         return refused(typed.with_field("share-days", "Expiry: 1 to 366 days, or never.")).await;
     }
+    let note = f.note.trim();
+    if note.chars().count() > openlens_meta::SHARE_NOTE_MAX || note.chars().any(char::is_control) {
+        let why = "A note is one line of at most 80 characters.";
+        return refused(typed.with_field("share-note", why)).await;
+    }
     let expires = (days > 0).then(|| chrono::Utc::now().timestamp() + days * 86400);
     let release = f.release.trim();
     let actor = crate::privacy::actor(&state, &headers);
@@ -110,8 +122,10 @@ pub(crate) async fn create(
         embed: embed.as_deref(),
         expires_at: expires,
         created_by: &actor,
+        note,
+        once: (!f.once.is_empty()).then_some(f.once.as_str()),
     }) {
-        Ok((link, token)) => {
+        Ok(Some((link, token))) => {
             crate::privacy::audit(
                 &state,
                 &headers,
@@ -120,21 +134,12 @@ pub(crate) async fn create(
                 &format!("{} link {}", link.scope, link.id),
             );
             let url = format!("{}/s/{token}", crate::public_url(&headers));
-            html_page(
-                StatusCode::OK,
-                openlens_ui::message(
-                    "Share link ready",
-                    &format!(
-                        "Copy it now, it is shown once: {url}{}",
-                        if link.embed.is_some() {
-                            " (it can be embedded in an iframe on the origins you gave)"
-                        } else {
-                            ""
-                        }
-                    ),
-                ),
-            )
+            // Shown on this answer only: the store keeps its hash.
+            crate::settings::link_made(state, headers, id, url).await
         }
+        // The page with the link, loaded again: the link exists, and it is
+        // not shown a second time.
+        Ok(None) => Redirect::to(&format!("/p/{id}/settings/sharing")).into_response(),
         Err(e) => refused(typed.with_form(&e.to_string())).await,
     }
 }
@@ -234,14 +239,19 @@ pub(crate) async fn view(
                 key: "",
             };
             let (markup, whole) = if link.scope == "digest" {
-                match crate::digest::compute(&state, &p, &crate::public_url(&headers)).await {
+                match crate::digest::compute(&state, &p, &crate::public_url(&headers), None).await {
                     Ok((mut d, _)) => {
-                        // No account names, clicked elements or feedback
+                        // The last full week, whatever the address
+                        // says. No account names, clicked elements or feedback
                         // on a share link (#1064).
                         d.for_share();
                         let whole = !d.goals_unread && d.findings_unavailable.is_none();
-                        let page =
-                            openlens_ui::render_shared(|| openlens_ui::digest(&info, &d, false));
+                        let view = openlens_ui::DigestView {
+                            digest: &d,
+                            quotes: None,
+                            email: openlens_ui::DigestEmail::Nothing,
+                        };
+                        let page = openlens_ui::render_shared(|| openlens_ui::digest(&info, &view));
                         (page, whole)
                     }
                     Err(_) => return unread(),
@@ -250,6 +260,8 @@ pub(crate) async fn view(
                 let f = openlens_engine::Filters {
                     environment: link.environment.clone(),
                     release: link.release.clone(),
+                    // The same days as the Home page of the project.
+                    window: openlens_engine::Window::DEFAULT_PAGE,
                     ..openlens_engine::Filters::default()
                 };
                 let Ok(mut b) =
@@ -258,14 +270,12 @@ pub(crate) async fn view(
                 else {
                     return unread();
                 };
-                // The status strip's App and Incidents cells (#614).
-                b.alerts = Some(openlens_engine::commands::alerts::status_kept(
+                // An open incident has a line (#1316).
+                b.alerts = Some(openlens_engine::commands::alerts::status(
                     &state.meta,
                     &p.id,
-                    b.alerts.as_ref(),
                 ));
-                b.in_flight =
-                    openlens_engine::commands::in_flight::in_flight(&state.meta, &p.id, &b);
+                b.in_flight = openlens_engine::commands::in_flight::in_flight(&state.meta, &p.id);
                 // The cached board carries the week's feedback (#718, #791);
                 // a shared board never linked to it.
                 b.feedback_week.clear();
@@ -276,7 +286,7 @@ pub(crate) async fn view(
                     && !b.in_flight.unread()
                     && b.analysed.unavailable.is_none();
                 let page =
-                    openlens_ui::render_shared(|| openlens_ui::board(&info, &b, &f, "", None, &[]));
+                    openlens_ui::render_shared(|| openlens_ui::board(&info, &b, &f, "", None));
                 (page, whole)
             };
             let h = markup.into_string();

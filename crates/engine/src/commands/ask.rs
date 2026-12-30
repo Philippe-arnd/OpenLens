@@ -15,13 +15,16 @@ use serde::{Deserialize, Serialize};
 use super::{Access, Caller, Command, Error, Host};
 use crate::{ErrorGroup, FeatureContext, Filters, FullBoard, VitalReport};
 
+pub mod lookups;
+
 /// Longest role name the board is filtered by; a longer one is ignored.
 const MAX_ROLE: usize = 64;
 /// Longest SQL query run.
 const MAX_SQL: usize = 4000;
 
-/// The filters every Ask lookup uses: the last 30 days in production, in
-/// the caller's time zone or else the project's.
+/// The filters of the lookups here: production, each number over its own
+/// fixed days (the last 30, or 7), in the caller's time zone or else the
+/// project's. The [`lookups`] beside them read 28 days.
 fn filters(caller: &Caller, tz: &str) -> Filters {
     Filters {
         tz: caller.tz.clone().unwrap_or_else(|| tz.to_owned()),
@@ -50,7 +53,7 @@ pub struct BoardInput {
     pub role: Option<String>,
 }
 
-/// `ask.board`: the Focus board of the last 30 days (KPIs, releases,
+/// `ask.board`: Home of the last 30 days (KPIs, releases,
 /// features, comparisons), optionally for one role.
 pub struct Board;
 

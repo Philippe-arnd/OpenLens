@@ -6,6 +6,7 @@
 //! `OPENLENS_TOKEN` (no config file, D-014).
 
 mod announce;
+mod audit;
 use announce::AnnounceCmd;
 mod convert;
 
@@ -21,11 +22,16 @@ mod alert_rules;
 mod brief;
 mod client;
 mod commands;
+mod digest_email;
+mod errors;
+mod events_summary;
 mod evidence;
 mod export;
 mod findings;
+mod flag_effects;
 mod flags;
 mod frictions;
+mod goals;
 mod handbook;
 mod impact;
 mod import;
@@ -34,8 +40,10 @@ mod learnings;
 mod maintenance;
 mod orders;
 mod pages;
+mod people;
 mod recurring;
 mod release;
+mod replays;
 mod session_digest;
 mod status_page;
 mod storage;
@@ -90,6 +98,21 @@ fn run(cli: Cli) -> Result<bool, String> {
                 ),
                 None,
             )?;
+            out(&v);
+            Ok(status == 200)
+        }
+        Command::EraseData { id, confirm } => {
+            let c = client()?;
+            let name = match confirm {
+                Some(name) => name.clone(),
+                None => asked_name(id)?,
+            };
+            let path = format!(
+                "/api/projects/{}/data?confirm={}",
+                query_value(id),
+                query_value(name.trim())
+            );
+            let (status, v) = c.call("DELETE", &path, None)?;
             out(&v);
             Ok(status == 200)
         }
@@ -163,6 +186,23 @@ fn run(cli: Cli) -> Result<bool, String> {
             Ok(status == 200)
         }
         Command::Features {
+            action:
+                FeaturesCmd::ChurnWindow {
+                    days,
+                    seen,
+                    project,
+                },
+        } => {
+            let path = format!(
+                "/api/projects/{}/feature-map/churn-window",
+                query_value(project)
+            );
+            let body = json!({ "days": days, "seen": seen });
+            let (status, v) = client()?.call("PUT", &path, Some(Body::Json(body)))?;
+            out(&v);
+            Ok(status == 200)
+        }
+        Command::Features {
             action: FeaturesCmd::Context { key, project },
         } => {
             let (status, v) = client()?.call(
@@ -193,16 +233,22 @@ fn run(cli: Cli) -> Result<bool, String> {
         Command::Insights(args) => views::insights(&client()?, args),
         Command::Pages(args) => pages::run(&client()?, args),
         Command::SessionDigest(args) => session_digest::run(&client()?, args),
+        Command::EventsSummary(args) => events_summary::run(&client()?, args),
+        Command::FlagEffects(args) => flag_effects::run(&client()?, args),
+        Command::Replays(args) => replays::run(&client()?, args),
         Command::Frictions(args) => frictions::run(&client()?, args),
         Command::FeatureHealth(args) => frictions::health(&client()?, args),
+        Command::FeatureTrend(args) => frictions::trend(&client()?, args),
         Command::Handbook(args) => handbook::run(&client()?, args),
         Command::Subtraction(args) => subtraction::run(&client()?, args),
         Command::Signals(cmd) => commands::signals::run(&client()?, cmd),
         Command::AgentVisitors(args) => agent_visitors::run(&client()?, args),
         Command::Brief(args) => brief::run(&client()?, args),
         Command::Evidence { action } => evidence::run(&client()?, action),
+        Command::Errors(args) => errors::run(&client()?, args),
         Command::Rhythm(args) => usage::rhythm(&client()?, args),
         Command::UseShape(args) => usage::shape(&client()?, args),
+        Command::People(args) => people::run(&client()?, args),
         Command::Impact(args) => impact::run(&client()?, args),
         Command::Journeys(args) => journeys::run(&client()?, args),
         Command::KpiReport {
@@ -351,14 +397,25 @@ fn run(cli: Cli) -> Result<bool, String> {
             out(&v);
             Ok(status == 200)
         }
+        Command::UpdateGoal(g) => goals::update(&client()?, g),
         Command::Onboarding => {
             let (status, v) = client()?.call("GET", "/api/setup", None)?;
             out(&v);
             Ok(status == 200)
         }
-        Command::NextActions { project, state } => {
+        Command::NextActions {
+            project,
+            curve: Some(id),
+            ..
+        } => findings::action_curve(&client()?, project, id),
+        Command::NextActions { project, state, .. } => {
             findings::next_actions(&client()?, project, state.as_deref())
         }
+        Command::ActionHistory {
+            project,
+            state,
+            page,
+        } => findings::action_history(&client()?, project, state.as_deref(), *page),
         Command::AlertRules { action } => alert_rules::run(&client()?, action),
         Command::Orders { project } => orders::run(&client()?, project),
         Command::Learnings {
@@ -380,11 +437,17 @@ fn run(cli: Cli) -> Result<bool, String> {
         Command::Announce { action } => announce::run(&client()?, action),
         Command::StatusPage { action } => status_page::run(&client()?, action),
         Command::Storage { action } => storage::run(&client()?, action),
+        Command::Audit(args) => audit::run(&client()?, args),
         Command::Feedback {
             project,
             feature,
             days,
-        } => voice::feedback(&client()?, project, feature.as_deref(), *days),
+            theme,
+            cursor,
+        } => {
+            let texts = [("feature", feature), ("theme", theme), ("cursor", cursor)];
+            voice::feedback(&client()?, project, &texts, *days)
+        }
         Command::Accounts {
             project,
             sort,
@@ -399,7 +462,14 @@ fn run(cli: Cli) -> Result<bool, String> {
             *min_drop,
             *limit,
         ),
+        Command::DigestEmail(args) => digest_email::run(&client()?, args),
         Command::RecurringRevenue(args) => recurring::run(&client()?, args),
+        Command::Arrivals { project } => {
+            let path = format!("/api/projects/{}/setup/arrivals", query_value(project));
+            let (status, v) = client()?.call("GET", &path, None)?;
+            out(&v);
+            Ok(status == 200)
+        }
         Command::Status { project } => {
             let (status, v) = client()?.call(
                 "GET",
@@ -492,10 +562,14 @@ fn run(cli: Cli) -> Result<bool, String> {
             project,
             from,
             to_success,
+            window,
         } => {
             let mut q = Vec::new();
+            if let Some(w) = window {
+                q.push(format!("window={}", query_value(w)));
+            }
             if let Some(f) = from {
-                q.push(format!("from={}", f.replace(['&', '#', ' '], "")));
+                q.push(format!("from={}", query_value(f)));
             }
             if *to_success {
                 q.push("to=success".to_owned());
@@ -589,6 +663,11 @@ fn run(cli: Cli) -> Result<bool, String> {
                         Some(Body::Json(json!({ "disabled": off }))),
                     )?
                 }
+                UsersCmd::Unlink { id } => c.call(
+                    "PATCH",
+                    &format!("/api/users/{}", query_value(id)),
+                    Some(Body::Json(json!({ "unlink_sign_in": true }))),
+                )?,
                 UsersCmd::Delete { id } => {
                     c.call("DELETE", &format!("/api/users/{}", query_value(id)), None)?
                 }
@@ -682,6 +761,22 @@ fn run(cli: Cli) -> Result<bool, String> {
             Ok(true)
         }
     }
+}
+
+/// The project's name, typed by who asks to erase what `id` collected.
+fn asked_name(id: &str) -> Result<String, String> {
+    eprintln!(
+        "This erases everything that `{id}` collected: events, recordings, people. \
+         There is no undo. Type the project's name to go on:"
+    );
+    let mut name = String::new();
+    std::io::stdin()
+        .read_line(&mut name)
+        .map_err(|e| format!("the name could not be read: {e}"))?;
+    if name.trim().is_empty() {
+        return Err("nothing was erased: no name was given".to_owned());
+    }
+    Ok(name)
 }
 
 fn main() -> ExitCode {

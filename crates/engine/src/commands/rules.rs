@@ -10,13 +10,16 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 use super::{Access, Caller, Command, Error, Host};
-use crate::rules::drafts::{Draft, Drafts, propose};
+use crate::rules::drafts::{Drafts, propose};
+use crate::rules::gauge::{Gauge, gauge};
 use crate::rules::pass::Check;
 use crate::rules::replay::{Replay, replay};
 use crate::rules::{MAX_RULES, PREFIX, Rule, State, check_key, incident, key_of};
 
 mod decline;
 pub use decline::{Decline, DeclineInput, Declined, agreed, declined};
+mod suggested;
+pub use suggested::{Suggested, dismiss, suggest};
 
 /// Rules stored per project at most, dismissed drafts included.
 const MAX_STORED: usize = 2 * MAX_RULES;
@@ -46,6 +49,12 @@ pub struct RuleView {
     pub reason: String,
     /// What its last check said; none before the first one.
     pub check: Option<Check>,
+    /// How close its last check was to its limit.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub gauge: Option<Gauge>,
+    /// Why there is no gauge, in words.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub no_gauge: Option<String>,
     /// When it last fired (Unix seconds), if it did.
     pub last_fired: Option<i64>,
     /// It fires now.
@@ -135,16 +144,24 @@ pub fn list<H: Host>(host: &H, project: &str, now: i64) -> Result<Vec<RuleView>,
                 .iter()
                 .filter(|(name, _, _)| key_of(name) == Some(r.key.as_str()))
                 .collect();
+            let state = rule.state_at(now);
+            let check: Option<Check> = r
+                .check
+                .as_deref()
+                .and_then(|c| serde_json::from_str(c).ok());
+            let (gauge, no_gauge) = match gauge(&rule, state, check.as_ref()) {
+                Ok(g) => (Some(g), None),
+                Err(why) => (None, Some(why)),
+            };
             Some(RuleView {
-                state: rule.state_at(now),
+                state,
                 words: rule.words(),
                 updated_at: r.updated_at,
                 by: last.map(|c| c.author.clone()).unwrap_or_default(),
                 reason: last.map(|c| c.reason.clone()).unwrap_or_default(),
-                check: r
-                    .check
-                    .as_deref()
-                    .and_then(|c| serde_json::from_str(c).ok()),
+                check,
+                gauge,
+                no_gauge,
                 last_fired: mine.iter().map(|x| x.1).max(),
                 firing: mine.iter().any(|x| x.2),
                 key: r.key,
@@ -217,9 +234,11 @@ impl<'a> Act<'a> {
     }
 }
 
-/// The parts of a rule that decide what it fires on.
+/// The parts of a rule that decide what it fires on. Its state is not one:
+/// a pause that is over is still stored as one.
 fn watched(r: &Rule) -> Rule {
     Rule {
+        state: State::Active,
         urgent: false,
         wait_minutes: 0,
         paused_until: None,
@@ -283,7 +302,10 @@ fn change<H: Host>(
         ));
     }
     let same = match (before, after) {
-        (Some((b, _)), Some(a)) => a.state_at(now) == State::Active && watched(b) == watched(a),
+        (Some((b, _)), Some(a)) => {
+            let on = |r: &Rule| r.state_at(now) == State::Active;
+            on(a) && on(b) && watched(b) == watched(a)
+        }
         _ => false,
     };
     if !same {
@@ -742,40 +764,8 @@ impl Command for GetDrafts {
         let p = host.project(&input.project).await.ok_or(Error::NotFound)?;
         let tz = zone(c, input.tz.as_deref())?;
         let now = chrono::Utc::now();
-        let started = std::time::Instant::now();
-        let all = list(host, &p.id, now.timestamp())?;
-        let mut out = Box::pin(propose(host, &p, None, tz, now)).await;
-        // A key that is taken was decided on, or is shown from the store.
-        out.drafts.retain(|d| all.iter().all(|r| r.key != d.key));
-        let mut kept = Vec::new();
-        for r in all {
-            let wanted =
-                r.state == State::Draft || (input.dismissed && r.state == State::Dismissed);
-            if !wanted {
-                continue;
-            }
-            let late = started.elapsed() > 2 * crate::rules::drafts::MAX_TIME;
-            let replay = if late {
-                out.complete = false;
-                Replay {
-                    note: Some("Not replayed: out of time, ask for this one alone".into()),
-                    ..Replay::default()
-                }
-            } else {
-                Box::pin(replay(host, &p, &r.rule, tz, now)).await
-            };
-            kept.push(Draft {
-                key: r.key,
-                words: r.words,
-                rule: r.rule,
-                evidence: r.reason,
-                replay,
-                stored: true,
-            });
-        }
-        kept.append(&mut out.drafts);
-        out.drafts = kept;
-        Ok(out)
+        let read = Box::pin(suggest(host, &p, input.dismissed, tz, now)).await?;
+        read.shown(host, &p.id, input.dismissed, now.timestamp())
     }
 }
 
@@ -861,29 +851,16 @@ impl Command for Dismiss {
 
     async fn run<H: Host>(host: &H, c: &Caller, input: RemoveInput) -> Result<RuleView, Error> {
         let p = host.project(&input.project).await.ok_or(Error::NotFound)?;
-        let act = Act::new(&input.by, &input.reason, "dismiss")?;
-        let now = chrono::Utc::now();
+        // Refused before anything is read.
+        Act::new(&input.by, &input.reason, "dismiss")?;
         let key = input.key.as_str();
-        let before = stored(host, &p.id, key)?;
-        let rule = match &before {
-            Some((r, _)) if r.state == State::Draft => r.clone(),
-            Some(_) => return Err(Error::Invalid("only a draft is dismissed".into())),
-            None => {
-                let tz = zone(c, None)?;
-                Box::pin(propose(host, &p, Some(key), tz, now))
-                    .await
-                    .drafts
-                    .into_iter()
-                    .next()
-                    .map(|d| d.rule)
-                    .ok_or_else(|| unknown(key))?
-            }
+        let proposed = if stored(host, &p.id, key)?.is_none() {
+            let tz = zone(c, None)?;
+            let found = Box::pin(propose(host, &p, Some(key), tz, chrono::Utc::now())).await;
+            found.drafts.into_iter().next().map(|d| d.rule)
+        } else {
+            None
         };
-        let rule = Rule {
-            state: State::Dismissed,
-            ..rule
-        };
-        change(host, &p.id, key, before.as_ref(), Some(&rule), &act)?;
-        view(host, &p.id, key, now.timestamp())
+        suggested::dismiss(host, &p.id, &input, proposed)
     }
 }

@@ -126,7 +126,8 @@ async fn said(q: &QueryEngine, map: &FeatureMap, now: DateTime<Utc>) -> Value {
     let (ann, _, _) = crate::person_story::read(q, p, Some(map), "ann")
         .await
         .unwrap();
-    let digest = crate::digest(q, p, some).await.unwrap();
+    let week = crate::Week::default();
+    let digest = crate::digest(q, p, some, &week).await.unwrap();
     let releases = crate::releases::releases(q, p, "UTC", None, &[], &[])
         .await
         .unwrap();
@@ -145,6 +146,7 @@ async fn said(q: &QueryEngine, map: &FeatureMap, now: DateTime<Utc>) -> Value {
     let weekly = crate::goals::weekly(q, p, Some(map), &f).await.unwrap();
     let of_first = |of: &BTreeMap<String, Vec<(String, f64)>>| of.get(&key(0)).cloned();
     let asked = crate::FlowQuery::default();
+    let month = f.period(q, p, 30).await.unwrap();
 
     json!({
         "health": of_two.map(|x| (x.uses, x.users, x.success_users)).collect::<Vec<_>>(),
@@ -152,7 +154,7 @@ async fn said(q: &QueryEngine, map: &FeatureMap, now: DateTime<Utc>) -> Value {
         "ladder": health.ladder.iter().find(|r| r.from == key(0)).unwrap().reached,
         "relations": crate::feature_relations(q, p, map, None, &f).await.unwrap(),
         "tracked": (tracked.all, tracked.release, tracked.before, tracked.without.get(&required(0))),
-        "flags": board.flag_cohorts,
+        "flags": board.aside.flag_cohorts,
         "sessions": board.sessions,
         "task_times": board.detail.task_times,
         "lifecycle": lifecycle.unwrap().total,
@@ -168,7 +170,8 @@ async fn said(q: &QueryEngine, map: &FeatureMap, now: DateTime<Utc>) -> Value {
         "agents": crate::agent_visitors::read(q, p, Some(map), 30, now).await.unwrap(),
         "below": crate::rules::features::below(q, p, map, now).await,
         "weekly": (of_first(&weekly.adoption), of_first(&weekly.success), weekly.revenue),
-        "flow": crate::flows(q, p, Some(map), &f, &asked).await.unwrap(),
+        "first_success": crate::first_success::first_success(q, p, (map, 1), &f).await.unwrap(),
+        "flow": crate::flows(q, p, Some(map), (&f, &month), &asked).await.unwrap(),
     })
 }
 

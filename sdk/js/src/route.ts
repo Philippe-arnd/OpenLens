@@ -13,12 +13,15 @@ function hashRoute(hash: string): string {
   return m?.[1] ?? "";
 }
 
+/** `address`, in quotes or not, without what stands before its host. */
+export const fromHost = (address: string) => address.replace(/^(["']?\s*(?:[\w+.-]+:)?(?:\\?[\\/]){2,})[^/?#]*@/, "$1");
+
 /** `href` with nothing but the page: no query string, no fragment but a
  * hash route. */
 export function pageAddress(href: string): string {
   const at = href.indexOf("#");
   const route = at < 0 ? "" : hashRoute(href.slice(at + 1));
-  const page = href.split(/[?#]/)[0] ?? "";
+  const page = fromHost(href.split(/[?#]/)[0] ?? "");
   return route ? `${page}#${route}` : page;
 }
 

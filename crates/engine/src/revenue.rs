@@ -13,7 +13,7 @@ use serde::Serialize;
 use crate::keylist::among;
 use crate::population::FOLLOWED;
 use crate::whole::{ASK, cut};
-use crate::{Filters, Result, int, lit, source, text};
+use crate::{Filters, Result, board_people, int, lit, lookups, source, text};
 
 /// Revenue figures in one currency.
 #[derive(Debug, Clone, Default, Serialize, PartialEq)]
@@ -50,6 +50,10 @@ pub struct Revenue {
     /// more of them than one read returns (#1184). The totals and the
     /// features count every payment.
     pub partial: bool,
+    /// When the first of these payments was made (milliseconds since the
+    /// Unix epoch): the store keeps the project's first (#1356).
+    #[serde(skip)]
+    pub first_at: Option<i64>,
 }
 
 /// An event's amount: its `revenue` property, else its `value` (#231).
@@ -102,6 +106,32 @@ fn shown_sql(settings: Option<&openlens_featuremap::RevenueSettings>, cur: &str)
     ))
 }
 
+/// The people active in the last 30 days. A closed day comes from its
+/// `person_day` rows, rolled up with any map: they keep the role as it was
+/// sent, and the features play no part.
+async fn active_people(
+    q: &QueryEngine,
+    project: &str,
+    m: &FeatureMap,
+    f: &Filters,
+    src: &str,
+) -> Result<i64> {
+    let now = chrono::Utc::now();
+    let people = board_people::People {
+        src,
+        role: lookups(m).0,
+        task: "false",
+        rolled: crate::releases::rolled_days(q, project, now).await?,
+        now,
+    };
+    let sql = format!(
+        "SELECT count(DISTINCT distinct_id) AS n FROM {} WHERE {FOLLOWED}",
+        people.rows(f, 30)?
+    );
+    let rows = q.sql(project, &sql).await?.rows;
+    Ok(rows.first().map_or(0, |r| int(r, "n")))
+}
+
 /// Revenue of a project, or None when no success event carries an amount.
 pub async fn revenue(
     q: &QueryEngine,
@@ -130,13 +160,14 @@ pub async fn revenue(
     // is no payment.
     let paid = format!(
         "(SELECT * FROM (SELECT event, coalesce(role, '(none)') AS role, \
-          coalesce(release, '(none)') AS release, distinct_id, {cur} AS cur, {amount} AS amt \
+          coalesce(release, '(none)') AS release, distinct_id, timestamp, {cur} AS cur, {amount} AS amt \
           FROM {src} WHERE {w} AND {success}) r \
           WHERE amt BETWEEN -1.7976931348623157e308 AND 1.7976931348623157e308) AS paid"
     );
     // The features' rows first: they hold every payment once.
     let sql = format!(
-        "SELECT cur, event, role, release, sum(amt) AS amt, count(*) AS orders FROM {paid} \
+        "SELECT cur, event, role, release, sum(amt) AS amt, count(*) AS orders, \
+         date_part('epoch', min(CASE WHEN amt > 0 THEN timestamp END)) AS paid_first FROM {paid} \
          GROUP BY GROUPING SETS ((cur, event), (cur, role), (cur, release)) \
          ORDER BY event IS NULL, orders DESC, role, release, cur LIMIT {ASK}"
     );
@@ -150,8 +181,6 @@ pub async fn revenue(
          (SELECT distinct_id, {shown} AS shown FROM {paid}{only}) s GROUP BY shown",
         shown = shown_sql(settings, "cur")?,
     );
-    let active_sql =
-        format!("SELECT count(DISTINCT distinct_id) AS n FROM {src} WHERE {w} AND {FOLLOWED}");
     // What the people measured in detail paid: the rest has no person.
     let own_sql = (!only.is_empty())
         .then(|| format!("SELECT cur, sum(amt) AS amt FROM {paid}{only} GROUP BY cur LIMIT {ASK}"));
@@ -161,24 +190,24 @@ pub async fn revenue(
             None => Ok(None),
         }
     };
-    let (rows, payers, active, own) = futures::join!(
-        q.sql(project, &sql),
-        q.sql(project, &payers_sql),
-        q.sql(project, &active_sql),
-        own
-    );
-    let rows = rows?;
+    // The people are read once there is a payment: most apps have none.
+    let rows = q.sql(project, &sql).await?;
     let partial = cut(&rows);
     let rows = rows.rows;
     if rows.is_empty() {
         return Ok(None);
     }
+    let (payers, active, own) = futures::join!(
+        q.sql(project, &payers_sql),
+        active_people(q, project, m, f, &src),
+        own
+    );
     let payers: BTreeMap<String, i64> = payers?
         .rows
         .iter()
         .filter_map(|r| Some((text(r, "shown")?, int(r, "n"))))
         .collect();
-    let active = active?.rows.first().map_or(0, |r| int(r, "n")).max(1);
+    let active = active?.max(1);
     let own: Option<BTreeMap<String, f64>> = own?.map(|r| {
         let mut by: BTreeMap<String, f64> = BTreeMap::new();
         for r in &r.rows {
@@ -200,6 +229,11 @@ pub async fn revenue(
     let mut by_r: BTreeMap<(String, String), f64> = BTreeMap::new();
     let mut by_rel: BTreeMap<(String, String), f64> = BTreeMap::new();
     let mut converted = false;
+    let first_at = rows
+        .iter()
+        .filter_map(|r| r.get("paid_first").and_then(serde_json::Value::as_f64))
+        .min_by(f64::total_cmp)
+        .map(|s| (s * 1_000.0).round() as i64);
     for r in &rows {
         let Some(amt) = r.get("amt").and_then(serde_json::Value::as_f64) else {
             continue;
@@ -249,6 +283,7 @@ pub async fn revenue(
         by_release: flat(by_rel),
         converted,
         partial,
+        first_at,
     }))
 }
 
@@ -292,5 +327,8 @@ mod tests {
         for by in [&one.by_feature, &one.by_role, &one.by_release] {
             assert!((by[0].2 - t.total).abs() < 1e-9, "{one:?}");
         }
+        let first = all.iter().map(|e| e.timestamp.timestamp_millis()).min();
+        let gap = one.first_at.unwrap() - first.unwrap();
+        assert!(gap.abs() <= 1, "{one:?}");
     }
 }

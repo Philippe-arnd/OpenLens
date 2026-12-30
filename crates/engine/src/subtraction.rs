@@ -3,7 +3,7 @@
 //! owner or their agent say which feature to retire or simplify.
 //!
 //! - **Effort:** the releases of the environment deployed in the last
-//!   [`EFFORT_DAYS`] days whose changed files were matched to features
+//!   [`EFFORT_DAYS`] days, or the days asked for, whose changed files were matched to features
 //!   (D-093, D-095): per feature, the releases that changed its code and
 //!   the files they changed. A file changed by several pull requests of
 //!   one release counts once. Unknown, and why, without a GitHub link, a
@@ -32,12 +32,15 @@ use serde::Serialize;
 use crate::analysed::Noted;
 use crate::candidates::Candidate;
 use crate::commands::Host;
+use crate::deploys::Status;
 use crate::maphealth::{FeatureHealth, MapHealth};
 use crate::{Filters, Result, int, text};
 
-/// Days of releases read for the effort: the two 30-day periods map
-/// health reads.
+/// Days of releases read for the effort when none are asked for: the two
+/// 30-day periods map health reads.
 pub const EFFORT_DAYS: i64 = 60;
+/// The most days of releases read for the effort.
+pub const MAX_EFFORT_DAYS: i64 = 90;
 /// Days the value is read over (map health's own).
 pub const VALUE_DAYS: i64 = 30;
 /// The prefix of the flag that hides a feature being retired.
@@ -56,7 +59,7 @@ pub fn retired_by(flag: &str) -> Option<&str> {
 }
 
 /// What a feature cost over the window.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, serde::Deserialize)]
 pub struct Effort {
     /// Releases that changed its code.
     pub releases: i64,
@@ -76,6 +79,8 @@ pub struct Releases {
     pub matched: Vec<Vec<(String, i64)>>,
     /// Why the newest release not matched is not, when none is.
     pub unmatched: Option<String>,
+    /// The releases, or what one of them changed, could not be read.
+    pub unread: bool,
 }
 
 /// How to retire a feature as a measured change.
@@ -297,6 +302,22 @@ fn keys_of(f: &Feature) -> Vec<&str> {
         .collect()
 }
 
+/// What `f` cost over the releases, or why it is not known: `unknown` for
+/// every feature, or its own reason.
+fn cost_of(f: &Feature, r: &Releases, unknown: Option<&str>) -> (Option<Effort>, Option<String>) {
+    match (unknown, f.paths.is_empty()) {
+        (Some(why), _) => (None, Some(why.to_owned())),
+        (None, true) => (
+            None,
+            Some(
+                "it declares no `paths`, so the files releases changed are not matched to it"
+                    .to_owned(),
+            ),
+        ),
+        (None, false) => (Some(effort_of(f, r)), None),
+    }
+}
+
 /// The effort of `f` over the matched releases.
 fn effort_of(f: &Feature, r: &Releases) -> Effort {
     let keys = keys_of(f);
@@ -316,18 +337,21 @@ fn effort_of(f: &Feature, r: &Releases) -> Effort {
 }
 
 /// Why no feature's effort is known, when none is.
-fn effort_unknown(r: &Releases, env: &str) -> Option<String> {
+fn effort_unknown(r: &Releases, env: &str, days: i64) -> Option<String> {
+    if r.unread {
+        return Some("the releases could not be read now: try again in a moment".to_owned());
+    }
     if !r.linked {
-        return Some("no GitHub repository is linked, so the files each release changed are not read: an instance admin links the app's repository on the Tickets page".to_owned());
+        return Some("no GitHub repository is linked, so the files each release changed are not read: an instance admin links the app's repository on the Install page of the project's settings".to_owned());
     }
     if r.deployed == 0 {
         return Some(format!(
-            "no release of `{env}` was recorded in {EFFORT_DAYS} days: record each deploy with `openlens-cli release` or the deploy hook"
+            "no release of `{env}` was recorded in {days} days as deployed: record each deploy with `openlens-cli release` or the deploy hook"
         ));
     }
     if r.matched.is_empty() {
         return Some(format!(
-            "none of the {} releases of the last {EFFORT_DAYS} days is matched to features yet: {}",
+            "none of the {} releases of the last {days} days is matched to features yet: {}",
             r.deployed,
             r.unmatched
                 .as_deref()
@@ -338,10 +362,17 @@ fn effort_unknown(r: &Releases, env: &str) -> Option<String> {
 }
 
 /// The review (pure): `m` the map, `h` its health over 30 days, `r` the
-/// releases of the window, `v` the value read beyond map health.
+/// releases of the last `days` days, `v` the value read beyond map health.
 #[must_use]
-pub fn review(m: &FeatureMap, h: &MapHealth, r: &Releases, v: &Value, env: &str) -> Subtraction {
-    let unknown = effort_unknown(r, env);
+pub fn review(
+    m: &FeatureMap,
+    h: &MapHealth,
+    r: &Releases,
+    v: &Value,
+    env: &str,
+    days: i64,
+) -> Subtraction {
+    let unknown = effort_unknown(r, env, days);
     let solo = h.audience.is_solo();
     let rows: HashMap<&str, &FeatureHealth> =
         h.features.iter().map(|x| (x.key.as_str(), x)).collect();
@@ -350,14 +381,7 @@ pub fn review(m: &FeatureMap, h: &MapHealth, r: &Releases, v: &Value, env: &str)
         .iter()
         .map(|f| {
             let row = rows.get(f.key.as_str()).copied();
-            let (effort, effort_unknown) = match (&unknown, f.paths.is_empty()) {
-                (Some(why), _) => (None, Some(why.clone())),
-                (None, true) => (
-                    None,
-                    Some("it declares no `paths`, so the files releases changed are not matched to it".to_owned()),
-                ),
-                (None, false) => (Some(effort_of(f, r)), None),
-            };
+            let (effort, effort_unknown) = cost_of(f, r, unknown.as_deref());
             let num = |g: fn(&FeatureHealth) -> i64| row.map_or(0, g);
             let users = num(|x| x.users);
             FeatureCost {
@@ -366,7 +390,12 @@ pub fn review(m: &FeatureMap, h: &MapHealth, r: &Releases, v: &Value, env: &str)
                 stage: f.stage.clone(),
                 cadence: f.cadence.clone(),
                 added_days: v.added_days.get(&f.key).copied(),
-                finding: v.findings.as_ref().ok().and_then(|n| n.get(&f.key)).cloned(),
+                finding: v
+                    .findings
+                    .as_ref()
+                    .ok()
+                    .and_then(|n| n.get(&f.key))
+                    .cloned(),
                 effort,
                 effort_unknown,
                 uses: num(|x| x.uses),
@@ -408,7 +437,7 @@ pub fn review(m: &FeatureMap, h: &MapHealth, r: &Releases, v: &Value, env: &str)
     }
     if v.compared.is_none() {
         notes.push(
-            "The board could not be read now: who stayed after using a feature is left out."
+            "The numbers of Home could not be read now: who stayed after using a feature is left out."
                 .to_owned(),
         );
     }
@@ -425,7 +454,7 @@ pub fn review(m: &FeatureMap, h: &MapHealth, r: &Releases, v: &Value, env: &str)
         environment: env.to_owned(),
         audience: h.audience,
         note: (!notes.is_empty()).then(|| notes.join(" ")),
-        effort_days: EFFORT_DAYS,
+        effort_days: days,
         value_days: VALUE_DAYS,
         releases: r.deployed,
         releases_matched: r.matched.len() as i64,
@@ -458,8 +487,81 @@ fn steps(key: &str) -> Vec<String> {
     ]
 }
 
+/// What the releases of a period changed in the code of one feature.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct FeatureChanges {
+    /// Key.
+    pub key: String,
+    /// Name.
+    pub name: String,
+    /// What it cost; none when it is not known.
+    pub effort: Option<Effort>,
+    /// Why its effort is not known.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub effort_unknown: Option<String>,
+}
+
+/// What the releases of a period changed in the code of each feature: the
+/// effort of the review ([`Subtraction`]) alone.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Changes {
+    /// Days of releases read.
+    pub days: i64,
+    /// A GitHub repository is linked: without it no effort is known.
+    pub linked: bool,
+    /// Releases of the environment deployed in the period.
+    pub releases: i64,
+    /// Of them, matched to features with code paths.
+    pub releases_matched: i64,
+    /// Why no feature's effort is known, when none is.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub effort_unknown: Option<String>,
+    /// Every feature of the map, in its order.
+    pub features: Vec<FeatureChanges>,
+}
+
+/// What the releases of `env` over the last `days` days changed per
+/// feature of `m`. For a list: it reads the metadata only, and runs no
+/// query, so neither map health nor the board nor the revenue.
+#[must_use]
+pub fn changes<H: Host>(host: &H, project: &str, env: &str, m: &FeatureMap, days: i64) -> Changes {
+    changes_until(host, project, env, m, Utc::now(), days)
+}
+
+/// [`changes`] over the `days` days that end at `until`, for a page that
+/// shows a period of the past.
+#[must_use]
+pub fn changes_until<H: Host>(
+    host: &H,
+    project: &str,
+    env: &str,
+    m: &FeatureMap,
+    until: DateTime<Utc>,
+    days: i64,
+) -> Changes {
+    let r = releases(host, project, env, until, days);
+    let unknown = effort_unknown(&r, env, days);
+    let features = m.features.iter().map(|f| {
+        let (effort, effort_unknown) = cost_of(f, &r, unknown.as_deref());
+        FeatureChanges {
+            key: f.key.clone(),
+            name: f.name.clone(),
+            effort,
+            effort_unknown,
+        }
+    });
+    Changes {
+        days,
+        linked: r.linked,
+        releases: r.deployed,
+        releases_matched: r.matched.len() as i64,
+        features: features.collect(),
+        effort_unknown: unknown,
+    }
+}
+
 /// Read the review of `env` for map `m` (version `version`): map health,
-/// the releases of the window, accounts, revenue, the board's comparisons
+/// the releases of the last `days` days, accounts, revenue, the board's comparisons
 /// and the findings. The board and the revenue are read as their pages
 /// read them; when one cannot be read its part is left unknown.
 ///
@@ -471,6 +573,7 @@ pub async fn read<H: Host>(
     env: &str,
     m: &FeatureMap,
     version: i64,
+    days: i64,
 ) -> Result<Subtraction> {
     let f = Filters {
         environment: env.to_owned(),
@@ -497,8 +600,8 @@ pub async fn read<H: Host>(
         .ok()
         .map(|r| r.map(|r| r.by_feature).unwrap_or_default());
     v.added_days = added(&crate::inforce::history(host.meta(), project), m, now);
-    let r = releases(host, project, env, now);
-    Ok(review(m, &health, &r, &v, env))
+    let r = releases(host, project, env, now, days);
+    Ok(review(m, &health, &r, &v, env, days))
 }
 
 /// Active users and accounts per feature over 30 days.
@@ -556,14 +659,31 @@ pub fn added(
     out
 }
 
-/// The releases of `env` deployed in the last [`EFFORT_DAYS`] days, as
-/// matched to features (metadata only, no query).
-fn releases<H: Host>(host: &H, project: &str, env: &str, now: DateTime<Utc>) -> Releases {
+/// The releases of `env` deployed in the `days` days before `now`, as matched
+/// to features (metadata only, no query). One whose deploy failed or has only
+/// started is not out: the next one has its changes, and would count them
+/// again.
+fn releases<H: Host>(
+    host: &H,
+    project: &str,
+    env: &str,
+    now: DateTime<Utc>,
+    days: i64,
+) -> Releases {
     let meta = host.meta();
-    let since = now.timestamp() - EFFORT_DAYS * 86_400;
+    let since = now.timestamp() - days * 86_400;
     let mut names: Vec<String> = Vec::new();
-    for d in meta.deploys(project, since).unwrap_or_default() {
-        if d.environment != env {
+    let Ok(deploys) = meta.deploys(project, since) else {
+        return Releases {
+            unread: true,
+            ..Releases::default()
+        };
+    };
+    for d in deploys {
+        if d.environment != env
+            || d.at > now.timestamp()
+            || Status::parse(&d.status) != Some(Status::Succeeded)
+        {
             continue;
         }
         if let Some(r) = d.release.filter(|r| !names.contains(r)) {
@@ -591,7 +711,8 @@ fn releases<H: Host>(host: &H, project: &str, env: &str, now: DateTime<Utc>) -> 
                     "the map in force for them declares no `paths`: have the app's agents add them".to_owned()
                 });
             }
-            Ok(None) | Err(_) => {
+            Err(_) => out.unread = true,
+            Ok(None) => {
                 out.unmatched.get_or_insert_with(|| {
                     "their changed files are read from GitHub and matched every hour".to_owned()
                 });

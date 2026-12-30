@@ -1,5 +1,5 @@
 //! Erasing people from a project's files, and cleaning the page addresses
-//! stored in them.
+//! stored in them, those that errors quote too.
 
 use std::collections::HashMap;
 use std::fs;
@@ -9,11 +9,13 @@ use std::sync::Arc;
 use arrow::array::{
     Array, ArrayRef, BooleanArray, RecordBatch, StringArray, TimestampMicrosecondArray,
 };
+use chrono::{DateTime, Utc};
+use openlens_event::{address, names};
 use parquet::arrow::ProjectionMask;
 use parquet::arrow::arrow_reader::ParquetRecordBatchReaderBuilder;
 
 use crate::rewrite::rewrite_files_of;
-use crate::{Result, project_dir, rollup, segments};
+use crate::{Result, project_dir, rollup, segments, typed};
 
 /// The people to erase, each with the moment (microseconds since the Unix
 /// epoch, UTC) before which their events go: `i64::MAX` for all of them
@@ -34,10 +36,18 @@ const WHO_AND_WHEN: [&str; 3] = ["distinct_id", "timestamp", "received_at"];
 /// When a day or a rollup cannot be read or written: some of their events
 /// may be left. The other days are erased all the same.
 pub fn erase(root: &Path, project: &str, people: &People) -> Result<usize> {
+    erase_at(root, project, people, Utc::now())
+}
+
+/// [`erase`], at `now`: it says which days can still be rolled up again.
+///
+/// # Errors
+/// As [`erase`].
+pub fn erase_at(root: &Path, project: &str, people: &People, now: DateTime<Utc>) -> Result<usize> {
     if people.is_empty() {
         return Ok(0);
     }
-    let done = erase_files(root, project, people);
+    let done = erase_files(root, project, people, now);
     // Also when it stopped half-way: a table computed before, with what is
     // gone now, must not be written.
     if !matches!(done, Ok((0, 0))) {
@@ -47,7 +57,12 @@ pub fn erase(root: &Path, project: &str, people: &People) -> Result<usize> {
 }
 
 /// [`erase`]: the events removed and the days of rollups changed.
-fn erase_files(root: &Path, project: &str, people: &People) -> Result<(usize, usize)> {
+fn erase_files(
+    root: &Path,
+    project: &str,
+    people: &People,
+    now: DateTime<Utc>,
+) -> Result<(usize, usize)> {
     let pdir = project_dir(root, project)?;
     let (mut removed, mut failed) = (0, None);
     if pdir.is_dir() {
@@ -62,9 +77,11 @@ fn erase_files(root: &Path, project: &str, people: &People) -> Result<(usize, us
                 // Every table of the day may count them, also where their
                 // rows say someone else: an anonymous id counts for the
                 // person it is linked to. Before the events: a crash in
-                // between leaves no count of them.
+                // between leaves no count of them. A day that nothing could
+                // roll up again keeps its tables, without their rows (below).
                 if gone > 0
                     && let Some(day) = day
+                    && rollup::made_again(root, project, day, now)
                 {
                     rollup::forget_day(root, project, day)?;
                 }
@@ -77,7 +94,7 @@ fn erase_files(root: &Path, project: &str, people: &People) -> Result<(usize, us
         }
     }
     // The rollups hold these people too, also past retention (D-026).
-    let tables = rollup::erase(root, project, people)?;
+    let tables = rollup::erase(root, project, people, now)?;
     failed.map_or(Ok((removed, tables)), Err)
 }
 
@@ -165,10 +182,11 @@ const ADDRESSES: [(&str, Clean); 2] = [
 ];
 
 /// Clean the page addresses of a project's stored events as capture does
-/// now (#290, D-302): files written before that still hold query strings.
-/// So do the paths of the daily tables, which outlive the events. A day that
-/// fails does not keep the others from it. Returns the number of addresses
-/// and tables changed. Same preconditions as [`erase`].
+/// now (#290, D-302), and those its errors quote (D-335): files written
+/// before that still hold query strings. So do the paths of the daily tables,
+/// which outlive the events. A day that fails does not keep the others from
+/// it. Returns the number of addresses, errors and tables changed. Same
+/// preconditions as [`erase`].
 ///
 /// # Errors
 /// When a day or a table cannot be read or written: it keeps what it had.
@@ -207,20 +225,61 @@ pub fn clean_urls_of(root: &Path, project: &str, day: chrono::NaiveDate) -> Resu
 
 fn clean_dir(date: &Path) -> Result<usize> {
     let cleaned = |b: &RecordBatch| -> Result<(RecordBatch, usize)> {
-        let (mut b, mut changed) = (b.clone(), 0);
+        let (mut b, mut changed) = clean_errors(b)?;
         for (name, clean) in ADDRESSES {
             let (new, n) = clean_column(&b, name, clean)?;
             (b, changed) = (new, changed + n);
         }
         Ok((b, changed))
     };
-    let dirty = |file: &Path| {
-        any(file, &ADDRESSES.map(|(name, _)| name), |b| {
-            // What cannot be cleaned says why when the file is rewritten.
-            cleaned(b).map_or(true, |(_, n)| n > 0)
-        })
+    // What cannot be cleaned says why when the file is rewritten.
+    let changes = |b: &RecordBatch| cleaned(b).map_or(true, |(_, n)| n > 0);
+    let dirty = |file: &Path| -> Result<bool> {
+        // `properties` are most of a file: read only where there are errors.
+        Ok(any(file, &ADDRESSES.map(|(name, _)| name), changes)?
+            || any(file, &["event"], |b| !errors(b).is_empty())?
+                && any(file, &["event", "properties"], changes)?)
     };
     rewrite_files_of(date, dirty, &mut |b: &RecordBatch| cleaned(b))
+}
+
+/// The text column `name` of `b`.
+fn text<'a>(b: &'a RecordBatch, name: &str) -> Option<&'a StringArray> {
+    b.column_by_name(name)?.as_any().downcast_ref()
+}
+
+/// The rows of `b` that are errors.
+fn errors(b: &RecordBatch) -> Vec<usize> {
+    let is_error = |e: Option<&str>| e == Some(names::ERROR);
+    text(b, "event").map_or_else(Vec::new, |events| {
+        let rows = events.iter().enumerate();
+        rows.filter(|(_, e)| is_error(*e)).map(|(i, _)| i).collect()
+    })
+}
+
+/// `b` with the addresses that its errors quote cut as capture does (D-335),
+/// and how many errors that changed.
+fn clean_errors(b: &RecordBatch) -> Result<(RecordBatch, usize)> {
+    let Some(properties) = text(b, "properties") else {
+        return Ok((b.clone(), 0));
+    };
+    let cut: HashMap<usize, String> = errors(b)
+        .into_iter()
+        .filter(|&i| properties.is_valid(i))
+        .filter_map(|i| Some((i, address::cut_in_stored_error(properties.value(i))?)))
+        .collect();
+    if cut.is_empty() {
+        return Ok((b.clone(), 0));
+    }
+    let new: StringArray = properties
+        .iter()
+        .enumerate()
+        .map(|(i, old)| cut.get(&i).map(String::as_str).or(old))
+        .collect();
+    let mut cols = b.columns().to_vec();
+    cols[b.schema().index_of("properties")?] = Arc::new(new) as ArrayRef;
+    let b = RecordBatch::try_new(b.schema(), cols)?;
+    Ok((typed::reread_errors(&b)?, cut.len()))
 }
 
 /// `b` with `clean` applied to its text column `name`, and how many rows

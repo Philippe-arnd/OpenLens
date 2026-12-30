@@ -5,7 +5,73 @@ use super::*;
 /// The setting behind [`Meta::anonymous_users_since`].
 const ANONYMOUS_USERS: &str = "anonymous_users_since";
 
+/// The column behind [`Meta::first_payment`] (#1356), in milliseconds since
+/// the Unix epoch. When it is added, it takes the first payment among the
+/// subscriptions already recorded, so their table comes first. One by event
+/// comes with the next board.
+pub(crate) fn migrate_first_payment(c: &Connection) -> rusqlite::Result<()> {
+    let has: bool = c
+        .prepare("SELECT 1 FROM pragma_table_info('projects') WHERE name = 'first_payment_at'")?
+        .exists([])?;
+    if has {
+        return Ok(());
+    }
+    c.execute_batch("ALTER TABLE projects ADD COLUMN first_payment_at INTEGER")?;
+    let [active, late] = subscriptions::PAYING;
+    c.execute(
+        "UPDATE projects SET first_payment_at =
+           (SELECT min(s.at) FROM subscriptions s
+            WHERE s.project = projects.id AND s.environment = ?1 AND s.amount > 0
+              AND s.status IN (?2, ?3))",
+        params![subscriptions::PRODUCTION, active, late],
+    )?;
+    Ok(())
+}
+
+/// Keep `at` (milliseconds) as the first payment of `project`, unless an
+/// earlier one is known.
+pub(crate) fn set_first_payment(c: &Connection, project: &str, at: i64) -> rusqlite::Result<bool> {
+    let n = c.execute(
+        "UPDATE projects SET first_payment_at = ?2
+         WHERE id = ?1 AND (first_payment_at IS NULL OR first_payment_at > ?2)",
+        params![project, at],
+    )?;
+    Ok(n > 0)
+}
+
 impl Meta {
+    /// When the first payment of a project was seen in production: a
+    /// subscription that pays, or a success event with an amount (#1356).
+    /// `None` when there was none, or no such project.
+    ///
+    /// # Errors
+    /// When the store fails.
+    pub fn first_payment(&self, id: &str) -> Result<Option<DateTime<Utc>>> {
+        let at = self.read(|c| {
+            let sql = "SELECT first_payment_at FROM projects WHERE id = ?1";
+            Ok(c.query_row(sql, [id], |r| r.get::<_, Option<i64>>(0))
+                .optional()?
+                .flatten())
+        })?;
+        Ok(at.and_then(DateTime::from_timestamp_millis))
+    }
+
+    /// A payment of the project was seen at `at` (milliseconds): kept when it
+    /// is the earliest known. True when that changed the date. It writes
+    /// nothing otherwise: every board asks.
+    ///
+    /// # Errors
+    /// When the store fails.
+    pub fn saw_payment(&self, id: &str, at: i64) -> Result<bool> {
+        if self
+            .first_payment(id)?
+            .is_some_and(|f| f.timestamp_millis() <= at)
+        {
+            return Ok(false);
+        }
+        self.with(|c| Ok(set_first_payment(c, id, at)?))
+    }
+
     /// Create a project. A fresh capture key is generated unless `key` is given.
     pub fn create_project(&self, name: &str, key: Option<&str>) -> Result<Project> {
         let id = slug(name);
@@ -149,11 +215,19 @@ impl Meta {
         name: &str,
         edit: impl FnOnce(Option<String>) -> std::result::Result<(String, T), E>,
     ) -> Result<std::result::Result<T, E>> {
-        let key = format!("project:{id}:{name}");
+        self.edit_setting(&format!("project:{id}:{name}"), edit)
+    }
+
+    /// [`Self::edit_project_setting`] for a setting of the whole instance.
+    pub fn edit_setting<T, E>(
+        &self,
+        key: &str,
+        edit: impl FnOnce(Option<String>) -> std::result::Result<(String, T), E>,
+    ) -> Result<std::result::Result<T, E>> {
         self.with(|c| {
             let tx = c.unchecked_transaction()?;
             let now: Option<String> = tx
-                .query_row("SELECT value FROM settings WHERE key = ?1", [&key], |r| {
+                .query_row("SELECT value FROM settings WHERE key = ?1", [key], |r| {
                     r.get(0)
                 })
                 .optional()?;
@@ -301,57 +375,8 @@ impl Meta {
     pub fn delete_project(&self, id: &str) -> Result<bool> {
         let gone = self.with(|c| {
             let tx = c.unchecked_transaction()?;
-            for table in [
-                "persons",
-                "person_aliases",
-                "person_ids",
-                "person_id_seq",
-                "role_history",
-                "plan_history",
-                "feature_maps",
-                "imports",
-                "flags",
-                "surveys",
-                "replay_comments",
-                "uptime_checks",
-                "incidents",
-                "uptime_days",
-                "forgotten",
-                "share_links",
-                "notes",
-                "release_builds",
-                "release_maps",
-                "release_attribution",
-                "release_attribution_features",
-                "release_impacts",
-                "release_writes",
-                "release_write_comments",
-                "release_reads",
-                "release_read_commits",
-                "release_read_prs",
-                "release_read_files",
-                "deploy_hooks",
-                "deploys",
-                "maintenance_windows",
-                "announcements",
-                "announcement_updates",
-                "status_pages",
-                "jobs",
-                "job_runs",
-                "alert_channels",
-                "alert_deliveries",
-                "alert_rules",
-                "alert_rule_changes",
-                "standing_orders",
-                "standing_order_runs",
-                "findings",
-                "finding_versions",
-                "decisions",
-                "predictions",
-                "setup_notes",
-                "board_visits",
-                "subscriptions",
-            ] {
+            let its = COLLECTED.iter().chain(SET_UP);
+            for table in its.filter(|t| **t != "audit") {
                 tx.execute(&format!("DELETE FROM {table} WHERE project = ?1"), [id])?;
             }
             tx.execute(
@@ -448,6 +473,32 @@ impl Meta {
             )?;
             let rows = st.query_map(params![project], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
             Ok(rows.collect::<rusqlite::Result<_>>()?)
+        })
+    }
+
+    /// The ids of the people of `accounts`, the last ones seen first, `most`
+    /// at most.
+    pub fn people_of_accounts(
+        &self,
+        project: &str,
+        accounts: &std::collections::HashSet<&str>,
+        most: usize,
+    ) -> Result<Vec<String>> {
+        self.read(|c| {
+            let mut st = c.prepare(
+                "SELECT distinct_id, account FROM persons
+                 WHERE project = ?1 AND account IS NOT NULL ORDER BY last_seen DESC, distinct_id",
+            )?;
+            let mut rows = st.query(params![project])?;
+            let mut out = Vec::new();
+            while out.len() < most {
+                let Some(r) = rows.next()? else { break };
+                let account: String = r.get(1)?;
+                if accounts.contains(account.as_str()) {
+                    out.push(r.get(0)?);
+                }
+            }
+            Ok(out)
         })
     }
 

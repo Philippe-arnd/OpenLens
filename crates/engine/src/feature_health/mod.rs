@@ -16,6 +16,7 @@
 use serde::Serialize;
 
 use crate::frictions::{self, Group};
+use crate::performance::Visits;
 use crate::session_digest::Kind;
 use crate::shares::words;
 
@@ -137,6 +138,11 @@ pub struct SlowCause {
     /// That part's share of the load time of those measurements, 0-1 (the
     /// whole first byte for its three parts), when they were sent.
     pub share: Option<f64>,
+    /// The mean time that part took in those measurements, ms: 1,300 of the
+    /// 2,900 in `load_ms`.
+    pub part_ms: Option<f64>,
+    /// The mean load time of those measurements, ms.
+    pub load_ms: Option<f64>,
     /// The slow measurements that carried the parts.
     pub samples: i64,
 }
@@ -162,6 +168,10 @@ pub struct PageHealth {
     pub inp_p75: Option<f64>,
     /// Measurements behind it.
     pub inp_samples: i64,
+    /// The visits that sent a measure on it, and those that did well there:
+    /// Performance as on Home (D-374), last [`DAYS`] days. No share without
+    /// such a visit; none at all when it could not be read.
+    pub performance: Option<Visits>,
     /// Friction groups on it (errors left out), last [`FRICTION_DAYS`].
     pub frictions: usize,
     /// Error and failed-request groups on it, same window.
@@ -185,6 +195,8 @@ pub enum Unread {
     Pages,
     /// The speed of its pages.
     Speed,
+    /// The visits that did well on its pages.
+    Performance,
     /// Its use per role.
     Roles,
     /// Its tasks: the sessions that reached its success event.
@@ -203,9 +215,12 @@ impl Unread {
                  are not known, and frictions count only what names the feature."
             }
             Self::Speed => "Speed: the speed of its pages could not be read right now.",
+            Self::Performance => {
+                "Performance: the visits that did well on its pages could not be read right now."
+            }
             Self::Roles => "Who uses it: its use per role could not be read right now.",
             Self::Completion => {
-                "Task completion: the sessions that completed its task could not be read right now."
+                "Finished: the sessions that completed its task could not be read right now."
             }
         }
     }
@@ -229,6 +244,9 @@ pub struct RoleUse {
 pub struct Said {
     /// Feedbacks.
     pub total: i64,
+    /// The texts beside them: after a *Not great* answer, what agents
+    /// recorded, and the free answers to surveys.
+    pub texts: i64,
     /// Feedbacks with a rating.
     pub rated: i64,
     /// Their mean rating.
@@ -251,6 +269,9 @@ pub struct Measures {
     pub pages: Vec<PageHealth>,
     /// LCP p75 over all its pages and its measurements.
     pub speed: Option<(f64, i64)>,
+    /// Performance over all its pages (D-374): a visit counts once; none when
+    /// it could not be read.
+    pub performance: Option<Visits>,
     /// Feedback, none when it could not be read.
     pub said: Option<Said>,
     /// Use per role.
@@ -324,7 +345,8 @@ pub struct FeatureHealth {
     pub frictions: Vec<Group>,
     /// What the frictions were computed over; none when unavailable.
     pub frictions_note: Option<String>,
-    /// Its pages, most used first.
+    /// Its most used pages, the slowest first (LCP p75), then those that are
+    /// not measured.
     pub pages: Vec<PageHealth>,
     /// Use per role, most users first.
     pub roles: Vec<RoleUse>,
@@ -353,6 +375,10 @@ pub struct MeasuresOut {
     pub struggle: Option<(usize, usize, usize)>,
     /// LCP p75 over its pages and its measurements.
     pub speed: Option<(f64, i64)>,
+    /// Performance over its pages (D-374): the visits that sent a measure on
+    /// one of them, and those that did well on all of them.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub performance: Option<Visits>,
     /// Feedback.
     pub feedback: Option<Said>,
     /// Its tasks, with a success event declared.
@@ -431,8 +457,19 @@ pub fn slow_cause(
         short,
         sentence,
         share: None,
+        part_ms: None,
+        load_ms: None,
         samples: 0,
     }
+}
+
+/// `pages`, the slowest first; those not measured last, as they come.
+fn slowest_first(mut pages: Vec<PageHealth>) -> Vec<PageHealth> {
+    pages.sort_by(|a, b| match (a.p75, b.p75) {
+        (Some(a), Some(b)) => b.total_cmp(&a),
+        (a, b) => b.is_some().cmp(&a.is_some()),
+    });
+    pages
 }
 
 /// The public rating of an LCP p75, whatever its sample.
@@ -478,7 +515,7 @@ fn adoption(m: &Measures) -> String {
     format!(
         "{} of {} used it in the last {DAYS} days{share}{retiring}",
         u.users,
-        count(u.active, "active user", "active users")
+        count(u.active, "active person", "active people")
     )
 }
 
@@ -638,13 +675,14 @@ pub fn describe(key: &str, name: &str, environment: &str, m: Measures) -> Featur
         signals,
         frictions,
         frictions_note,
-        pages: m.pages,
+        pages: slowest_first(m.pages),
         roles: m.roles,
         measures: MeasuresOut {
             use_: m.use_,
             errors: m.errors,
             struggle,
             speed: m.speed,
+            performance: m.performance,
             feedback: m.said,
             completion: m.completion,
             mood: m.mood,

@@ -65,7 +65,7 @@ pub(super) fn signals(m: &Measures, checks: &[TargetCheck]) -> Vec<Signal> {
             "Used by",
             u.share.map_or_else(|| "—".to_owned(), words),
             change,
-            format!("{} of {} active users", u.users, u.active),
+            format!("{} of {} active people", u.users, u.active),
             "muted",
         )
     };

@@ -208,7 +208,7 @@ async fn the_feature_map_is_read_checked_and_saved_from_the_dashboard() {
     let h = harness();
     let owner = login_cookie(&h).await;
     assert_eq!(
-        get(&h, "/p/default/features", Some(&owner), false)
+        get(&h, "/p/default/map", Some(&owner), false)
             .await
             .status(),
         StatusCode::OK
@@ -216,7 +216,7 @@ async fn the_feature_map_is_read_checked_and_saved_from_the_dashboard() {
     assert_eq!(
         post_form(
             &h,
-            "/p/default/features",
+            "/p/default/map",
             &owner,
             "action=save&yaml=features%3A+%5B%7Bkey%3A+%22Bad+Key%22%7D%5D"
         )
@@ -229,7 +229,7 @@ async fn the_feature_map_is_read_checked_and_saved_from_the_dashboard() {
     let form = |action: &str| format!("action={action}&yaml={}", openlens_ui::url_enc(yaml));
     let check = router(h.state.clone())
         .oneshot(
-            Request::post("/p/default/features")
+            Request::post("/p/default/map")
                 .header("cookie", &owner)
                 .header("origin", "http://localhost:8686")
                 .header("content-type", "application/x-www-form-urlencoded")
@@ -245,11 +245,11 @@ async fn the_feature_map_is_read_checked_and_saved_from_the_dashboard() {
         "diff shown"
     );
     assert_eq!(
-        post_form(&h, "/p/default/features", &owner, &form("save")).await,
+        post_form(&h, "/p/default/map", &owner, &form("save")).await,
         StatusCode::SEE_OTHER
     );
     assert_eq!(h.state.meta.feature_map("default").unwrap().unwrap().0, 1);
-    let page = body_text(get(&h, "/p/default/features", Some(&owner), false).await).await;
+    let page = body_text(get(&h, "/p/default/map", Some(&owner), false).await).await;
     assert!(page.contains("not seen") && page.contains("Version 1"));
     let json = body_text(get(&h, "/p/default/features/map.json", Some(&owner), false).await).await;
     assert!(json.contains("\"search_done\""), "{json}");
@@ -265,10 +265,10 @@ async fn the_feature_map_is_read_checked_and_saved_from_the_dashboard() {
     )
     .await;
     assert_eq!(
-        post_form(&h, "/p/default/features", &viewer, &form("save")).await,
+        post_form(&h, "/p/default/map", &viewer, &form("save")).await,
         StatusCode::FORBIDDEN
     );
-    let ro = body_text(get(&h, "/p/default/features", Some(&viewer), false).await).await;
+    let ro = body_text(get(&h, "/p/default/map", Some(&viewer), false).await).await;
     assert!(!ro.contains("<textarea"), "read-only for viewers");
 }
 
@@ -321,7 +321,7 @@ async fn storage_and_backups_from_the_dashboard() {
     )
     .await;
     assert_eq!(h.state.meta.setting("s3:secret").unwrap().unwrap(), sealed);
-    // A refused save (#1028 B6): a 400 with the S3 dialog open, the error
+    // A refused save (#1028 B6): a 400 with the line of the copy open, the error
     // inside, the endpoint as typed; the secret is never echoed nor kept.
     let (status, page) = post_form_body(
         &h,
@@ -331,16 +331,11 @@ async fn storage_and_backups_from_the_dashboard() {
     )
     .await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
-    let at = page.find(r#"id="s3-edit""#).unwrap();
-    let dialog = &page[page[..at].rfind("<dialog").unwrap()..];
-    let dialog = &dialog[..dialog.find("</dialog>").unwrap()];
-    assert!(dialog.contains(" open"), "{dialog}");
-    assert!(
-        dialog.contains("The endpoint starts with https://"),
-        "{dialog}"
-    );
-    assert!(dialog.contains(r#"value="ftp://minio.local""#), "{dialog}");
-    assert!(dialog.contains(r#"value="other-bucket""#), "{dialog}");
+    let line = &page[page.find(r#"id="line-copy""#).unwrap()..];
+    let line = &line[..line.find("</form>").unwrap()];
+    assert!(line.contains("The endpoint starts with https://"), "{line}");
+    assert!(line.contains(r#"value="ftp://minio.local""#), "{line}");
+    assert!(line.contains(r#"value="other-bucket""#), "{line}");
     assert!(!page.contains("Hush123456"));
     assert_eq!(h.state.meta.setting("s3:secret").unwrap().unwrap(), sealed);
     let test = router(h.state.clone())
@@ -379,7 +374,7 @@ async fn storage_and_backups_from_the_dashboard() {
             .unwrap(),
     )
     .await;
-    assert!(bad.contains("keep 1 to 60"));
+    assert!(bad.contains("Keep 1 to 60"));
     post_form(
         &h,
         "/settings/storage/backups",
@@ -460,7 +455,7 @@ async fn page_views_get_device_browser_and_os_but_never_the_address() {
         .unwrap();
     assert!(!other.contains("$device"), "only page views are enriched");
     let owner = login_cookie(&h).await;
-    let page = body_text(get(&h, "/p/default/audience", Some(&owner), false).await).await;
+    let page = body_text(get(&h, "/p/default/audience/visitors", Some(&owner), false).await).await;
     assert!(page.contains("phone") && page.contains("Safari") && !page.contains(" style="));
 }
 
@@ -491,6 +486,27 @@ async fn the_feature_flow_page_and_api() {
     let api = body_text(get(&h, "/api/projects/default/flows", None, true).await).await;
     let v: serde_json::Value = serde_json::from_str(&api).unwrap();
     assert!(v["sessions"].as_i64().unwrap() <= 1, "{api}");
+    // Nothing is a success in this map: the flow is there, and says it.
+    assert!(v["first_success"].is_null() && v["first_success_note"].is_string());
+
+    // `from` and `to` are also the days of the period: the feature then has
+    // another name (#1440).
+    let today = chrono::Utc::now().date_naive();
+    let first = today - chrono::Duration::days(1);
+    let days = format!("/api/projects/default/flows?from={first}&to={today}&after=cart");
+    let v = body_text(get(&h, &days, None, true).await).await;
+    let v: serde_json::Value = serde_json::from_str(&v).unwrap();
+    assert_eq!(v["period"]["from"], first.to_string(), "{v}");
+    assert_eq!(v["steps"][0][0][0], "cart", "{v}");
+    // The page keeps both, as its forms send them.
+    let both = format!("/p/default/flows?from={first}&to={today}&from=cart");
+    let page = body_text(get(&h, &both, Some(&owner), false).await).await;
+    let kept = r#"<option value="cart" selected>"#;
+    assert!(page.contains("The way to a first success"), "{page}");
+    assert!(
+        page.contains(r#"name="from" value="cart""#) || page.contains(kept),
+        "{page}"
+    );
 }
 
 #[tokio::test]
@@ -502,7 +518,7 @@ async fn the_live_view_shows_who_is_here_and_refreshes() {
     let owner = login_cookie(&h).await;
     let r = get(
         &h,
-        "/p/default/live?env=production&x=evil",
+        "/p/default/live?env=production&tz=UTC&x=evil",
         Some(&owner),
         false,
     )
@@ -510,10 +526,30 @@ async fn the_live_view_shows_who_is_here_and_refreshes() {
     assert_eq!(r.status(), StatusCode::OK);
     assert_eq!(
         r.headers()["refresh"],
-        "10;url=/p/default/live?env=production"
+        "10;url=/p/default/live?env=production&tz=UTC"
     );
     let html = body_text(r).await;
-    assert!(html.contains("Active now") && html.contains("$pageview") && !html.contains(" style="));
+    assert!(html.contains("in the last 5 minutes") && html.contains("Opened <code>"));
+    assert!(!html.contains(" style="));
+    // No address yet: the first check says so, and the two others stay.
+    assert!(
+        html.contains("Nobody asks the app whether it answers"),
+        "{html}"
+    );
+    assert!(html.contains("No alert is open"));
+    // The fold is in the address, so the next load keeps it open.
+    let r = get(
+        &h,
+        "/p/default/live?env=production&more=1",
+        Some(&owner),
+        false,
+    )
+    .await;
+    assert_eq!(
+        r.headers()["refresh"],
+        "10;url=/p/default/live?env=production&more=1"
+    );
+    assert!(body_text(r).await.contains("aria-expanded=\"true\""));
 }
 
 #[tokio::test]
@@ -747,8 +783,8 @@ async fn landings_get_a_channel_and_only_the_referrer_host_is_kept() {
     let owner = login_cookie(&h).await;
     let page = body_text(get(&h, "/p/default/acquisition", Some(&owner), false).await).await;
     assert!(
-        page.contains("search")
-            && page.contains("email")
+        page.contains("Search engines")
+            && page.contains("Email")
             && !page.contains("low sample")
             && !page.contains(" style=")
     );
@@ -779,7 +815,7 @@ async fn the_churn_page_and_api() {
     openlens_server::flush_now(&h.state).unwrap();
     let owner = login_cookie(&h).await;
     let page = body_text(get(&h, "/p/default/churn", Some(&owner), false).await).await;
-    assert!(page.contains("Churn rate") && !page.contains(" style="));
+    assert!(page.contains("Churn, per day") && !page.contains(" style="));
     // How long they stay is on People › Retention (#619), with the cohorts.
     let page = body_text(get(&h, "/p/default/retention", Some(&owner), false).await).await;
     assert!(
@@ -802,14 +838,8 @@ async fn revenue_shows_only_when_success_events_carry_amounts() {
     let (status, _) = post(&h, "/capture", batch(&h.key), false).await;
     assert_eq!(status, StatusCode::OK);
     openlens_server::flush_now(&h.state).unwrap();
-    let board = body_text(get(&h, "/p/default", Some(&owner), false).await).await;
-    // The Revenue tile is known by its definition's ⓘ (the v3 tile has
-    // no question eyebrow, #1059).
-    let tile = r#"aria-label="Definition: Revenue""#;
-    assert!(
-        !board.contains(tile),
-        "nothing changes without amounts: no Revenue tile"
-    );
+    let without = body_text(get(&h, "/p/default/revenue", Some(&owner), false).await).await;
+    assert!(!without.contains(" EUR"), "nothing changes without amounts");
 
     h.state
         .meta
@@ -831,12 +861,11 @@ async fn revenue_shows_only_when_success_events_carry_amounts() {
     let (status, _) = post(&h, "/capture", body.into_bytes(), false).await;
     assert_eq!(status, StatusCode::OK);
     openlens_server::flush_now(&h.state).unwrap();
-    let board = body_text(get(&h, "/p/default", Some(&owner), false).await).await;
-    assert!(
-        board.contains(tile) && board.contains("28.45 EUR"),
-        "the Revenue tile (the card left the board, #620): 10 + 20.5 × 0.9, other events ignored"
-    );
     let page = body_text(get(&h, "/p/default/revenue", Some(&owner), false).await).await;
+    assert!(
+        page.contains("28.45 EUR"),
+        "10 + 20.5 × 0.9, other events ignored"
+    );
     assert!(page.contains("checkout") && page.contains("Converted") && !page.contains(" style="));
 }
 

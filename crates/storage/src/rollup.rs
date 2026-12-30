@@ -32,8 +32,9 @@ mod late;
 mod made_with;
 mod paths;
 mod turns;
+pub(crate) use erasures::made_again;
 pub use erasures::{Erasures, erased, erasures};
-pub use late::forget_for_import;
+pub use late::{forget_for_import, mark_start};
 pub use made_with::{mark, outdated};
 pub(crate) use paths::clean_paths;
 pub(crate) use turns::changing;
@@ -137,26 +138,28 @@ pub fn person_day_schema() -> SchemaRef {
 }
 
 /// The tables that gained columns after days were rolled up, with the
-/// last column each gained (#937, D-148): a day whose file lacks it is
-/// rolled up again, as if the table were missing, while it still has its
-/// events.
-const WIDENED: [(&str, &str); 2] = [
+/// last column each gained, each time (#937, D-148): a day whose file lacks
+/// one is rolled up again, as if the table were missing, while it still has
+/// its events.
+const WIDENED: [(&str, &str); 3] = [
     ("person_day", "last_interaction_ts"),
     ("session_day", "landing_channel"),
+    ("session_day", "vitals"),
 ];
 
 /// Whether the file of table `name` in the day directory `dir` was
 /// written before the table gained columns ([`WIDENED`]). A file that
 /// cannot be read counts as such, so it is rolled up again.
 fn narrow(dir: &Path, name: &str) -> bool {
-    let Some((_, column)) = WIDENED.iter().find(|(n, _)| *n == name) else {
+    let mut columns = WIDENED.iter().filter(|(n, _)| *n == name).peekable();
+    if columns.peek().is_none() {
         return false;
-    };
+    }
     let Ok(file) = fs::File::open(dir.join(format!("{name}.parquet"))) else {
         return true;
     };
     match ParquetRecordBatchReaderBuilder::try_new(file) {
-        Ok(b) => b.schema().field_with_name(column).is_err(),
+        Ok(b) => columns.any(|(_, c)| b.schema().field_with_name(c).is_err()),
         Err(_) => true,
     }
 }
@@ -176,6 +179,12 @@ fn narrow(dir: &Path, name: &str) -> bool {
 /// `landing_channel` are its first page view (null without one). A reader
 /// tells a day rolled up before them by a null `first_id`. They leave with
 /// the day's events ([`forget_starts`]).
+///
+/// So did the worst `lcp`, `inp` and `cls` the session sent that day (D-374),
+/// null when it sent none, and `vitals`, how many of these measures it sent:
+/// 0 without one, null on a day rolled up before them. They are numbers
+/// alone, without the page they were measured on, so they stay with the
+/// counts.
 pub fn session_day_schema() -> SchemaRef {
     Arc::new(Schema::new(vec![
         Field::new("session_id", DataType::Utf8, true),
@@ -193,6 +202,10 @@ pub fn session_day_schema() -> SchemaRef {
         Field::new("landing_ts", ts(), true),
         Field::new("landing_path", DataType::Utf8, true),
         Field::new("landing_channel", DataType::Utf8, true),
+        Field::new("lcp", DataType::Float64, true),
+        Field::new("inp", DataType::Float64, true),
+        Field::new("cls", DataType::Float64, true),
+        Field::new("vitals", DataType::Int64, true),
     ]))
 }
 
@@ -405,6 +418,11 @@ fn closed_days(root: &Path, project: &str, now: DateTime<Utc>) -> Result<Vec<Nai
 /// at most is spent on them before the days that the board shows.
 const LAST_CALL_DAYS: i64 = 7;
 
+/// Whether the events of `day` are about to be deleted ([`LAST_CALL_DAYS`]).
+pub fn last_call(day: NaiveDate, now: DateTime<Utc>) -> bool {
+    day < (now - chrono::Duration::days(EVENT_RETENTION_DAYS - LAST_CALL_DAYS)).date_naive()
+}
+
 /// Closed days that still have their events and lack a rollup table
 /// (never rolled up, or rolled up before a table was added or gained
 /// columns), in the order to do them: the newest first, since the board
@@ -416,14 +434,10 @@ const LAST_CALL_DAYS: i64 = 7;
 /// that late brings its directory back: made again, the table would count
 /// that event alone.
 pub fn missing(root: &Path, project: &str, now: DateTime<Utc>) -> Result<Vec<NaiveDate>> {
-    let first = |days| (now - chrono::Duration::days(days)).date_naive();
-    let (oldest, safe) = (
-        first(EVENT_RETENTION_DAYS),
-        first(EVENT_RETENTION_DAYS - LAST_CALL_DAYS),
-    );
+    let oldest = (now - chrono::Duration::days(EVENT_RETENTION_DAYS)).date_naive();
     let mut days = closed_days(root, project, now)?;
     days.retain(|day| *day >= oldest && !lacking(root, project, *day).is_empty());
-    let about_to_go = days.partition_point(|day| *day < safe);
+    let about_to_go = days.partition_point(|day| last_call(*day, now));
     days[about_to_go..].reverse();
     Ok(days)
 }
@@ -477,13 +491,19 @@ pub(crate) fn forget_day(root: &Path, project: &str, day: NaiveDate) -> Result<(
 }
 
 /// Remove `people` from the project's rollups. A day that still has its
-/// events is deleted, to be rolled up again from them; an older day keeps
-/// its rollup without those people's rows in [`PERSON_TABLES`]. Only the
-/// days that ended before someone's moment ([`People`]) are looked at: on a
-/// later one, a table is made again when an event leaves it
-/// ([`forget_day`]). A table that fails does not keep the others from it.
-/// Returns the days changed. The caller holds the maintenance lock.
-pub(crate) fn erase(root: &Path, project: &str, people: &People) -> Result<usize> {
+/// events is deleted, to be rolled up again from them; any day that cannot be
+/// ([`made_again`]) keeps its rollup without those people's rows in
+/// [`PERSON_TABLES`]. Only the days that ended before someone's moment
+/// ([`People`]) are looked at: on a later one, a table is made again when an
+/// event leaves it ([`forget_day`]). A table that fails does not keep the
+/// others from it. Returns the days changed. The caller holds the
+/// maintenance lock.
+pub(crate) fn erase(
+    root: &Path,
+    project: &str,
+    people: &People,
+    now: DateTime<Utc>,
+) -> Result<usize> {
     let dir = rollups_dir(root, project)?;
     if people.is_empty() || !dir.is_dir() {
         return Ok(0);
@@ -492,7 +512,8 @@ pub(crate) fn erase(root: &Path, project: &str, people: &People) -> Result<usize
     let (mut changed, mut failed) = (0, None);
     for entry in fs::read_dir(&dir)? {
         let day = entry?.path();
-        let ended = crate::segments::day_of(&day)
+        let of = crate::segments::day_of(&day);
+        let ended = of
             .and_then(|d| d.succ_opt()?.and_hms_opt(0, 0, 0))
             .map_or(i64::MIN, |t| t.and_utc().timestamp_micros());
         let mut trimmed = Vec::new();
@@ -506,7 +527,8 @@ pub(crate) fn erase(root: &Path, project: &str, people: &People) -> Result<usize
             continue;
         }
         let name = day.file_name().unwrap_or_default();
-        let done = if events.join(name).is_dir() {
+        let again = of.is_none_or(|of| made_again(root, project, of, now));
+        let done = if again && events.join(name).is_dir() {
             changing(|| fs::remove_dir_all(&day))
                 .map_err(Into::into)
                 .and_then(|()| sync_dir(&dir))
@@ -649,6 +671,11 @@ mod tests {
             .collect()
     }
 
+    /// When the tests erase: every day they keep the events of is recent.
+    fn at() -> DateTime<Utc> {
+        "2026-01-10T12:00:00Z".parse().unwrap()
+    }
+
     fn day(s: &str) -> NaiveDate {
         NaiveDate::parse_from_str(s, "%Y-%m-%d").unwrap()
     }
@@ -743,7 +770,7 @@ mod tests {
         }
         let ids = People::from([("bob".to_owned(), i64::MAX)]);
         let before = generation();
-        assert_eq!(erase(root, "p", &ids).unwrap(), 2);
+        assert_eq!(erase(root, "p", &ids, at()).unwrap(), 2);
         assert_ne!(generation(), before, "a query may have read the old table");
         assert!(!has(root, "p", day("2026-01-02")).unwrap());
         let old = rollups_dir(root, "p")
@@ -769,7 +796,7 @@ mod tests {
                 .collect();
         assert_eq!(people, ["ann"]);
         // Done once: a second pass changes nothing.
-        assert_eq!(erase(root, "p", &ids).unwrap(), 0);
+        assert_eq!(erase(root, "p", &ids, at()).unwrap(), 0);
         drop_project(root, "p").unwrap();
         assert!(!rollups_dir(root, "p").unwrap().exists());
     }
@@ -790,7 +817,7 @@ mod tests {
             fs::write(damaged, "no table").unwrap();
         }
         let ids = People::from([("bob".to_owned(), i64::MAX)]);
-        assert!(erase(root, "p", &ids).is_err());
+        assert!(erase(root, "p", &ids, at()).is_err());
         for d in days {
             let dir = day_dir(root, "p", d).unwrap();
             let left = without(&dir, "person_day", &ids, i64::MIN).unwrap();
@@ -841,7 +868,7 @@ mod tests {
             assert!(write(root, "p", d, erasures(root, "p"), &counts).unwrap());
         }
         let ids = People::from([("bob".to_owned(), i64::MAX)]);
-        assert_eq!(crate::erase(root, "p", &ids).unwrap(), 2);
+        assert_eq!(crate::erase_at(root, "p", &ids, at()).unwrap(), 2);
         let lacks_counts = |d| lacking(root, "p", d).contains(&"metric_q");
         assert!(lacks_counts(bobs), "they counted bob's event");
         assert!(!lacks_counts(anns), "bob had no event that day");
@@ -854,7 +881,7 @@ mod tests {
     /// whose events are not here any more.
     #[test]
     fn erasing_an_id_takes_the_sessions_that_started_with_it() {
-        use arrow::array::{ArrayRef, Int64Array, TimestampMicrosecondArray};
+        use arrow::array::{ArrayRef, Float64Array, Int64Array, TimestampMicrosecondArray};
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
         let schema = session_day_schema();
@@ -865,6 +892,7 @@ mod tests {
                 ("first_id", _) => Arc::new(StringArray::from(vec!["anon", "bob"])),
                 (_, DataType::Utf8) => Arc::new(StringArray::from(vec!["x"; 2])),
                 (_, DataType::Int64) => Arc::new(Int64Array::from(vec![1; 2])),
+                (_, DataType::Float64) => Arc::new(Float64Array::from(vec![1.0; 2])),
                 _ => Arc::new(TimestampMicrosecondArray::from(vec![0; 2]).with_timezone("UTC")),
             }
         });
@@ -873,7 +901,7 @@ mod tests {
         let tables = [("session_day", sessions)];
         assert!(write(root, "p", old, erasures(root, "p"), &tables).unwrap());
         let ids = People::from(["zoe", "anon"].map(|id| (id.to_owned(), i64::MAX)));
-        assert_eq!(erase(root, "p", &ids).unwrap(), 1);
+        assert_eq!(erase(root, "p", &ids, at()).unwrap(), 1);
         let file = day_dir(root, "p", old).unwrap().join("session_day.parquet");
         let left: Vec<String> =
             ParquetRecordBatchReaderBuilder::try_new(fs::File::open(file).unwrap())
@@ -936,7 +964,7 @@ mod tests {
         assert_eq!(missing(root, "p", now).unwrap(), [day("2026-01-02")]);
         // The 1st is past retention: erasing bob trims its old file.
         let ids = People::from([("bob".to_owned(), i64::MAX)]);
-        assert_eq!(erase(root, "p", &ids).unwrap(), 2);
+        assert_eq!(erase(root, "p", &ids, at()).unwrap(), 2);
         let file = rollups_dir(root, "p")
             .unwrap()
             .join("date=2026-01-01/person_day.parquet");

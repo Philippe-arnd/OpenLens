@@ -58,7 +58,7 @@ async fn the_board_is_computed_once_and_follows_new_data() {
 }
 
 /// The board page as the `scale` job loads it (D-071): `GET /p/default`,
-/// whose window is the last 7 days (D-161), twice with the same
+/// whose window is the last 28 days (D-373), twice with the same
 /// session. The second load computes nothing; new data computes it again.
 #[tokio::test]
 async fn the_release_window_board_page_is_computed_once() {
@@ -101,11 +101,11 @@ async fn the_release_window_board_page_is_computed_once() {
     assert!(boards.computed() > before + 1, "new data recomputes it");
 }
 
-/// A board page loaded twice with no new data is answered from the cache
-/// as a whole (#480): the revenue on it used to be queried again on every
-/// load, which made a cached page as slow as a cold one.
+/// The Revenue page loaded twice with no new data is answered from the cache
+/// of the boards (#480): the revenue used to be queried again on every load,
+/// which made a cached page as slow as a cold one.
 #[tokio::test]
-async fn a_cached_board_page_runs_no_query_again() {
+async fn a_cached_revenue_page_runs_no_query_again() {
     let h = harness();
     let owner = login_cookie(&h).await;
     h.state
@@ -125,7 +125,7 @@ async fn a_cached_board_page_runs_no_query_again() {
     let (status, _) = post(&h, "/capture", paid("u1"), false).await;
     assert_eq!(status, StatusCode::OK);
     openlens_server::flush_now(&h.state).unwrap();
-    let first = body_text(get(&h, "/p/default", Some(&owner), false).await).await;
+    let first = body_text(get(&h, "/p/default/revenue", Some(&owner), false).await).await;
     assert!(first.contains("10.00 EUR"), "one order of 10");
     let computed = h.state.boards.computed();
 
@@ -134,7 +134,7 @@ async fn a_cached_board_page_runs_no_query_again() {
     let (status, _) = post(&h, "/capture", paid("u2"), false).await;
     assert_eq!(status, StatusCode::OK);
     h.state.writer.lock().unwrap().flush().unwrap();
-    let second = body_text(get(&h, "/p/default", Some(&owner), false).await).await;
+    let second = body_text(get(&h, "/p/default/revenue", Some(&owner), false).await).await;
     assert_eq!(h.state.boards.computed(), computed, "the board is cached");
     assert!(
         second.contains("10.00 EUR") && !second.contains("20.00 EUR"),
@@ -143,7 +143,7 @@ async fn a_cached_board_page_runs_no_query_again() {
 
     // New data: board and revenue follow it together.
     h.state.boards.bump("default");
-    let _stale = get(&h, "/p/default", Some(&owner), false).await;
+    let _stale = get(&h, "/p/default/revenue", Some(&owner), false).await;
     // Up to a minute: the recompute runs in the background, slow on a loaded runner.
     for _ in 0..1200 {
         if h.state.boards.computed() > computed {
@@ -151,14 +151,55 @@ async fn a_cached_board_page_runs_no_query_again() {
         }
         tokio::time::sleep(std::time::Duration::from_millis(50)).await;
     }
-    let after = body_text(get(&h, "/p/default", Some(&owner), false).await).await;
+    let after = body_text(get(&h, "/p/default/revenue", Some(&owner), false).await).await;
     assert!(after.contains("20.00 EUR"), "the revenue follows new data");
 }
 
-/// The time of the last event is read with the board: read on every page,
-/// it cost a cached page a query over the day's events.
+/// The date of the first payment is kept by the board itself (#1356): nobody
+/// has to open the Revenue page.
 #[tokio::test]
-async fn a_cached_board_page_keeps_its_last_event() {
+async fn a_board_keeps_the_date_of_the_first_payment() {
+    let h = harness();
+    let owner = login_cookie(&h).await;
+    h.state
+        .meta
+        .save_feature_map(
+            "default",
+            "features:\n  - key: checkout\n    name: Checkout\n    success: order_paid\n    entry: { routes: ['/checkout'] }\n",
+        )
+        .unwrap();
+    let send = async |env: &str| {
+        let body = serde_json::json!({"key": h.key, "batch": [
+            {"event": "order_paid", "distinct_id": "u1",
+             "properties": {"revenue": 10, "currency": "EUR", "$environment": env}}
+        ]});
+        let (status, _) = post(&h, "/capture", body.to_string().into_bytes(), false).await;
+        assert_eq!(status, StatusCode::OK);
+        openlens_server::flush_now(&h.state).unwrap();
+    };
+    let first = || h.state.meta.first_payment("default").unwrap();
+    // A payment of a test environment is not one.
+    send("staging").await;
+    let _ = body_text(get(&h, "/p/default?env=staging", Some(&owner), false).await).await;
+    assert_eq!(first(), None);
+
+    let before = chrono::Utc::now() - chrono::Duration::minutes(1);
+    send("production").await;
+    // A board that is out of date is made again in the background.
+    for _ in 0..1200 {
+        let _ = body_text(get(&h, "/p/default", Some(&owner), false).await).await;
+        if first().is_some() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    assert!(first().is_some_and(|at| at > before), "{:?}", first());
+}
+
+/// The time of the last event is on Uptime alone (#1317): read on every
+/// Home, it cost a cached page a query over the day's events.
+#[tokio::test]
+async fn the_last_event_is_on_uptime_and_not_on_home() {
     let h = harness();
     let owner = login_cookie(&h).await;
     let seen = |at: chrono::DateTime<chrono::Utc>| {
@@ -174,15 +215,56 @@ async fn a_cached_board_page_keeps_its_last_event() {
     let (status, _) = post(&h, "/capture", old, false).await;
     assert_eq!(status, StatusCode::OK);
     openlens_server::flush_now(&h.state).unwrap();
-    let first = body_text(get(&h, "/p/default", Some(&owner), false).await).await;
-    assert!(first.contains("no event since"), "silent for 3 hours");
+    let page = async |uri| body_text(get(&h, uri, Some(&owner), false).await).await;
+    assert!(!page("/p/default").await.contains("ast event"));
+    let uptime = page("/p/default/uptime").await;
+    assert!(uptime.contains("Last event received: "), "{uptime}");
+}
 
-    // A row written behind the cache's back, as above.
-    let (status, _) = post(&h, "/capture", seen(now), false).await;
-    assert_eq!(status, StatusCode::OK);
-    h.state.writer.lock().unwrap().flush().unwrap();
-    let second = body_text(get(&h, "/p/default", Some(&owner), false).await).await;
-    assert!(second.contains("no event since"), "no event read again");
+/// D-373: the default period ends yesterday, so new events of today read its
+/// days no more. A day of it that is written is read again.
+#[tokio::test]
+async fn the_default_period_is_read_once_a_day() {
+    let h = harness();
+    let seen = async |who: &str, days: i64| {
+        let at = chrono::Utc::now() - chrono::Duration::days(days);
+        let batch = serde_json::json!({"key": h.key, "batch": [
+            {"event": "$pageview", "distinct_id": who, "timestamp": at.to_rfc3339(),
+             "properties": {"$pathname": "/"}}
+        ]});
+        let (status, _) = post(&h, "/capture", batch.to_string().into_bytes(), false).await;
+        assert_eq!(status, StatusCode::OK);
+        // Behind the cache's back: it is told below which days changed.
+        h.state.writer.lock().unwrap().flush().unwrap();
+    };
+    let board = async || {
+        let computed = h.state.boards.computed();
+        h.state.boards.bump("default");
+        let uri = "/api/projects/default/board";
+        let _stale = body_text(get(&h, uri, None, true).await).await;
+        // Up to a minute: the recompute runs in the background.
+        for _ in 0..1200 {
+            if h.state.boards.computed() > computed {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        let b = body_text(get(&h, uri, None, true).await).await;
+        let b: serde_json::Value = serde_json::from_str(&b).unwrap();
+        let of = |v: &serde_json::Value| v["users"].as_i64().unwrap();
+        (of(&b["window"]["current"]), of(&b["today"]))
+    };
+    seen("u1", 3).await;
+    assert_eq!(board().await, (1, 0));
+    assert_eq!(h.state.boards.closed().len(), 1, "its days are kept");
+
+    seen("u2", 2).await;
+    seen("u3", 0).await;
+    assert_eq!(board().await, (1, 1), "only today is read");
+
+    let day = (chrono::Utc::now() - chrono::Duration::days(2)).date_naive();
+    h.state.boards.closed().days_changed("default", [day]);
+    assert_eq!(board().await, (2, 1));
 }
 
 /// The parts of a board that its page does not show and the API gives.
@@ -266,31 +348,29 @@ async fn a_report_page_computes_no_board_for_its_filter_bar() {
     assert_eq!(status, StatusCode::OK, "{v}");
 
     let before = h.state.boards.computed();
-    let mut bars = 0;
     for page in [
         "breakdown",
-        "acquisition",
         "forms",
         "churn",
-        "audience",
         "retention",
         "flows",
         "flows?to=success",
+        // These two show blocks of the board of Home (#1317).
+        "acquisition",
+        "audience",
     ] {
         let html = open(page).await;
         assert!(!html.contains("t show that"), "{page} was computed");
-        // A page that is not ready at once shows its content alone, without
-        // the bar (D-073): how fast this machine is decides it.
-        let bar = !html.contains("board-waiting");
-        let offered = html.contains(r#"<option value="1.4.2""#);
-        assert!(offered || !bar, "{page}: {html}");
-        bars += usize::from(bar);
+        // A page that is not ready at once has its bar too, whose lists come
+        // with the content (D-371).
+        assert!(html.contains(r#"<option value="1.4.2""#), "{page}: {html}");
         assert!(!html.contains(qa), "{page} offers a hidden environment");
-        assert_eq!(
-            h.state.boards.computed(),
-            before,
-            "{page} computed a board for its filter bar"
+        // The board of Home, computed once for both, and none for the bar.
+        let of_home = u64::from(matches!(page, "acquisition" | "audience"));
+        let computed = h.state.boards.computed() - before;
+        assert!(
+            computed <= of_home,
+            "{page} computed a board for its filter bar: {computed}"
         );
     }
-    assert!(bars > 0, "no page was ready in time: nothing was checked");
 }

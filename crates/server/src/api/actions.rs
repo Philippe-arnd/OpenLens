@@ -15,7 +15,7 @@ use axum::{Json, Router};
 use openlens_engine::commands::views::FilteredInput;
 use openlens_engine::commands::{
     Caller, Command, Error, agent_visitors, alerts, explore, features, frictions, goals, journeys,
-    mood, pages, replays, tickets, usage,
+    replays, tickets, usage,
 };
 use openlens_meta::Project;
 use serde::Deserialize;
@@ -26,7 +26,10 @@ use crate::AppState;
 
 pub(super) fn routes() -> Router<AppState> {
     Router::new()
-        .route("/api/projects/{project}/goals/{goal}", delete(goal_remove))
+        .route(
+            "/api/projects/{project}/goals/{goal}",
+            delete(goal_remove).patch(crate::goals::api_change),
+        )
         .route("/api/projects/{project}/objectives", post(objective_set))
         .route(
             "/api/projects/{project}/objectives/{objective}",
@@ -45,12 +48,9 @@ pub(super) fn routes() -> Router<AppState> {
         )
         .route("/api/projects/{project}/acquisition", get(acquisition))
         .route("/api/projects/{project}/lifecycle", get(lifecycle))
-        .route("/api/projects/{project}/forms", get(forms))
         .route("/api/projects/{project}/audience", get(audience))
         .route("/api/projects/{project}/agent-visitors", get(agents))
         .route("/api/projects/{project}/live", get(live))
-        .route("/api/projects/{project}/pages", get(pages_list))
-        .route("/api/projects/{project}/pages/map", get(pages_map))
         .route(
             "/api/projects/{project}/replays/{session}/digest",
             get(session_digest),
@@ -66,14 +66,14 @@ pub(super) fn routes() -> Router<AppState> {
         .route("/api/projects/{project}/rhythm", get(rhythm))
         .route("/api/projects/{project}/use-shape", get(use_shape))
         .route("/api/projects/{project}/journeys", get(journeys_export))
-        .route(
-            "/api/projects/{project}/mood",
-            get(mood_state).put(mood_set),
-        )
 }
 
 /// The bearer check, then the project.
-async fn open(state: &AppState, headers: &HeaderMap, id: &str) -> Result<Project, Box<Response>> {
+pub(super) async fn open(
+    state: &AppState,
+    headers: &HeaderMap,
+    id: &str,
+) -> Result<Project, Box<Response>> {
     if let Some(r) = guard(state, headers) {
         return Err(Box::new(r));
     }
@@ -82,7 +82,7 @@ async fn open(state: &AppState, headers: &HeaderMap, id: &str) -> Result<Project
 
 /// A command's error as an API answer, as `POST /api/projects/{id}/goals`
 /// answers them.
-fn failed(e: Error) -> Response {
+pub(super) fn failed(e: Error) -> Response {
     match e {
         Error::NotFound => err(StatusCode::NOT_FOUND, "unknown project"),
         Error::Invalid(m) => err(StatusCode::UNPROCESSABLE_ENTITY, &m),
@@ -91,7 +91,7 @@ fn failed(e: Error) -> Response {
     }
 }
 
-fn answer<T: serde::Serialize>(r: Result<T, Error>) -> Response {
+pub(super) fn answer<T: serde::Serialize>(r: Result<T, Error>) -> Response {
     match r {
         Ok(v) => Json(v).into_response(),
         Err(e) => failed(e),
@@ -148,7 +148,8 @@ async fn objective_set(
     };
     match goals::SetObjective::run(&state, &Caller::default(), input).await {
         Ok(o) => {
-            crate::privacy::audit(&state, &headers, Some(&p.id), "objective.set", "api");
+            let said = crate::audit_log::objective(&o);
+            crate::privacy::audit(&state, &headers, Some(&p.id), "objective.set", &said);
             Json(json!({ "stored": true, "objective": o })).into_response()
         }
         Err(e) => failed(e),
@@ -199,10 +200,6 @@ async fn uptime(
     answer(alerts::GetUptime::run(&state, &Caller::default(), input).await)
 }
 
-/// What a client may send back of a value it was shown hidden: the
-/// stored value is kept.
-const HIDDEN: &str = "(set)";
-
 /// The settings as the API shows them. Webhooks and ntfy topics are alert
 /// channels (#800), listed masked by `GET …/alert-channels`.
 fn shown(s: &alerts::Settings) -> Value {
@@ -221,44 +218,9 @@ async fn alert_settings(
     };
     let input = alerts::ProjectInput { project: p.id };
     match alerts::GetSettings::run(&state, &Caller::default(), input).await {
-        Ok(s) => Json(shown(&s)).into_response(),
+        Ok(a) => Json(json!(a)).into_response(),
         Err(e) => failed(e),
     }
-}
-
-/// The stored settings with the fields of `change` over them. A hidden
-/// value sent back unchanged keeps the stored one; an unknown field is
-/// refused.
-fn merged(stored: &alerts::Settings, change: &Value) -> Result<alerts::Settings, String> {
-    let Some(change) = change.as_object() else {
-        return Err("send the settings to change as an object".into());
-    };
-    let mut v = json!(stored);
-    let Some(o) = v.as_object_mut() else {
-        return Err("settings unreadable".into());
-    };
-    for (k, val) in change {
-        if k == "webhook" || k == "ntfy" {
-            // What an older client read and sends back is no change.
-            if matches!(val.as_str(), Some("" | HIDDEN)) {
-                continue;
-            }
-            return Err(format!(
-                "`{k}` is an alert channel now: POST /api/projects/{{id}}/alert-channels (#800)"
-            ));
-        }
-        if let Some(why) = alerts::replaced(k) {
-            return Err(why);
-        }
-        if !o.contains_key(k) {
-            return Err(format!("unknown setting `{k}`"));
-        }
-        if val.as_str() == Some(HIDDEN) {
-            continue;
-        }
-        o.insert(k.clone(), val.clone());
-    }
-    serde_json::from_value(v).map_err(|e| e.to_string())
 }
 
 /// `PUT /api/projects/{id}/alerts`: `alerts.set` with the fields sent over
@@ -273,30 +235,18 @@ async fn alerts_change(
         Ok(p) => p,
         Err(r) => return *r,
     };
-    let caller = Caller::default();
-    let stored = match alerts::GetSettings::run(
-        &state,
-        &caller,
-        alerts::ProjectInput {
-            project: p.id.clone(),
-        },
-    )
-    .await
-    {
-        Ok(s) => s,
-        Err(e) => return failed(e),
-    };
-    let settings = match merged(&stored, &change) {
-        Ok(s) => s,
-        Err(m) => return err(StatusCode::UNPROCESSABLE_ENTITY, &m),
+    let Value::Object(change) = change else {
+        let said = "send the settings to change as an object";
+        return err(StatusCode::UNPROCESSABLE_ENTITY, said);
     };
     let input = alerts::SetSettingsInput {
         project: p.id.clone(),
-        settings: settings.clone(),
+        change,
     };
-    match alerts::SetSettings::run(&state, &caller, input).await {
-        Ok(()) => {
-            crate::privacy::audit(&state, &headers, Some(&p.id), "alerts.update", "api");
+    match alerts::SetSettings::run(&state, &Caller::default(), input).await {
+        Ok(settings) => {
+            let said = crate::audit_log::alerts(&settings);
+            crate::privacy::audit(&state, &headers, Some(&p.id), "alerts.update", &said);
             Json(json!({ "stored": true, "settings": shown(&settings) })).into_response()
         }
         Err(e) => failed(e),
@@ -314,9 +264,13 @@ async fn alerts_test(
         Ok(p) => p,
         Err(r) => return *r,
     };
+    let id = p.id.clone();
     let input = alerts::ProjectInput { project: p.id };
     match alerts::Test::run(&state, &Caller::default(), input).await {
-        Ok(sent) => Json(json!({ "sent": sent })).into_response(),
+        Ok(sent) => {
+            crate::audit_log::tested_all(&state, &headers, &id, sent.len());
+            Json(json!({ "sent": sent })).into_response()
+        }
         Err(e) => failed(e),
     }
 }
@@ -329,7 +283,7 @@ struct RepoBody {
 
 /// `PUT /api/projects/{id}/tickets/target`: `tickets.target`, the GitHub
 /// repository only. The token is shared by every project: it is set on
-/// the Tickets page, and only an instance admin's token changes the
+/// the Install page, and only an instance admin's token changes the
 /// repository (D-254); an agent files it with `request_approval`.
 async fn ticket_repo(
     State(state): State<AppState>,
@@ -413,7 +367,7 @@ async fn churn_flag_make(
     };
     match explore::MakeAudience::run(&state, &Caller::default(), input).await {
         Ok(made) => {
-            crate::privacy::audit(&state, &headers, Some(&p.id), "flag.save", &made.key);
+            crate::privacy::audit(&state, &headers, Some(&p.id), "flag.save", &made.said);
             Json(json!({ "flag": made.key, "enabled": false })).into_response()
         }
         Err(e) => failed(e),
@@ -480,23 +434,6 @@ fn filtered(p: Project, q: &FilterQuery) -> explore::FilteredInput {
     explore::FilteredInput {
         filters: q.filters("UTC"),
         project: p.id,
-    }
-}
-
-/// `GET /api/projects/{id}/forms`: `explore.forms`.
-async fn forms(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Path(id): Path<String>,
-    Query(q): Query<FilterQuery>,
-) -> Response {
-    let p = match open(&state, &headers, &id).await {
-        Ok(p) => p,
-        Err(r) => return *r,
-    };
-    match explore::Forms::run(&state, &Caller::default(), filtered(p, &q)).await {
-        Ok(forms) => Json(json!({ "forms": forms })).into_response(),
-        Err(e) => failed(e),
     }
 }
 
@@ -568,72 +505,6 @@ async fn live(
         Err(r) => return *r,
     };
     answer(explore::GetLive::run(&state, &Caller::default(), filtered(p, &q)).await)
-}
-
-#[derive(Deserialize)]
-struct PagesQuery {
-    #[serde(flatten)]
-    f: FilterQuery,
-    /// The page, for `/pages/map`.
-    path: Option<String>,
-    /// `mobile`, `tablet` or `desktop`.
-    viewport: Option<String>,
-    /// Cells of the click map, 1 to 3000 (a string: flattened queries
-    /// take no numbers).
-    cells: Option<String>,
-}
-
-/// `GET /api/projects/{id}/pages[?viewport=]`: `pages.list` (#961).
-async fn pages_list(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Path(id): Path<String>,
-    Query(q): Query<PagesQuery>,
-) -> Response {
-    let p = match open(&state, &headers, &id).await {
-        Ok(p) => p,
-        Err(r) => return *r,
-    };
-    let input = pages::ListInput {
-        filters: q.f.filters("UTC"),
-        project: p.id,
-        viewport: q.viewport,
-    };
-    answer(pages::List::run(&state, &Caller::default(), input).await)
-}
-
-/// `GET /api/projects/{id}/pages/map?path=[&viewport=][&cells=]`:
-/// `pages.click_map` (#961).
-async fn pages_map(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Path(id): Path<String>,
-    Query(q): Query<PagesQuery>,
-) -> Response {
-    let p = match open(&state, &headers, &id).await {
-        Ok(p) => p,
-        Err(r) => return *r,
-    };
-    let cells = match q.cells.as_deref().map(str::trim).filter(|c| !c.is_empty()) {
-        None => None,
-        Some(c) => match c.parse::<usize>() {
-            Ok(n) => Some(n),
-            Err(_) => {
-                return err(
-                    StatusCode::UNPROCESSABLE_ENTITY,
-                    "cells must be a whole number",
-                );
-            }
-        },
-    };
-    let input = pages::ClickMapInput {
-        filters: q.f.filters("UTC"),
-        project: p.id,
-        path: q.path.unwrap_or_default(),
-        viewport: q.viewport,
-        cells,
-    };
-    answer(pages::GetClickMap::run(&state, &Caller::default(), input).await)
 }
 
 #[derive(Deserialize)]
@@ -784,21 +655,29 @@ async fn handbook(
     answer(features::Handbook::run(&state, &caller, input).await)
 }
 
-/// `GET /api/projects/{id}/subtraction[?env=]`: `features.subtraction`
-/// (#1082, D-176), what each feature costs against what it gives.
+#[derive(Deserialize)]
+struct SubtractionQuery {
+    env: Option<String>,
+    days: Option<i64>,
+}
+
+/// `GET /api/projects/{id}/subtraction[?env=&days=]`:
+/// `features.subtraction` (#1082, D-176), what each feature costs against
+/// what it gives.
 async fn subtraction(
     State(state): State<AppState>,
     headers: HeaderMap,
     Path(id): Path<String>,
-    Query(q): Query<HealthQuery>,
+    Query(q): Query<SubtractionQuery>,
 ) -> Response {
     let p = match open(&state, &headers, &id).await {
         Ok(p) => p,
         Err(r) => return *r,
     };
-    let input = features::HandbookInput {
+    let input = features::SubtractionInput {
         project: p.id,
         environment: q.env,
+        days: q.days,
     };
     let caller = crate::commands::caller(&state, &headers);
     answer(features::Subtraction::run(&state, &caller, input).await)
@@ -904,79 +783,4 @@ async fn journeys_export(
         environment: q.env,
     };
     answer(journeys::Export::run(&state, &Caller::default(), input).await)
-}
-
-/// `GET /api/projects/{id}/mood`: `mood.get` (#1083, D-177), whether
-/// the mood check is on and how it asks.
-async fn mood_state(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Path(id): Path<String>,
-) -> Response {
-    let p = match open(&state, &headers, &id).await {
-        Ok(p) => p,
-        Err(r) => return *r,
-    };
-    let input = mood::GetInput { project: p.id };
-    answer(mood::Get::run(&state, &Caller::default(), input).await)
-}
-
-/// The body of `PUT /api/projects/{id}/mood`.
-#[derive(Deserialize)]
-struct MoodBody {
-    on: bool,
-}
-
-/// `PUT /api/projects/{id}/mood` (admin scope): `mood.set` (#1083,
-/// D-177). It changes what the app's users see: an agent files it with
-/// `request_approval` instead, and a person approves it.
-async fn mood_set(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Path(id): Path<String>,
-    Json(b): Json<MoodBody>,
-) -> Response {
-    let p = match open(&state, &headers, &id).await {
-        Ok(p) => p,
-        Err(r) => return *r,
-    };
-    let input = mood::SetInput {
-        project: p.id.clone(),
-        on: b.on,
-    };
-    match mood::Set::run(&state, &Caller::default(), input).await {
-        Ok(on) => {
-            let d = if on { "on" } else { "off" };
-            crate::privacy::audit(&state, &headers, Some(&p.id), "mood.set", d);
-            Json(json!({ "on": on })).into_response()
-        }
-        Err(e) => failed(e),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn an_alert_change_keeps_what_it_does_not_name_and_refuses_unknown_fields() {
-        let stored = alerts::Settings::default();
-        let mut back = shown(&stored);
-        back["cert"] = json!(!stored.cert);
-        let s = merged(&stored, &back).unwrap();
-        assert_ne!(s.cert, stored.cert);
-        assert_eq!(s.down_wait, stored.down_wait);
-        assert!(merged(&stored, &json!({ "nope": true })).is_err());
-        assert!(merged(&stored, &json!({ "down_wait": "soon" })).is_err());
-        // The alerts rules replaced (#1143): said, whatever the value.
-        for old in alerts::REPLACED {
-            for on in [true, false] {
-                let gone = merged(&stored, &json!({ old: on, "down_wait": 5 }));
-                assert!(gone.is_err_and(|m| m.contains("alert rules")), "{old}");
-            }
-        }
-        // A webhook is an alert channel now (#800): said, not dropped.
-        let moved = merged(&stored, &json!({ "webhook": "https://hooks.example/x" }));
-        assert!(moved.is_err_and(|m| m.contains("alert-channels")));
-    }
 }

@@ -1,0 +1,14 @@
+/* UI v4: one class per colour of meaning (`draw::Tone`): --c for fills, lines and icons, --c-text for text. */
+@layer components {
+  .tone-use { --c: var(--use); --c-text: var(--use-text); }
+  .tone-better { --c: var(--better); --c-text: var(--better-text); }
+  .tone-close { --c: var(--close); --c-text: var(--close-text); }
+  .tone-worse { --c: var(--worse); --c-text: var(--worse-text); }
+  .tone-lost { --c: var(--lost); --c-text: var(--lost-text); }
+  .tone-ink { --c: var(--ring); --c-text: var(--ink); }
+  .tone-quiet { --c: var(--muted); --c-text: var(--muted); }
+  .tone-text { color: var(--c-text); font-weight: 600; }
+  /* A thin bar on its track. */
+  .thin { display: block; flex: 1; min-width: 0; }
+  .thin .track { fill: var(--line-2); } .thin .on { fill: var(--c); }
+}

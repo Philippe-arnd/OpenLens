@@ -9,8 +9,9 @@ use openlens_engine::commands::rules::{
 };
 use openlens_engine::commands::{Caller, Command, Error, Host};
 use openlens_engine::rules::pass::{self, Outcome};
-use openlens_engine::rules::{MAX_RULES, State};
+use openlens_engine::rules::{Condition, MAX_RULES, Rule, State};
 use openlens_meta::Project;
+use openlens_meta::alert_rules::NewChange;
 use serde_json::json;
 
 use super::*;
@@ -175,6 +176,39 @@ async fn a_paused_rule_sends_nothing_and_resumes_at_the_end() {
     assert!(view(&h, &p, "silence").await.check.is_none());
     tick(&h, &p, now + Duration::minutes(62)).await;
     assert_eq!(h.sent().len(), 1);
+}
+
+/// A pause that is over is still stored: making the rule urgent then does
+/// not close its incident, which would be announced again.
+#[tokio::test]
+async fn a_change_after_a_pause_keeps_the_incident_open() {
+    let (h, p) = TestHost::new();
+    let now = Utc::now();
+    let paused = Rule {
+        state: State::Paused,
+        condition: Condition::Nothing,
+        paused_until: Some((now - Duration::minutes(5)).timestamp()),
+        ..Rule::default()
+    };
+    let json = serde_json::to_string(&paused).unwrap();
+    let new = NewChange {
+        at: now.timestamp() - 3600,
+        author: "agent",
+        action: "pause",
+        reason: "migration",
+        before: None,
+        after: Some(&json),
+    };
+    assert!(h.meta().change_alert_rule(&p.id, "silence", &new).unwrap());
+    tick(&h, &p, now).await;
+    assert_eq!(h.sent().len(), 1);
+    set(&h, &p, "silence", json!({"urgent": true}))
+        .await
+        .unwrap();
+    let open = h.meta().open_incident(&p.id, "rule:silence").unwrap();
+    assert!(open.is_some());
+    tick(&h, &p, now + Duration::minutes(5)).await;
+    assert_eq!(h.sent().len(), 1, "{:?}", h.sent());
 }
 
 #[tokio::test]
@@ -497,6 +531,11 @@ async fn routes_and_hosts_are_read_from_their_statistics() {
             ("pay", Outcome::Firing, Some(90.0)),
         ]
     );
+    // A silence is measured from the last statistics of the route.
+    let alive = view(&h, &p, "alive").await.gauge.unwrap();
+    assert!(alive.value_at < alive.limit_at, "{alive:?}");
+    let gone = view(&h, &p, "gone").await.gauge.unwrap();
+    assert!(gone.value_at > gone.limit_at, "{gone:?}");
     let any = view(&h, &p, "any").await.check.unwrap();
     assert!(any.text.contains("GET /orders"), "{}", any.text);
 }
@@ -562,4 +601,104 @@ async fn a_null_state_never_turns_a_rule_into_a_draft() {
     let kept = view(&h, &p, "silence").await.rule;
     assert_eq!((kept.state, kept.window_minutes), (State::Active, 60));
     assert!(set(&h, &p, "new", every_field).await.is_err());
+}
+
+/// The requests of `n` routes `/<name>-<i>`, `mins` minutes before `now`.
+fn routes_at(
+    name: &str,
+    n: usize,
+    (status, count): (i64, i64),
+    now: DateTime<Utc>,
+    mins: i64,
+) -> Vec<Event> {
+    (0..n)
+        .map(|i| {
+            let mut buckets = vec![0; openlens_engine::routes::BUCKETS];
+            buckets[3] = count;
+            let props = json!({"http.request.method": "GET", "http.route": format!("/{name}-{i}"),
+                "http.response.status_code": status, "count": count, "sum": 1.0, "min": 0.03,
+                "max": 0.05, "bucket_counts": buckets});
+            let t = now - Duration::minutes(mins);
+            let mut e = ev(i, "$request_stats", "$server", t, &props.to_string());
+            e.uuid = format!("{name}-{i}-{mins}");
+            e.session_id = None;
+            e
+        })
+        .collect()
+}
+
+/// A rule on any route sees the worst one, even when it has the fewest
+/// requests and all the windows together are too much for one read. When
+/// its own window is too much, it is not read.
+#[tokio::test]
+async fn a_cut_read_of_the_routes_never_misses_the_worst_one_in_silence() {
+    let (mut h, p) = TestHost::new();
+    h.limit_rows(8);
+    let now = Utc::now();
+    let mut evs = Vec::new();
+    for mins in [20, 50] {
+        evs.extend(routes_at("good", 5, (200, 100), now, mins));
+        evs.extend(routes_at("bad", 1, (500, 1), now, mins));
+    }
+    store(&h, &evs);
+    for (key, window) in [("hour", 60), ("half", 30)] {
+        let rule = json!({"measure": "route_5xx", "value": 50, "window_minutes": window});
+        set(&h, &p, key, rule).await.unwrap();
+    }
+    tick(&h, &p, now).await;
+    for key in ["hour", "half"] {
+        let c = view(&h, &p, key).await.check.unwrap();
+        assert_eq!(
+            (c.outcome, c.value),
+            (Outcome::Firing, Some(100.0)),
+            "{key}"
+        );
+    }
+    store(&h, &routes_at("more", 6, (200, 100), now, 20));
+    tick(&h, &p, now + Duration::minutes(1)).await;
+    let c = view(&h, &p, "hour").await.check.unwrap();
+    assert_eq!(c.outcome, Outcome::NotRead);
+    assert!(c.text.contains("too many routes"), "{}", c.text);
+}
+
+/// The gauge of a rule on silence, and of one on new errors, as the pass
+/// leaves them.
+#[tokio::test]
+async fn a_rule_says_how_close_it_is_to_its_limit() {
+    let (h, p) = TestHost::new();
+    let now = Utc::now();
+    set(
+        &h,
+        &p,
+        "silence",
+        json!({"measure": "events", "condition": "nothing"}),
+    )
+    .await
+    .unwrap();
+    set(&h, &p, "new", json!({"measure": "new_error", "value": 2}))
+        .await
+        .unwrap();
+    let before = view(&h, &p, "silence").await;
+    assert!(before.gauge.is_none() && before.no_gauge.is_some());
+
+    let boom = r#"{"$message":"boom","$source":"/app.js:1:2"}"#;
+    store(
+        &h,
+        &[
+            ev(1, "$pageview", "u1", now - Duration::minutes(50), "{}"),
+            ev(2, "$error", "u1", now - Duration::minutes(30), boom),
+        ],
+    );
+    tick(&h, &p, now).await;
+    let silence = view(&h, &p, "silence").await;
+    assert!(silence.no_gauge.is_none());
+    let g = silence.gauge.unwrap();
+    // 30 minutes of 60: since the last event, not the first.
+    assert_eq!((g.value.as_str(), g.limit.as_str()), ("30 min", "1 h"));
+    assert!((g.value_at * 2.0 - g.limit_at).abs() < 0.01, "{g:?}");
+    // One person met it, and the rule asks for more than two.
+    let new = view(&h, &p, "new").await;
+    assert_eq!(new.check.unwrap().outcome, Outcome::Ok);
+    let g = new.gauge.unwrap();
+    assert!(g.value_at > 0.0 && g.value_at < g.limit_at, "{g:?}");
 }

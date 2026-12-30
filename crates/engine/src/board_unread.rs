@@ -18,15 +18,23 @@ use super::*;
 pub enum BoardBlock {
     /// [`Board::vitals`].
     Vitals,
+    /// [`Board::performance`].
+    Performance,
     /// [`Board::curves`], those of the features included.
     Curves,
-    /// [`Board::lifecycle`].
+    /// [`Board::movement`].
+    Movement,
+    /// [`Board::feature_moves`], and the period before of every feature.
+    FeatureMoves,
+    /// [`Board::top_errors`].
+    TopErrors,
+    /// [`Aside::lifecycle`].
     Lifecycle,
-    /// [`Board::visitors`].
+    /// [`Aside::visitors`].
     Visitors,
-    /// [`Board::mood`].
+    /// [`Aside::mood`], and [`Board::mood_7d`].
     Mood,
-    /// [`Board::plans`].
+    /// [`Aside::plans`].
     Plans,
     /// [`Board::server`].
     Server,
@@ -34,9 +42,9 @@ pub enum BoardBlock {
     CaptureCoverage,
     /// [`Board::churn`].
     Churn,
-    /// [`Board::flag_cohorts`].
+    /// [`Aside::flag_cohorts`].
     FlagCohorts,
-    /// [`Board::agent_visitors`].
+    /// [`Aside::agent_visitors`].
     AgentVisitors,
     /// [`Detail`]: every part computed on demand (D-276).
     Detail,
@@ -48,7 +56,11 @@ impl BoardBlock {
     pub fn key(self) -> &'static str {
         match self {
             Self::Vitals => "vitals",
+            Self::Performance => "performance",
             Self::Curves => "curves",
+            Self::Movement => "movement",
+            Self::FeatureMoves => "feature_moves",
+            Self::TopErrors => "top_errors",
             Self::Lifecycle => "lifecycle",
             Self::Visitors => "visitors",
             Self::Mood => "mood",
@@ -120,10 +132,8 @@ pub struct UnreadBlock {
 /// something from a board reads them.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct UnreadBeside {
-    /// The revenue shown with the board.
+    /// The revenue of the same filters.
     pub revenue: bool,
-    /// [`Board::accounts`].
-    pub accounts: bool,
 }
 
 /// The blocks of one board that failed so far.
@@ -161,7 +171,7 @@ impl Unread {
 
 impl UnreadBlock {
     /// `block`, which `err` kept from being read.
-    fn of(block: BoardBlock, err: &EngineError) -> Self {
+    pub(crate) fn of(block: BoardBlock, err: &EngineError) -> Self {
         Self {
             block,
             reason: UnreadReason::of(err),
@@ -183,27 +193,33 @@ impl Board {
     /// # Errors
     /// [`EngineError::Unread`], which names the missing blocks.
     pub fn all_read(&self) -> Result<()> {
-        if self.unread.is_empty() {
-            return Ok(());
-        }
-        let named: Vec<String> = self
-            .unread
-            .iter()
-            .map(|u| format!("{} ({})", u.block.key(), u.reason.words()))
-            .collect();
-        Err(EngineError::Unread(named.join(", ")))
+        all_read(&self.unread)
     }
 }
 
+/// Refuse when one of `unread` is missing.
+pub(crate) fn all_read(unread: &[UnreadBlock]) -> Result<()> {
+    if unread.is_empty() {
+        return Ok(());
+    }
+    let named: Vec<String> = unread
+        .iter()
+        .map(|u| format!("{} ({})", u.block.key(), u.reason.words()))
+        .collect();
+    Err(EngineError::Unread(named.join(", ")))
+}
+
 impl FullBoard {
-    /// The board `home` alone, when `err` kept its parts on demand from
-    /// being computed: they are named as a block that could not be read, so
-    /// nothing is decided from it either.
+    /// The board `home` and its blocks `aside`, when `err` kept its
+    /// [`Detail`] from being computed: it is named as a block that could not
+    /// be read, so nothing is decided from it either.
     #[must_use]
-    pub fn without_parts(mut home: Board, err: &EngineError) -> Self {
+    pub fn without_parts(home: Board, aside: Aside, err: &EngineError) -> Self {
+        let WithAside { mut home, aside } = WithAside::of(home, aside);
         home.unread.push(UnreadBlock::of(BoardBlock::Detail, err));
         Self {
             home,
+            aside,
             detail: Detail::default(),
         }
     }
@@ -296,7 +312,7 @@ mod tests {
                 .to_vec(),
             ..Board::default()
         };
-        let json = FullBoard::of(home, Detail::default()).json();
+        let json = FullBoard::of(home, Aside::default(), Detail::default()).json();
         for key in ["vitals", "vitals_why", "flag_cohorts"] {
             assert!(json.get(key).is_none(), "{key} looks read, and empty");
         }
@@ -320,7 +336,7 @@ mod tests {
         assert!(parts.len() > 5 && home.len() > 5);
 
         let slow = QueryError::Timeout(std::time::Duration::from_secs(120));
-        let b = FullBoard::without_parts(Board::default(), &slow.into());
+        let b = FullBoard::without_parts(Board::default(), Aside::default(), &slow.into());
         let json = b.json();
         for key in &parts {
             assert!(json.get(key).is_none(), "{key} looks read, and empty");

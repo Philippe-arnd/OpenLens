@@ -43,9 +43,14 @@ async fn an_owner_reads_their_features_first_and_nobody_is_added() {
     let (h, p) = setup();
     store(&h, &sessions(Utc::now() - Duration::days(1), true));
     let (map, v) = h.feature_map(&p.id).await.unwrap();
-    let mut d = openlens_engine::digest(h.query(), &p.id, Some((&map, v)))
-        .await
-        .unwrap();
+    let mut d = openlens_engine::digest(
+        h.query(),
+        &p.id,
+        Some((&map, v)),
+        &openlens_engine::Week::default(),
+    )
+    .await
+    .unwrap();
     add_week(&h, &p.id, &mut d).await;
     let md = openlens_engine::digest_markdown("Shop", "https://x/p/shop", &d);
 
@@ -59,7 +64,7 @@ async fn an_owner_reads_their_features_first_and_nobody_is_added() {
     let week = mine[0].week.join(" ");
     assert!(week.contains("Completed tasks this week: 6"), "{week}");
     assert!(
-        week.contains("Below target: Task completion 60%, target 80%"),
+        week.contains("Below target: Finished 60%, target 80%"),
         "{week}"
     );
 
@@ -68,7 +73,7 @@ async fn an_owner_reads_their_features_first_and_nobody_is_added() {
     assert_eq!(mails[1].0, [ANA]);
     let body = &mails[1].1;
     let first = body.find("## Your features").unwrap();
-    assert!(first < body.find("- **Active users:**").unwrap(), "{body}");
+    assert!(first < body.find("- **Active people:**").unwrap(), "{body}");
     assert!(!body.contains(ANA), "never an address: {body}");
 
     // Ana is not a recipient: the map alone sends her nothing.

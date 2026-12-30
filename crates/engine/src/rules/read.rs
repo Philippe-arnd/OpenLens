@@ -119,6 +119,11 @@ pub(crate) struct Got {
     pub sample: i64,
     /// Which route or host, or why there is none.
     pub note: Option<String>,
+    /// There were too many routes or hosts to read: the worst one may be
+    /// missing, so it says nothing.
+    pub unread: bool,
+    /// When the last thing counted came (Unix seconds), for a count.
+    pub last: Option<i64>,
 }
 
 /// An error group first seen lately.
@@ -198,17 +203,17 @@ fn figure(measure: Measure, v: i64, s: i64) -> Got {
         Measure::ErrorSessions => Got {
             value: (s > 0).then_some(v as f64 * 100.0 / s.max(1) as f64),
             sample: s,
-            note: None,
+            ..Got::default()
         },
         Measure::FailedRequests => Got {
             value: Some(v as f64),
             sample: s,
-            note: None,
+            ..Got::default()
         },
         _ => Got {
             value: Some(v as f64),
             sample: v,
-            note: None,
+            ..Got::default()
         },
     }
 }
@@ -271,10 +276,13 @@ async fn counted(
             None => of(slot),
         }
     };
+    let last = |i: usize, s: &str, only: &str| {
+        format!(", CAST(max(CASE WHEN {s}{only} THEN timestamp END) AS VARCHAR) AS l{i}")
+    };
     for (i, a) in asks.iter().enumerate() {
         let s = a.slot.sql();
         cols.push(match measure {
-            Measure::ActiveUsers => format!("{} AS v{i}", people(a.slot, "")),
+            Measure::ActiveUsers => format!("{} AS v{i}{}", people(a.slot, ""), last(i, &s, "")),
             Measure::ErrorSessions => format!(
                 "count(DISTINCT CASE WHEN {s} AND event = '$error' THEN session_id END) AS v{i}, \
                  count(DISTINCT CASE WHEN {s} THEN session_id END) AS s{i}"
@@ -289,7 +297,9 @@ async fn counted(
                 match success(map, key) {
                     Some(e) => {
                         let e = bind(&mut params, e)?;
-                        format!("count(CASE WHEN {s} AND event = {e} THEN 1 END) AS v{i}")
+                        let only = format!(" AND event = {e}");
+                        let last = last(i, &s, &only);
+                        format!("count(CASE WHEN {s}{only} THEN 1 END) AS v{i}{last}")
                     }
                     None => {
                         if let Some(n) = notes.get_mut(i) {
@@ -299,7 +309,7 @@ async fn counted(
                     }
                 }
             }
-            _ => format!("count(CASE WHEN {s} THEN 1 END) AS v{i}"),
+            _ => format!("count(CASE WHEN {s} THEN 1 END) AS v{i}{}", last(i, &s, "")),
         });
     }
     let who = who(measure);
@@ -313,7 +323,7 @@ async fn counted(
         .enumerate()
         .map(|(i, (note, a))| {
             let (v, s) = (int(r, &format!("v{i}")), int(r, &format!("s{i}")));
-            match measure {
+            let got = match measure {
                 _ if note.is_some() => Got {
                     note,
                     ..Got::default()
@@ -322,6 +332,10 @@ async fn counted(
                     figure_of_people(m, daily, a.slot.ago(now), v, s)
                 }
                 m => figure(m, v, s),
+            };
+            Got {
+                last: text(r, &format!("l{i}")).and_then(|t| instant(&t)),
+                ..got
             }
         })
         .collect())
@@ -491,7 +505,7 @@ fn pick<S: Stat>(a: &Ask, parts: &Parts, rows: &[(usize, S)]) -> Got {
             |s| Got {
                 value: s.figure(a.measure),
                 sample: s.count(),
-                note: None,
+                ..Got::default()
             },
         );
     }
@@ -512,12 +526,50 @@ fn pick<S: Stat>(a: &Ask, parts: &Parts, rows: &[(usize, S)]) -> Got {
             value: Some(*v),
             sample: *c,
             note: Some(n.clone()),
+            ..Got::default()
         },
     )
 }
 
+/// The statistics of some windows, by part.
+struct StatRows<S> {
+    parts: Parts,
+    rows: Vec<(usize, S)>,
+    /// Every subject was asked, and there are more rows than one read holds.
+    cut: bool,
+}
+
+/// The rows of `slots` that `sql` and `row` read, for the `named` subjects;
+/// every one when none is named.
+async fn stat_rows<S: Stat>(
+    q: &QueryEngine,
+    project: &str,
+    slots: &[Slot],
+    name: &str,
+    named: &[&str],
+    sql: &impl Fn(&str, &str) -> String,
+    row: &impl Fn(&serde_json::Map<String, serde_json::Value>) -> Option<S>,
+) -> Result<StatRows<S>> {
+    let parts = Parts::of(slots);
+    let w = within(slots).ok_or(EngineError::InvalidFilter("window"))?;
+    let mut params = Params::new();
+    let sql = only(&sql(&w, &parts.sql()), name, named, &mut params)?;
+    let r = q.with_params(&params).sql(project, &sql).await?;
+    Ok(StatRows {
+        parts,
+        cut: named.is_empty() && (r.truncated || r.rows.len() >= ANY_ROWS),
+        rows: r
+            .rows
+            .iter()
+            .filter_map(|r| Some((text(r, "part")?.parse().ok()?, row(r)?)))
+            .collect(),
+    })
+}
+
 /// The figures of `asks` from the statistics that `sql` and `row` read:
-/// one read for the subjects named, one for the rules that name none.
+/// one read for the subjects named, one for the rules that name none. When
+/// that one is cut, each of these rules reads its own window: one row per
+/// route or host. Cut again, the rule is not read.
 async fn stat_figures<S: Stat>(
     q: &QueryEngine,
     project: &str,
@@ -533,24 +585,33 @@ async fn stat_figures<S: Stat>(
             .enumerate()
             .filter(|(_, a)| a.subject.is_none() == any)
             .collect();
+        if these.is_empty() {
+            continue;
+        }
         let slots: Vec<Slot> = these.iter().map(|(_, a)| a.slot.late()).collect();
-        let Some(w) = within(&slots) else { continue };
-        let parts = Parts::of(&slots);
         let named: BTreeSet<&str> = these
             .iter()
             .filter_map(|(_, a)| a.subject.as_deref())
             .collect();
         let named: Vec<&str> = named.into_iter().collect();
-        let mut params = Params::new();
-        let sql = only(&sql(&w, &parts.sql()), name, &named, &mut params)?;
-        let rows = q.with_params(&params).sql(project, &sql).await?.rows;
-        let rows: Vec<(usize, S)> = rows
-            .iter()
-            .filter_map(|r| Some((text(r, "part")?.parse().ok()?, row(r)?)))
-            .collect();
+        let all = stat_rows(q, project, &slots, name, &named, &sql, &row).await?;
         for (i, a) in these {
+            let got = if all.cut {
+                let own = [a.slot.late()];
+                let alone = stat_rows(q, project, &own, name, &[], &sql, &row).await?;
+                if alone.cut {
+                    Got {
+                        unread: true,
+                        ..Got::default()
+                    }
+                } else {
+                    pick(a, &alone.parts, &alone.rows)
+                }
+            } else {
+                pick(a, &all.parts, &all.rows)
+            };
             if let Some(g) = out.get_mut(i) {
-                *g = pick(a, &parts, &rows);
+                *g = got;
             }
         }
     }

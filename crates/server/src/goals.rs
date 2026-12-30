@@ -7,15 +7,20 @@ use axum::Json;
 use axum::extract::{Form, Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Redirect, Response};
-use openlens_engine::commands::goals::{self as cmd, NewGoal, NewGuardrail};
+use maud::Markup;
+use openlens_engine::commands::goals::{self as cmd, NewGoal};
 use openlens_engine::commands::{Caller, Command, Error, Host};
 use openlens_engine::goals::Goal;
+use openlens_ui::{FormErrors, GoalForm, RowActions};
 use serde::Deserialize;
 use serde_json::json;
 
 use crate::AppState;
 use crate::auth;
 use crate::web::html_page;
+
+mod form;
+pub(crate) use form::{change, create};
 
 /// Hourly (#272): the engine's pass over the goals and objectives
 /// ([`cmd::hourly`]). Breached guardrails become incidents, and close when
@@ -36,14 +41,30 @@ pub(crate) async fn hourly(state: &AppState, p: &openlens_meta::Project) {
     }
 }
 
-/// `GET /p/{id}/goals` (`?confirm=remove&item=<id>`: the dialog that
-/// removes that goal or objective, #681).
+/// What the address of the Goals page asks for.
+#[derive(Deserialize)]
+pub(crate) struct PageQuery {
+    /// `?confirm=remove&item=<id>`: the dialog that removes that goal or
+    /// objective (#681).
+    #[serde(default)]
+    confirm: Option<String>,
+    #[serde(default)]
+    item: Option<String>,
+    /// `?set=<kpi>`: the dialog that sets a goal, on that measure (#1338).
+    #[serde(default)]
+    set: Option<String>,
+    /// `?change=<goal>`: the one that changes that goal.
+    #[serde(default)]
+    change: Option<String>,
+}
+
+/// `GET /p/{id}/goals`.
 pub(crate) async fn page(
     crate::access::Signed(v): crate::access::Signed,
     State(state): State<AppState>,
     headers: HeaderMap,
     Path(id): Path<String>,
-    Query(q): Query<crate::explore::ConfirmQuery>,
+    Query(q): Query<PageQuery>,
 ) -> Response {
     let Some(p) = state.project(&id).await else {
         return html_page(
@@ -55,118 +76,45 @@ pub(crate) async fn page(
     let input = cmd::ProjectInput {
         project: p.id.clone(),
     };
-    match cmd::List::run(&state, &caller, input).await {
-        Ok(ev) => {
-            let info = openlens_ui::ProjectInfo {
-                id: &p.id,
-                name: &p.name,
-                key: &p.api_key,
-            };
-            let default_deadline = (chrono::Utc::now() + chrono::Duration::days(90))
-                .format("%Y-%m-%d")
-                .to_string();
-            let pending = q.pending();
-            html_page(
-                StatusCode::OK,
-                openlens_ui::goals(
-                    &info,
-                    &ev.rows,
-                    &ev.choices,
-                    &ev.objectives,
-                    &ev.unavailable,
-                    &default_deadline,
-                    openlens_ui::RowActions {
-                        me: Some((v.id.as_str(), v.admin)),
-                        pending: pending.as_ref(),
-                    },
-                ),
-            )
-        }
+    let ev = match cmd::List::run(&state, &caller, input).await {
+        Ok(ev) => ev,
         Err(e) => {
             let page = (StatusCode::BAD_REQUEST, "Can't show that");
-            crate::documents::failed_page(&state, &p.id, page, &e)
+            return crate::documents::failed_page(&state, &p.id, page, &e);
         }
-    }
+    };
+    let pending = openlens_ui::Pending::parse(q.confirm.as_deref(), q.item.as_deref());
+    let form = (q.set.is_some() || q.change.is_some()).then(|| GoalForm {
+        kpi: q.set.filter(|k| !k.is_empty()),
+        change: q.change,
+        ..GoalForm::default()
+    });
+    let reader = RowActions {
+        me: Some((v.id.as_str(), v.admin)),
+        pending: pending.as_ref(),
+    };
+    html_page(StatusCode::OK, shown(&p, &ev, form.as_ref(), reader))
 }
 
-#[derive(Deserialize)]
-pub(crate) struct NewGoalForm {
-    kpi: String,
-    /// In display units: a percentage for shares.
-    target: f64,
-    #[serde(default)]
-    deadline: String,
-    /// Or a number of releases (#272).
-    #[serde(default)]
-    releases: String,
-    #[serde(default)]
-    owner: String,
-    /// Guardrails (#272): KPI keys, and limits in display units (empty:
-    /// 5% worse than now).
-    #[serde(default)]
-    guard1: String,
-    #[serde(default)]
-    guard1_limit: String,
-    #[serde(default)]
-    guard2: String,
-    #[serde(default)]
-    guard2_limit: String,
+/// The Goals page, with the dialog of `form` open.
+fn shown(
+    p: &openlens_meta::Project,
+    ev: &cmd::Evaluated,
+    form: Option<&GoalForm>,
+    reader: RowActions<'_>,
+) -> Markup {
+    let info = openlens_ui::ProjectInfo {
+        id: &p.id,
+        name: &p.name,
+        key: &p.api_key,
+    };
+    let deadline = (chrono::Utc::now() + chrono::Duration::days(90))
+        .format("%Y-%m-%d")
+        .to_string();
+    openlens_ui::goals(&info, ev, &deadline, form, reader)
 }
 
-/// `POST /p/{id}/goals` (admins): `goals.set`, with the form's
-/// percentages turned into shares first.
-pub(crate) async fn create(
-    _: crate::access::ProjectWrite,
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Path(id): Path<String>,
-    Form(f): Form<NewGoalForm>,
-) -> Response {
-    let oops = |m: &str| {
-        html_page(
-            StatusCode::BAD_REQUEST,
-            openlens_ui::message("Can't set that goal", m),
-        )
-    };
-    let Some(p) = state.project(&id).await else {
-        return oops("No such project.");
-    };
-    let tz = auth::tz_for(&state, &headers);
-    let Ok(ev) = cmd::evaluate(&state, &p, &tz).await else {
-        return oops("The board is unavailable.");
-    };
-    let share_of = |k: &str| {
-        ev.choices
-            .iter()
-            .find(|c| c.kpi == k)
-            .is_some_and(|c| c.share)
-    };
-    let raw = |k: &str, v: f64| if share_of(k) { v / 100.0 } else { v };
-    let guard = |k: &str, l: &str| NewGuardrail {
-        kpi: k.to_owned(),
-        limit: l.trim().parse::<f64>().ok().map(|v| raw(k, v)),
-    };
-    let input = NewGoal {
-        target: raw(&f.kpi, f.target),
-        kpi: f.kpi.clone(),
-        deadline: Some(f.deadline.clone()),
-        releases: f.releases.trim().parse().ok(),
-        owner: f.owner.clone(),
-        guardrails: vec![
-            guard(&f.guard1, &f.guard1_limit),
-            guard(&f.guard2, &f.guard2_limit),
-        ],
-    };
-    match cmd::set_evaluated(&state.meta, &p.id, &ev, input) {
-        Ok(_) => {
-            crate::privacy::audit(&state, &headers, Some(&p.id), "goal.set", "");
-            Redirect::to(&format!("/p/{}/goals", p.id)).into_response()
-        }
-        Err(e) => oops(&e.to_string()),
-    }
-}
-
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 pub(crate) struct NewObjective {
     title: String,
     #[serde(default)]
@@ -178,6 +126,29 @@ pub(crate) struct NewObjective {
     end: String,
 }
 
+impl NewObjective {
+    /// The refusal `e` on the field it is about, as far as its words say it,
+    /// with what was typed.
+    fn refused(&self, e: &Error) -> FormErrors {
+        let said = e.to_string();
+        let id = if said.starts_with("Say what the objective") {
+            "objective-title"
+        } else if said.starts_with("Pick one to three") {
+            "objective-goal1"
+        } else if said.starts_with("The period ends") {
+            "objective-end"
+        } else {
+            ""
+        };
+        FormErrors::field(id, &said)
+            .keep("objective-title", &self.title)
+            .keep("objective-goal1", &self.goal1)
+            .keep("objective-goal2", &self.goal2)
+            .keep("objective-goal3", &self.goal3)
+            .keep("objective-end", &self.end)
+    }
+}
+
 /// `POST /p/{id}/objectives` (admins, #272): `goals.set_objective`.
 pub(crate) async fn create_objective(
     _: crate::access::ProjectWrite,
@@ -186,6 +157,7 @@ pub(crate) async fn create_objective(
     Path(id): Path<String>,
     Form(f): Form<NewObjective>,
 ) -> Response {
+    let typed = f.clone();
     let input = cmd::SetObjectiveInput {
         project: id,
         title: f.title,
@@ -194,19 +166,30 @@ pub(crate) async fn create_objective(
     };
     let project = input.project.clone();
     match cmd::SetObjective::run(&state, &Caller::default(), input).await {
-        Ok(_) => {
-            crate::privacy::audit(&state, &headers, Some(&project), "objective.set", "");
+        Ok(o) => {
+            let said = crate::audit_log::objective(&o);
+            crate::privacy::audit(&state, &headers, Some(&project), "objective.set", &said);
             Redirect::to(&format!("/p/{project}/goals")).into_response()
         }
         Err(e) => {
+            let form = GoalForm {
+                objective: true,
+                errors: typed.refused(&e),
+                ..GoalForm::default()
+            };
+            let status = match e {
+                Error::Invalid(_) | Error::NotFound => StatusCode::BAD_REQUEST,
+                _ => StatusCode::SERVICE_UNAVAILABLE,
+            };
             let m = match e {
                 Error::NotFound => "No such project.".to_owned(),
                 e => e.to_string(),
             };
-            html_page(
-                StatusCode::BAD_REQUEST,
-                openlens_ui::message("Can't set that objective", &m),
-            )
+            form::refused(&state, &headers, &project, (status, &form))
+                .await
+                .unwrap_or_else(|| {
+                    html_page(status, openlens_ui::message("Can't set that objective", &m))
+                })
         }
     }
 }
@@ -316,9 +299,8 @@ pub(crate) async fn api_set(
     Path(id): Path<String>,
     Json(g): Json<NewGoal>,
 ) -> Response {
-    let bad = |s: StatusCode, m: &str| crate::apierr::json(s, m);
     if !auth::has_bearer(&state, &headers) {
-        return bad(StatusCode::UNAUTHORIZED, "admin bearer token required");
+        return crate::apierr::json(StatusCode::UNAUTHORIZED, "admin bearer token required");
     }
     let input = cmd::SetGoalInput {
         project: id.clone(),
@@ -326,12 +308,46 @@ pub(crate) async fn api_set(
     };
     match cmd::Set::run(&state, &Caller::default(), input).await {
         Ok(goal) => {
-            crate::privacy::audit(&state, &headers, Some(&id), "goal.set", "api");
+            let said = crate::audit_log::goal(&goal);
+            crate::privacy::audit(&state, &headers, Some(&id), "goal.set", &said);
             Json(json!({ "stored": true, "goal": goal })).into_response()
         }
-        Err(Error::NotFound) => bad(StatusCode::NOT_FOUND, "unknown project"),
-        Err(e @ Error::Unavailable(_)) => bad(StatusCode::BAD_REQUEST, &e.to_string()),
-        Err(e @ Error::Invalid(_)) => bad(StatusCode::UNPROCESSABLE_ENTITY, &e.to_string()),
-        Err(e @ Error::Storage(_)) => bad(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()),
+        Err(e) => refused(&e),
+    }
+}
+
+/// Why a goal was not stored, as the API says it.
+fn refused(e: &Error) -> Response {
+    let status = match e {
+        Error::NotFound => return crate::apierr::json(StatusCode::NOT_FOUND, "unknown project"),
+        Error::Unavailable(_) => StatusCode::BAD_REQUEST,
+        Error::Invalid(_) => StatusCode::UNPROCESSABLE_ENTITY,
+        Error::Storage(_) => StatusCode::INTERNAL_SERVER_ERROR,
+    };
+    crate::apierr::json(status, e)
+}
+
+/// `PATCH /api/projects/{id}/goals/{goal}` (bearer, D-380): `goals.change`,
+/// with the fields given; the others keep their value.
+pub(crate) async fn api_change(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path((id, goal)): Path<(String, String)>,
+    Json(change): Json<cmd::GoalChange>,
+) -> Response {
+    if !auth::has_bearer(&state, &headers) {
+        return crate::apierr::json(StatusCode::UNAUTHORIZED, "admin bearer token required");
+    }
+    let input = cmd::ChangeGoalInput {
+        project: id.clone(),
+        goal,
+        change,
+    };
+    match cmd::ChangeGoal::run(&state, &Caller::default(), input).await {
+        Ok(c) => {
+            crate::privacy::audit(&state, &headers, Some(&id), "goal.change", &c.said);
+            Json(json!({ "stored": true, "goal": c.goal })).into_response()
+        }
+        Err(e) => refused(&e),
     }
 }

@@ -690,7 +690,9 @@ pub(super) async fn surfaces(host: &Mixed) -> Surfaces {
     let matrix = openlens_engine::role_matrix(q, "p", m, Some(1), &f)
         .await
         .unwrap();
-    let digest = openlens_engine::digest(q, "p", Some((m, 1))).await.unwrap();
+    let digest = openlens_engine::digest(q, "p", Some((m, 1)), &openlens_engine::Week::default())
+        .await
+        .unwrap();
     let audience = openlens_engine::audience(q, "p", Some(m), &f)
         .await
         .unwrap();
@@ -751,7 +753,7 @@ pub(super) async fn surfaces(host: &Mixed) -> Surfaces {
             ("board, weekly", b.users.wau),
             ("board, role", member(&b.roles)),
             ("board, release", b.detail.releases[0].users),
-            ("board, flag", b.flag_cohorts[0].with.users),
+            ("board, flag", b.aside.flag_cohorts[0].with.users),
             ("filter bar, role", member(&bar.roles)),
             ("who uses what", member(&matrix.roles)),
             ("digest", digest.users.now),
@@ -794,7 +796,7 @@ pub(super) async fn surfaces(host: &Mixed) -> Surfaces {
             ("feature page, release", ctx.releases[0].success_users),
         ],
         everyone: vec![
-            ("board", b.users.mau + b.users.anonymous),
+            ("board", b.users.all_visitors()),
             ("digest", digest.visitors.now),
             ("audience", audience.all_visitors),
             ("live", live.all_visitors_30m),
@@ -889,4 +891,22 @@ async fn a_visitor_identified_after_a_day_was_rolled_up_is_a_user_on_it() {
     }
     assert_eq!(seen[0], ((2, 2, 1), (2, 3)), "from the events");
     assert_eq!(seen[1], seen[0], "from the rollups");
+}
+
+/// *Uses (7 d)* on the Features page is the last 7 times 24 hours, as on the
+/// board: not what came earlier on the first of these days (#1277).
+#[tokio::test]
+async fn the_uses_of_the_map_page_are_those_of_seven_whole_days() {
+    let week = 7 * 24 * 60;
+    let mut evs = Vec::new();
+    for (who, mins) in [("late", week + 1), ("early", week - 5), ("now", 5)] {
+        let s = format!("s-{who}");
+        evs.push(ev(who, "$identify", &s, mins, "/", "{}"));
+        evs.push(ev(who, "$click", &s, mins, "/search", "{}"));
+        evs.push(ev(who, "search_done", &s, mins, "/search", "{}"));
+    }
+    let (_dir, q) = super::lifecycle::store(&evs);
+    let live = openlens_engine::reads::map_live(&q, "p", Some(&map())).await;
+    assert_eq!(live.uses, [("search".to_owned(), 4, 2)]);
+    assert_eq!(live.success_hits, [("search_done".to_owned(), 2)]);
 }

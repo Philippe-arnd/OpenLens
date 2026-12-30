@@ -53,7 +53,7 @@ async fn api_list(
     }
 }
 
-/// The section of the Next actions page.
+/// The section of the Alert rules page.
 pub(crate) fn view(
     state: &AppState,
     headers: &HeaderMap,
@@ -104,7 +104,7 @@ fn done(
             let detail = format!("order {}: {}", o.id, o.words);
             crate::privacy::audit(state, headers, Some(project), action, &detail);
             Redirect::to(&format!(
-                "/p/{}/actions#orders",
+                "/p/{}/rules#orders",
                 openlens_ui::url_enc(project)
             ))
             .into_response()

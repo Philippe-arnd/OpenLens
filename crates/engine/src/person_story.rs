@@ -215,7 +215,7 @@ pub struct Facts {
 }
 
 /// The display name of feature `key`.
-fn feature_name(map: Option<&FeatureMap>, key: &str) -> String {
+pub(crate) fn feature_name(map: Option<&FeatureMap>, key: &str) -> String {
     map.and_then(|m| m.features.iter().find(|f| f.key == key))
         .map_or_else(|| key.to_owned(), |f| f.name.clone())
 }
@@ -389,7 +389,7 @@ fn hit(kind: Kind) -> &'static str {
         Kind::FailedRequest => "a failed request",
         Kind::SearchNoResult => "a search with no result",
         Kind::Help => "a need for help",
-        _ => "a friction",
+        _ => "a struggle",
     }
 }
 

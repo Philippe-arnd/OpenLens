@@ -7,7 +7,8 @@
 //! #1145, D-210): numbers, their samples and their intervals
 //! ([`crate::verdict`]), and no verdict. `releases.list` carries the newest
 //! release's comparison, and each release's open finding (#1144): what the
-//! owner or their agent concluded.
+//! owner or their agent concluded. It also counts what is clearly better and
+//! worse on each of the newest releases ([`crate::release_changes`]).
 //!
 //! Both carry the release notes the git host gave (#574, D-093):
 //! `releases.list` those of the newest releases recorded with a range,
@@ -23,6 +24,7 @@ use super::{Access, Caller, Command, Error, Host};
 use crate::Long;
 use crate::board_verdict::LatestRelease;
 use crate::findings::{self, Finding, Kind};
+use crate::release_changes;
 use crate::releases::{self, Releases};
 use crate::verdict::Report;
 use crate::verdict_read::{self, Against, MAX_BASELINE_DAYS, Scope};
@@ -105,18 +107,95 @@ pub(crate) async fn names<H: Host>(
         .collect())
 }
 
-/// `release` of `environment` in `r` compared with `against`; without one,
-/// the newest release with the days before it, as the board reads it
-/// (kept a few minutes, #748).
+/// Releases on the timeline at most, the newest ones: anyone can send a
+/// release name with the public key.
+const MAX_SHIPPED: usize = 100;
+
+/// What the timeline shows of the releases of production.
+#[derive(Debug, Clone, Default)]
+pub struct Shipped {
+    /// Each with the time it was first seen (`YYYY-MM-DD HH:MM`), newest
+    /// first.
+    pub releases: Vec<(String, String)>,
+    /// Those that were rolled back, with the day.
+    pub rollbacks: Vec<releases::Rollback>,
+    /// How many measures are clearly better, and clearly worse, in those
+    /// whose counts are kept (#1367).
+    pub changes: HashMap<String, (usize, usize)>,
+}
+
+/// The releases of production over the last 90 days and their rollbacks,
+/// days in `tz` (#1380). The traffic of the releases is the one the board
+/// keeps (D-266).
+///
+/// # Errors
+/// The project is unknown, or its releases could not be read.
+pub async fn shipped<H: Host>(host: &H, project: &str, tz: &str) -> Result<Shipped, Error> {
+    let p = host.project(project).await.ok_or(Error::NotFound)?;
+    let map = host.feature_map(&p.id).await;
+    let version = map.as_ref().map(|(_, v)| *v);
+    let f = crate::Filters::default();
+    let long = Long::of(host.query(), &p.id, &f, version).await;
+    let traffic = long.releases(releases::PRODUCTION, tz);
+    let traffic = traffic.await.map_err(engine_err)?;
+    let since = chrono::Utc::now().timestamp() - (releases::WINDOW_DAYS + 1) * 86_400;
+    let deploys = host
+        .meta()
+        .deploys(&p.id, since)
+        .map_err(|e| Error::Unavailable(e.to_string()))?;
+    let mut r = traffic.releases(&[], &deploys);
+    let rollbacks = releases::rollbacks(&r, releases::PRODUCTION);
+    // The counts that are kept, and the others behind the pages. They are
+    // only a detail here: without them, the releases still come.
+    let touched = HashMap::new();
+    let scope = counts_scope(releases::PRODUCTION, tz, map.as_ref(), &touched);
+    let now = chrono::Utc::now();
+    if let Ok(true) = release_changes::put(host.query(), &p.id, &scope, &mut r, now).await {
+        host.compare_releases(&p.id, releases::PRODUCTION);
+    }
+    let counts = |x: &releases::Release| {
+        let c = x.changes.as_ref()?;
+        Some((x.release.clone(), (c.better?, c.worse?)))
+    };
+    let ours = r.releases.iter();
+    let changes = ours
+        .filter(|x| x.environment == releases::PRODUCTION)
+        .filter_map(counts)
+        .collect();
+    let releases = r.releases.into_iter();
+    Ok(Shipped {
+        releases: releases
+            .filter(|x| x.environment == releases::PRODUCTION && x.events > 0)
+            .take(MAX_SHIPPED)
+            .map(|x| (x.release, x.first_seen))
+            .collect(),
+        rollbacks,
+        changes,
+    })
+}
+
+/// What [`compare`] compares.
+#[derive(Clone, Copy)]
+enum Asked<'a> {
+    /// The newest release with the days before it, as the board reads it
+    /// (kept a few minutes, #748).
+    Newest,
+    /// This release with this, read now.
+    Now(&'a str, &'a Against),
+    /// The same, kept a few minutes: for a page.
+    Kept(&'a str, &'a Against),
+}
+
+/// The comparison `asked` among the releases `r` of `environment`.
 async fn compare<H: Host>(
     host: &H,
     project: &str,
     environment: &str,
     r: &Releases,
-    release: Option<(&str, &Against)>,
+    asked: Asked<'_>,
 ) -> Result<Option<Report>, Error> {
     let map = host.feature_map(project).await;
-    let goals = super::goals::stored(host.meta(), project)?;
+    let goals = super::goals::open(host.meta(), project)?;
     // Keys as the current map names them (a feature renamed since keeps
     // its place).
     let current_key = |k: String| match &map {
@@ -144,13 +223,60 @@ async fn compare<H: Host>(
     };
     let now = chrono::Utc::now();
     let q = host.query();
-    match release {
-        Some((name, against)) => {
-            verdict_read::compare_release(q, project, scope, &r.releases, name, against, now).await
+    let all = &r.releases;
+    match asked {
+        Asked::Newest => verdict_read::compare_latest(q, project, scope, all, now).await,
+        Asked::Now(name, against) => {
+            verdict_read::compare_release(q, project, scope, all, name, against, now).await
         }
-        None => verdict_read::compare_latest(q, project, scope, &r.releases, now).await,
+        Asked::Kept(name, against) => {
+            verdict_read::compare_release_kept(q, project, scope, all, name, against, now).await
+        }
     }
     .map_err(engine_err)
+}
+
+/// What the better and worse counts are read with: neither the goals nor the
+/// features a release touched change them.
+fn counts_scope<'a>(
+    environment: &'a str,
+    tz: &'a str,
+    map: Option<&'a (openlens_featuremap::FeatureMap, i64)>,
+    touched: &'a HashMap<String, Vec<String>>,
+) -> Scope<'a> {
+    Scope {
+        environment,
+        tz,
+        map: map.map(|(m, v)| (m, *v)),
+        goals: &[],
+        touched,
+    }
+}
+
+/// Compare the releases of `environment` whose better and worse counts
+/// `releases.list` lacks, and keep them (#1367): what the server runs behind
+/// the pages. Returns how many were compared.
+///
+/// # Errors
+/// The project is unknown, or a query failed.
+pub async fn compare_listed<H: Host>(
+    host: &H,
+    project: &str,
+    environment: &str,
+) -> Result<usize, Error> {
+    let input = ListInput {
+        project: project.to_owned(),
+        environment: Some(environment.to_owned()),
+    };
+    // Before anything is read: an erasure since then drops the counts.
+    let now = chrono::Utc::now();
+    let (r, p) = list(host, &Caller::default(), &input).await?;
+    let map = host.feature_map(&p.id).await;
+    let touched = HashMap::new();
+    let scope = counts_scope(environment, &r.timezone, map.as_ref(), &touched);
+    release_changes::compare(host.query(), &p.id, scope, &r, now)
+        .await
+        .map_err(engine_err)
 }
 
 /// The project's open findings on releases, each saying the newer release
@@ -179,16 +305,47 @@ impl Command for List {
     type Output = Releases;
 
     async fn run<H: Host>(host: &H, caller: &Caller, input: ListInput) -> Result<Releases, Error> {
-        let (mut r, p) = list(host, caller, &input).await?;
-        let asked = input.environment.as_deref().map(str::trim);
-        let asked = asked.filter(|e| !e.is_empty());
-        r.notes = crate::release_git::listed(host, &p.id, asked);
-        // One environment's newest release is compared: the one asked for,
-        // or production.
-        let environment = asked.unwrap_or(releases::PRODUCTION).to_owned();
-        r.armed = crate::impact::armed(host.meta(), &p.id, &environment);
-        let found = on_releases(host, &p.id, &r)?;
-        if let Some(mut newest) = compare(host, &p.id, &environment, &r, None).await? {
+        match list_with(host, caller, &input).await? {
+            (_, Some(e)) => Err(e),
+            (r, None) => Ok(r),
+        }
+    }
+}
+
+/// `releases.list` for its page (#1368): when the newest release cannot be
+/// compared, the list still comes, without that comparison.
+///
+/// # Errors
+/// The project is unknown, or its releases could not be read.
+pub async fn list_for_page<H: Host>(
+    host: &H,
+    caller: &Caller,
+    input: &ListInput,
+) -> Result<Releases, Error> {
+    Ok(list_with(host, caller, input).await?.0)
+}
+
+/// The list, and why its newest release was not compared, when it could not
+/// be.
+async fn list_with<H: Host>(
+    host: &H,
+    caller: &Caller,
+    input: &ListInput,
+) -> Result<(Releases, Option<Error>), Error> {
+    let (mut r, p) = list(host, caller, input).await?;
+    let asked = input.environment.as_deref().map(str::trim);
+    let asked = asked.filter(|e| !e.is_empty());
+    r.notes = crate::release_git::listed(host, &p.id, asked);
+    // One environment's newest release is compared: the one asked for,
+    // or production.
+    let environment = asked.unwrap_or(releases::PRODUCTION).to_owned();
+    r.armed = crate::impact::armed(host.meta(), &p.id, &environment);
+    let found = on_releases(host, &p.id, &r)?;
+    let mut failed = None;
+    match compare(host, &p.id, &environment, &r, Asked::Newest).await {
+        Ok(None) => {}
+        Err(e) => failed = Some(e),
+        Ok(Some(mut newest)) => {
             newest.finding =
                 findings::on(&found, Kind::Release, &newest.release, &environment).cloned();
             r.audience = Some(newest.audience);
@@ -212,11 +369,22 @@ impl Command for List {
                 .await,
             );
         }
-        for x in r.releases.iter_mut().filter(|x| x.events > 0) {
-            x.finding = findings::on(&found, Kind::Release, &x.release, &x.environment).cloned();
-        }
-        Ok(r)
     }
+    // The better and worse counts: those that are kept, and the others
+    // behind the pages (#1367).
+    let map = host.feature_map(&p.id).await;
+    let (tz, touched) = (r.timezone.clone(), HashMap::new());
+    let scope = counts_scope(&environment, &tz, map.as_ref(), &touched);
+    let now = chrono::Utc::now();
+    match release_changes::put(host.query(), &p.id, &scope, &mut r, now).await {
+        Ok(true) => host.compare_releases(&p.id, &environment),
+        Ok(false) => {}
+        Err(e) => failed = failed.or(Some(engine_err(e))),
+    }
+    for x in r.releases.iter_mut().filter(|x| x.events > 0) {
+        x.finding = findings::on(&found, Kind::Release, &x.release, &x.environment).cloned();
+    }
+    Ok((r, failed))
 }
 
 /// The input of `releases.report`.
@@ -298,47 +466,86 @@ impl Command for ReleaseReport {
             environment: Some(env.clone()),
         };
         let (r, p) = list(host, caller, &list_input).await?;
-        let known = |name: &str| {
-            r.releases
-                .iter()
-                .any(|x| x.release == name && x.environment == env && x.events > 0)
-        };
-        let named = match &against {
-            Against::Release(w) => Some(w.as_str()),
-            Against::Days(_) => None,
-        };
-        for name in std::iter::once(release.as_str()).chain(named) {
-            if !known(name) {
-                return Err(Error::Invalid(format!(
-                    "No release {name} with traffic in {env} over the last {} days.",
-                    releases::WINDOW_DAYS
-                )));
-            }
-        }
-        let mut report = compare(host, &p.id, &env, &r, Some((release.as_str(), &against)))
-            .await?
-            .ok_or_else(|| Error::Invalid(format!("No release {release} in {env}.")))?;
-        report.armed = crate::impact::armed(host.meta(), &p.id, &env)
-            .into_iter()
-            .find(|x| x.release == release)
-            .map(|x| x.armed);
-        let found = on_releases(host, &p.id, &r)?;
-        report.finding = findings::on(&found, Kind::Release, &release, &env).cloned();
-        report.notes = Some(crate::release_git::notes(host, &p.id, &env, &release));
-        // The app outcomes behind the features it touched (#1077, D-171).
-        let touched: Vec<String> = report
-            .notes
-            .as_ref()
-            .and_then(|n| n.touched.as_ref())
-            .map(|t| t.features.iter().map(|f| f.key.clone()).collect())
-            .unwrap_or_default();
-        if !touched.is_empty()
-            && let Some((m, _)) = host.feature_map(&p.id).await
-        {
-            report.app_outcomes = crate::outcomes::served_by(&m, &touched);
-        }
-        Ok(report)
+        report(host, &p.id, &env, &r, Asked::Now(&release, &against)).await
     }
+}
+
+/// `releases.report` for the Releases page (#1368), among the releases `r`
+/// that the page lists: `release` against `with`, or against the days before
+/// it. The numbers are kept a few minutes, as those of the newest release.
+///
+/// # Errors
+/// One of the two has no traffic in the environment, or a query failed.
+pub async fn report_for_page<H: Host>(
+    host: &H,
+    project: &str,
+    environment: &str,
+    r: &Releases,
+    release: &str,
+    with: Option<&str>,
+) -> Result<Report, Error> {
+    let input = ReportInput {
+        release: release.to_owned(),
+        with: with.map(str::to_owned),
+        ..ReportInput::default()
+    };
+    let against = input.against()?;
+    let asked = Asked::Kept(release.trim(), &against);
+    report(host, project, environment, r, asked).await
+}
+
+/// The comparison `asked`, with the finding on the release and what is
+/// recorded about it.
+async fn report<H: Host>(
+    host: &H,
+    project: &str,
+    env: &str,
+    r: &Releases,
+    asked: Asked<'_>,
+) -> Result<Report, Error> {
+    let (Asked::Now(release, against) | Asked::Kept(release, against)) = asked else {
+        return Err(Error::Invalid("Name a release.".into()));
+    };
+    let known = |name: &str| {
+        r.releases
+            .iter()
+            .any(|x| x.release == name && x.environment == env && x.events > 0)
+    };
+    let named = match against {
+        Against::Release(w) => Some(w.as_str()),
+        Against::Days(_) => None,
+    };
+    for name in std::iter::once(release).chain(named) {
+        if !known(name) {
+            return Err(Error::Invalid(format!(
+                "No release {name} with traffic in {env} over the last {} days.",
+                releases::WINDOW_DAYS
+            )));
+        }
+    }
+    let mut report = compare(host, project, env, r, asked)
+        .await?
+        .ok_or_else(|| Error::Invalid(format!("No release {release} in {env}.")))?;
+    report.armed = crate::impact::armed(host.meta(), project, env)
+        .into_iter()
+        .find(|x| x.release == release)
+        .map(|x| x.armed);
+    let found = on_releases(host, project, r)?;
+    report.finding = findings::on(&found, Kind::Release, release, env).cloned();
+    report.notes = Some(crate::release_git::notes(host, project, env, release));
+    // The app outcomes behind the features it touched (#1077, D-171).
+    let touched: Vec<String> = report
+        .notes
+        .as_ref()
+        .and_then(|n| n.touched.as_ref())
+        .map(|t| t.features.iter().map(|f| f.key.clone()).collect())
+        .unwrap_or_default();
+    if !touched.is_empty()
+        && let Some((m, _)) = host.feature_map(project).await
+    {
+        report.app_outcomes = crate::outcomes::served_by(&m, &touched);
+    }
+    Ok(report)
 }
 
 /// The open findings on the releases of `environment` with traffic, for
@@ -367,7 +574,7 @@ pub(crate) async fn concluded<H: Host>(
 }
 
 /// The newest release of `environment` with traffic compared with the days
-/// before it (#614): what the board's status strip and lead read. The
+/// before it (#614): what stands beside the finding on it. The
 /// server reads it next to the board, with the releases that `long` keeps
 /// (D-266), and caches it with it; its finding is put on when the board is
 /// served ([`attach_finding`]). A failure is said, not hidden.
@@ -384,7 +591,7 @@ pub async fn latest<H: Host>(
         let p = host.project(project).await.ok_or(Error::NotFound)?;
         // The comparison reads nothing of their builds and deploys.
         let r = long.releases(env, "UTC").await.map_err(engine_err)?;
-        compare(host, &p.id, env, &r.releases(&[], &[]), None).await
+        compare(host, &p.id, env, &r.releases(&[], &[]), Asked::Newest).await
     }
     .await;
     match compared {

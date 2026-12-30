@@ -283,8 +283,34 @@ The same test on the last commit of 0.20 (`b2559448`), one run for each size ([r
 
 - **The filtered board is barely slower than before:** the runner of the 68 M job was the slow part. The 27 queries of that board that are word for word the same in both versions took 1.39 times as long as in the run of 0.19.1, and the whole board 1.45 times.
 - **The live numbers** can still be two minutes old at 68 M: a board that takes long to compute rests four times as long (D-264).
-- **Capture at 34 M:** more than one request in twenty took over 100 ms. The same program took 4 ms at 17 M in the same hour, on another machine, so the machine is the likely cause. The test does not say yet how long the server waited for its disk.
+- **Capture at 34 M:** more than one request in twenty took over 100 ms. The same program took 4 ms at 17 M in the same hour, on another machine, so the machine is the likely cause. The test did not say then how long the server waited for its disk; it does since 0.21.
 - **The page of one feature** is measured since 0.20. Before its last fix it took 34.5 s at 17 M, and failed at 68 M.
+
+**With the work of 0.21** (#1277, D-360), before the other changes of that version, one run for each column ([34 M](https://github.com/Philippe-arnd/OpenLens/actions/runs/52632298534), [68 M](https://github.com/Philippe-arnd/OpenLens/actions/runs/52645744995), [68 M across midnight UTC](https://github.com/Philippe-arnd/OpenLens/actions/runs/52638394238)). The first line says how long the queries that are the same in both versions took, against the run of 0.20 at that size: under 1, the machine was faster.
+
+| 90 days, 1 vCPU / 1 GB | Target | 34 M | 68 M | 68 M, across midnight |
+| --- | --- | --- | --- | --- |
+| Same queries, against 0.20 | | 1.19 | 0.91 | 1.21 |
+| Board filtered on a role | ≤ 15 s | 8.8 s | 13.5 s | **18.5 s** |
+| Age of the live numbers | ≤ 60 s | p50 31 s, p95 51 s, oldest 78 s | p50 40 s, **p95 70 s**, oldest 110 s | p50 49 s, **p95 104 s**, oldest 144 s |
+| Peak memory | ≤ 900 MB | 451 MB | 503 MB | **994 MB** |
+| Releases page | ≤ 8 s | 3.6 s | 5.1 s | **16.6 s** |
+| Capture p99, board open | ≤ 50 ms | 4.2 ms | 4.2 ms | 4.1 ms |
+| Processor, board open | ≤ 50 % | 24.7 % | 25.4 % | 27.0 % |
+| Time the server waited for the disk | none | 0 % | 0 % | 0 % |
+
+- **At 68 M, one target is still missed:** the age of the live numbers, by ten seconds. The filtered board meets its own, with little to spare: a machine as slow as that of the third column would miss it.
+- **Midnight UTC costs a large app more than the rest of the day.** The server read some pages from the events again, and made the daily tables of one more day. One of them, `person_day`, took the memory of the third column.
+
+**Closing a day** had never been measured: the generator made the tables of every closed day. The test now leaves the last one to the server. At 68 M, a day of 750,000 events, on the whole of 0.21, before and after that table was counted another way ([before](https://github.com/Philippe-arnd/OpenLens/actions/runs/52654512309), [after](https://github.com/Philippe-arnd/OpenLens/actions/runs/52658796289)):
+
+| The daily tables of one day | Before | After |
+| --- | --- | --- |
+| Peak memory of the server, `person_day` | **926 MB** | 240 MB |
+| Peak memory of the server, all nine tables | **926 MB** | 277 MB |
+| Time, `person_day` | 2.5 s | 0.25 s |
+
+The second machine was about 1.3 times faster than the first, on the queries that both ran. Its disk was slow: one small write in a hundred took over 162 ms outside the server too, and one capture in a hundred over 142 ms. On the other machines the same probe reads 1.3 to 1.6 ms, and the capture about 4 ms.
 
 The same app when 90 % of the people are measured anonymously, each with an id that changes every day ([run 52600477586](https://github.com/Philippe-arnd/OpenLens/actions/runs/52600477586)):
 
@@ -364,6 +390,7 @@ The summary starts with one line, the largest size held: it meets every target o
 | Peak memory | The most resident memory of the server, from its start to the end |
 | Age of the live numbers | Each time the open board is shown, the time since the last flush its numbers include, from the server's log |
 | Processor | The cgroup's `cpu.stat` over the traffic; 100 % is the whole vCPU |
+| Disk, during the traffic | The share of the time in which the server waited for it (the cgroup's `io.pressure`), the writes of half a second or more in the server's log, and how long the machine takes to sync one write of 4 KB a second, made outside the server. No target: when the capture is slow and these are too, the machine is the cause |
 
 By hand, on any branch: `gh workflow run perf.yml --ref BRANCH -f small_server=68000000` (one size, or several separated by commas), which runs nothing of the nightly. `-f steady_minutes=2` is only for checking the test itself.
 

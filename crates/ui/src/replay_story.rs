@@ -5,11 +5,13 @@
 //! engine ([`openlens_engine::session_digest::story`]); labels, fields,
 //! pages and messages stay escaped values. No recorded text is shown.
 
-use openlens_engine::commands::replays::SessionDigest;
+use openlens_engine::commands::replays::{SameError, SessionDigest};
 use openlens_engine::session_digest::story::{self, Part, Tally};
 use openlens_engine::session_digest::{Kind, Moment};
 
 use super::*;
+use crate::list_cells::{and_list, bar_cell, names, said_cell};
+use crate::replays_page::{ENDED, HAPPENED, USED, clock};
 
 /// What the replay page shows beside the player.
 #[derive(Debug, Clone, Copy)]
@@ -63,18 +65,21 @@ fn parts(v: &[Part]) -> Markup {
     }
 }
 
-/// The tally as tags: errors, then frictions; "No friction" when both
+/// The tally as tags: errors in red, struggle in grey; in words when both
 /// are none.
 pub(crate) fn tally_tags(t: &Tally) -> Markup {
     html! {
         @if t.errors > 0 {
             span.tag.tone-bad { (t.errors) (if t.errors == 1 { " error" } else { " errors" }) }
         }
-        @if t.frictions > 0 {
-            span.tag.tone-warn { (t.frictions) (if t.frictions == 1 { " friction" } else { " frictions" }) }
-        }
-        @if t.errors == 0 && t.frictions == 0 { span.tag.tone-good { "No friction" } }
+        @if t.frictions > 0 { span.tag.tone-muted { (struggles(t.frictions)) } }
+        @if t.errors == 0 && t.frictions == 0 { span.muted { "No struggle" } }
     }
+}
+
+/// `n` struggles, in words.
+fn struggles(n: usize) -> String {
+    format!("{n} {}", if n == 1 { "struggle" } else { "struggles" })
 }
 
 /// The page's header: the person and when, then how long, where it ran
@@ -108,36 +113,38 @@ pub(crate) fn header(p: &ProjectInfo<'_>, who: &str, v: &ReplayView<'_>, session
         div.page-head.replay-head {
             div {
                 h1 { (who) @if let Some(r) = rec { ", " (when(r.started, v.tz)) } }
-                @if !facts.is_empty() { p { (facts.join(" · ")) } }
+                @if !facts.is_empty() { p { (facts.join(", ")) } }
             }
             div.actions {
-                a.btn href=(profile) { (icon("users")) (label) }
+                a.btn href=(profile) { (icon("user")) (label) }
                 (crate::page_parts::more_menu("replay-more", "More actions", html! {
                     a href={ "/p/" (p.id) "/replays?u=" (url_enc(who)) } { (icon("play")) "Only their recordings" }
+                    @if let Some(r) = rec { span.replay-size { "Size: " (compact((r.bytes / 1024) as i64)) " kB" } }
                 }))
             }
         }
     }
 }
 
-/// The icon and tone of a moment in the list.
-fn look(m: &Moment) -> (&'static str, &'static str) {
+/// The icon of a moment, one per kind, and whether it is an error that
+/// happened: the only one in red.
+fn look(m: &Moment) -> (&'static str, bool) {
     match m.kind {
-        Kind::Page => ("route", ""),
-        Kind::UTurn => ("back", "warn"),
-        Kind::Click => ("events", ""),
-        Kind::DeadClick => ("ban", "warn"),
-        Kind::Rage => ("events", "bad"),
-        Kind::Input => ("edit", ""),
-        Kind::Correction => ("edit", "warn"),
-        Kind::Idle => ("clock", ""),
-        Kind::Error => ("alert", "bad err"),
-        Kind::FailedRequest if m.interrupted => ("alert", ""),
-        Kind::FailedRequest => ("alert", "bad err"),
-        Kind::Scroll => ("down", ""),
-        Kind::End => ("logout", ""),
-        Kind::SearchNoResult => ("search", "warn"),
-        Kind::Help => ("info", "warn"),
+        Kind::Page => ("file", false),
+        Kind::UTurn => ("back", false),
+        Kind::Click => ("mouse-pointer", false),
+        Kind::DeadClick => ("ban", false),
+        Kind::Rage => ("bolt", false),
+        Kind::Input => ("edit", false),
+        Kind::Correction => ("undo", false),
+        Kind::Idle => ("clock", false),
+        Kind::Error => ("alert", true),
+        Kind::FailedRequest if m.interrupted => ("gap", false),
+        Kind::FailedRequest => ("circle-alert", true),
+        Kind::Scroll => ("arrow-down", false),
+        Kind::End => ("logout", false),
+        Kind::SearchNoResult => ("search", false),
+        Kind::Help => ("info", false),
     }
 }
 
@@ -147,7 +154,12 @@ fn look(m: &Moment) -> (&'static str, &'static str) {
 pub(crate) fn panel(base: &str, v: &ReplayView<'_>) -> Markup {
     html! {
         aside.card.story #ol-story aria-labelledby="story-h" {
-            h2 #story-h { "What happened" }
+            div.title-row {
+                h2 #story-h { "What happened" }
+                (crate::glossary::bubble("story-about", "this list", html! {
+                    "Click a moment to jump there. Built from the session's events; no recorded text is shown."
+                }))
+            }
             @match v.digest {
                 Err(why) => p.muted { "Not available for this session: " (why) },
                 Ok(d) => {
@@ -156,9 +168,9 @@ pub(crate) fn panel(base: &str, v: &ReplayView<'_>) -> Markup {
                     ol.moments {
                         @for m in &d.moments {
                             @if let Some(line) = story::line(m) {
-                                @let (ico, tone) = look(m);
+                                @let (ico, error) = look(m);
                                 li {
-                                    a.moment.(tone) href={ (base) "?t=" (m.ms) } data-t=(m.ms) {
+                                    a.moment.err[error] href={ (base) "?t=" (m.ms) } data-t=(m.ms) {
                                         span.at { (m.at) }
                                         span.ico { (icon(ico)) }
                                         span.what { (parts(&line)) }
@@ -171,7 +183,6 @@ pub(crate) fn panel(base: &str, v: &ReplayView<'_>) -> Markup {
                     @if d.truncated > 0 {
                         p.muted.small { "The first " (d.moments.len()) " moments are listed; " (d.truncated) " more are left out." }
                     }
-                    p.muted.small { "Click a moment to jump there. Built from the session's events; no recorded text is shown." }
                 }
             }
         }
@@ -198,27 +209,57 @@ pub(crate) fn same_error(p: &ProjectInfo<'_>, v: &ReplayView<'_>) -> Markup {
     if d.counts.get(&Kind::Error).copied().unwrap_or(0) == 0 {
         return html! {};
     }
+    let longest = d.same_error.iter().map(|s| s.secs).max().unwrap_or(0);
     html! {
-        section.same-error aria-labelledby="same-h" {
+        section.card.wide.same-error aria-labelledby="same-h" {
             h2 #same-h { "Other sessions with the same error" }
             @if d.same_error.is_empty() {
                 p.muted { "No other recorded session met it in the last 14 days." }
             } @else {
-                div.card.rows {
-                    @for s in &d.same_error {
-                        @let rec = v.recordings.iter().find(|r| r.session_id == s.session);
-                        a href={ "/p/" (p.id) "/replays/" (url_enc(&s.session)) } {
-                            span.grow {
-                                b { (rec.map_or("A visitor", |r| r.distinct_id.as_str())) }
-                                span.muted { " · " (rec.map_or_else(|| s.started.clone(), |r| when(r.started, v.tz))) " · " (length(s.secs)) }
-                            }
-                            @if let Some(t) = &s.tally { (tally_tags(t)) }
-                        }
-                    }
-                }
+                (names("Who", &[HAPPENED, USED, ENDED]))
+                @for s in &d.same_error { (same_line(p, v, s, longest)) }
             }
         }
     }
+}
+
+/// How such a session ended, as in the list of the sessions.
+fn ended(s: &SameError) -> Markup {
+    let left: Vec<Markup> = s
+        .reached
+        .iter()
+        .filter(|t| !t.reached)
+        .map(|t| html! { (t.feature) })
+        .collect();
+    html! {
+        @if s.reached.is_empty() { "Not known" }
+        @else if left.is_empty() { "Finished" }
+        @else { "Did not finish " (and_list(&left)) }
+    }
+}
+
+/// One of those sessions: who and when, how long, what they used and how it
+/// ended for them.
+fn same_line(p: &ProjectInfo<'_>, v: &ReplayView<'_>, s: &SameError, longest: i64) -> Markup {
+    let rec = v.recordings.iter().find(|r| r.session_id == s.session);
+    let who = rec.map_or("A visitor", |r| r.distinct_id.as_str());
+    let at = rec.map_or_else(|| s.started.clone(), |r| when(r.started, v.tz));
+    let at = match s.tally.filter(|t| t.frictions > 0) {
+        Some(t) => format!("{at}, {}", struggles(t.frictions)),
+        None => at,
+    };
+    let share = crate::draw::ratio(s.secs as f64, longest as f64);
+    crate::rows::link_line(
+        &format!("/p/{}/replays/{}", p.id, url_enc(&s.session)),
+        html! {
+            (crate::rows::line_title(who, &at))
+            (bar_cell(HAPPENED.0, &clock(s.secs), share, crate::draw::Tone::Quiet))
+            (said_cell(USED, html! {
+                @if s.features.is_empty() { span.muted { "Not known" } } @else { (s.features.join(", ")) }
+            }))
+            (said_cell(ENDED, html! { span.muted { (ended(s)) } }))
+        },
+    )
 }
 
 #[cfg(test)]
@@ -283,6 +324,11 @@ mod tests {
                 started: "2026-12-22 11:15:00".into(),
                 secs: 540,
                 tally: None,
+                features: vec!["Pay the cart".into(), "Search".into()],
+                reached: vec![openlens_engine::session_digest::around::TaskEnd {
+                    feature: "Pay the cart".into(),
+                    reached: false,
+                }],
                 replay: "/p/x/replays/s2".into(),
             }],
             moments,
@@ -315,7 +361,7 @@ mod tests {
             "a label is a value: {html}"
         );
         assert!(
-            html.contains("1 friction") && html.contains("1 error"),
+            html.contains("1 struggle") && html.contains("1 error"),
             "{html}"
         );
         let marks = markers(&v).unwrap();
@@ -332,6 +378,54 @@ mod tests {
         assert!(
             same.contains("Other sessions with the same error") && same.contains("/replays/s2")
         );
+        assert!(same.contains("Pay the cart, Search"), "{same}");
+        assert!(same.contains("Did not finish Pay the cart"), "{same}");
+    }
+
+    /// Struggle is grey with its own icon and its word; only an error that
+    /// happened has the class of an error.
+    #[test]
+    fn a_struggle_has_not_the_class_of_an_error_and_an_error_has_it() {
+        const KINDS: [Kind; 15] = [
+            Kind::Page,
+            Kind::UTurn,
+            Kind::Click,
+            Kind::DeadClick,
+            Kind::Rage,
+            Kind::Input,
+            Kind::Correction,
+            Kind::Idle,
+            Kind::Error,
+            Kind::FailedRequest,
+            Kind::Scroll,
+            Kind::End,
+            Kind::SearchNoResult,
+            Kind::Help,
+            // Interrupted, below.
+            Kind::FailedRequest,
+        ];
+        let mut icons = std::collections::BTreeSet::new();
+        for (i, kind) in KINDS.into_iter().enumerate() {
+            let mut m = moment(kind, 1_000);
+            m.interrupted = i + 1 == KINDS.len();
+            let (icon, _) = look(&m);
+            assert!(icons.insert(icon), "{kind:?} looks like another kind");
+            let mut d = digest();
+            d.moments = vec![m.clone()];
+            let v = ReplayView {
+                recordings: &[],
+                digest: Ok(&d),
+                tz: "UTC",
+            };
+            let html = panel("/p/x/replays/s1", &v).into_string();
+            let error = story::mark(&m) == Some("Error");
+            assert_eq!(html.contains("class=\"moment err\""), error, "{kind:?}");
+            assert_eq!(
+                html.contains(">Struggle<"),
+                story::is_friction(kind),
+                "{kind:?}"
+            );
+        }
     }
 
     /// A failed request alone counts as an error but matches no error

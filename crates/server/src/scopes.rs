@@ -137,7 +137,7 @@ impl Scope {
 
 /// Who sets a project's GitHub repository (D-254): the token used there is
 /// shared by every project.
-pub(crate) const REPOSITORY_BY: &str = "only an instance admin sets the GitHub repository, since every project shares the GitHub token: file `tickets.target` as an approval request (`request_approval`), or ask an admin to set it on the Tickets page";
+pub(crate) const REPOSITORY_BY: &str = "only an instance admin sets the GitHub repository, since every project shares the GitHub token: file `tickets.target` as an approval request (`request_approval`), or ask an admin to set it on the Install page of the project's settings";
 
 /// Whether `path` is a project's GitHub repository setting.
 fn is_repository(path: &str) -> bool {
@@ -197,6 +197,11 @@ pub(crate) fn required(method: &Method, path: &str) -> Scope {
         .strip_prefix("/api/projects/")
         .and_then(|rest| rest.split_once('/'))
         .is_some_and(|(_, tail)| tail == "unreadable" || tail.starts_with("unreadable/"));
+    // What a project collected, erased for good (#1412), as its deletion is.
+    let erases_data = path
+        .strip_prefix("/api/projects/")
+        .and_then(|rest| rest.split_once('/'))
+        .is_some_and(|(_, tail)| tail == "data");
     let repository = is_repository(path) && !matches!(*method, Method::GET | Method::HEAD);
     let instance_channels = (path == "/api/alert-channels"
         || path.starts_with("/api/alert-channels/"))
@@ -209,6 +214,7 @@ pub(crate) fn required(method: &Method, path: &str) -> Scope {
         || approvals
         || mood
         || documents
+        || erases_data
         || repository
         // It cannot be undone: an admin's, or that of a token made for it
         // (D-300).
@@ -239,8 +245,16 @@ pub(crate) fn required(method: &Method, path: &str) -> Scope {
             .strip_prefix("/api/projects/")
             .and_then(|rest| rest.split_once('/'))
             .is_some_and(|(_, tail)| tail == "impact");
+    // The digest by email is the caller's own choice, a viewer's too
+    // (#1446, D-436): it changes nothing for anybody else.
+    let digest_email = matches!(*method, Method::PUT | Method::DELETE)
+        && path
+            .strip_prefix("/api/projects/")
+            .and_then(|rest| rest.split_once('/'))
+            .is_some_and(|(_, tail)| tail == "digest/email");
     let reads = matches!(*method, Method::GET | Method::HEAD)
         || impact
+        || digest_email
         || (*method == Method::POST
             && (path.ends_with("/sql") || path == "/api/feature-map/validate"))
         || board_job

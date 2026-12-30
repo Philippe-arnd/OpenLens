@@ -1,5 +1,5 @@
 //! Where the feature map's numbers read from (#483, D-054): its users,
-//! uses and successes per feature, the `requires` pairs, the roles of a
+//! uses and successes per feature, the users of one feature, the `requires` pairs, the roles of a
 //! feature and the relations between features come from the daily
 //! rollups for the closed days rolled up with the map in force, and from
 //! the events for the other days, as the board's blocks do (D-040, D-047,
@@ -22,7 +22,7 @@ use openlens_featuremap::FeatureMap;
 use openlens_query::{Daily, QueryEngine};
 
 use crate::keylist::{among, recoded};
-use crate::population::per_day;
+use crate::population::{FOLLOWED, per_day};
 use crate::relations::{Counts, MAX_PAIRS, MAX_PER_SESSION, Pair, Relation};
 use crate::unavailable::Table;
 use crate::whole::MAX_KEYS;
@@ -156,7 +156,9 @@ impl MapDays {
     /// users of a feature and of one it `requires` (`both`), and the users
     /// per area (`areas`). Every count is made in SQL: the rows follow the
     /// map, not the people (#1184). With anonymous users a person counts
-    /// once a day: `daily` turns that into the average that is shown.
+    /// once a day: `daily` turns that into the average that is shown. `both`
+    /// is then about the people measured in detail, once each over the 30
+    /// days, and `followed` gives how many of them used each feature (D-340).
     pub(crate) async fn usage(
         &self,
         q: &QueryEngine,
@@ -167,6 +169,13 @@ impl MapDays {
     ) -> Result<()> {
         u.daily = self.daily;
         let people = self.people(m, f)?;
+        // Two features of one person: of somebody anonymous, they are known on
+        // the same day only.
+        let (person, known) = if self.daily.on() {
+            ("distinct_id", FOLLOWED)
+        } else {
+            ("who", USER)
+        };
         let by_feature = format!(
             "SELECT feature, cur, sum(events) AS n, \
              count(DISTINCT CASE WHEN {USER} THEN who END) AS u \
@@ -186,8 +195,8 @@ impl MapDays {
         );
         let both = |pairs: String| {
             format!(
-                "WITH p AS (SELECT DISTINCT who, feature FROM {people} \
-                 WHERE cur AND {USER} AND feature IS NOT NULL) \
+                "WITH p AS (SELECT DISTINCT {person} AS who, feature FROM {people} \
+                 WHERE cur AND {known} AND feature IS NOT NULL) \
                  SELECT e.f, e.r, count(*) AS n FROM (VALUES {pairs}) AS e(f, r) \
                  JOIN p a ON a.feature = e.f \
                  JOIN p b ON b.feature = e.r AND b.who = a.who \
@@ -195,6 +204,14 @@ impl MapDays {
             )
         };
         let both: Vec<String> = rungs(m)?.into_iter().map(both).collect();
+        // Apart from `by_feature`: a query that counts two kinds of people
+        // holds every one of them in memory, where one kind is grouped first.
+        let followed = (self.daily.on() && !both.is_empty()).then(|| {
+            format!(
+                "SELECT feature, count(DISTINCT distinct_id) AS n FROM {people} \
+                 WHERE cur AND {FOLLOWED} AND feature IS NOT NULL GROUP BY feature"
+            )
+        });
         let areas = areas_sql(m, &people)?;
         // A query left out (no feature to ask about) has no rows.
         let run = |sql: Option<String>| async move {
@@ -203,11 +220,12 @@ impl MapDays {
                 None => Ok(Vec::new()),
             }
         };
-        let (a, b, c, d) = futures::join!(
+        let (a, b, c, d, e) = futures::join!(
             run(Some(by_feature)),
             run(any_success.then_some(success)),
             futures::future::try_join_all(both.into_iter().map(|sql| run(Some(sql)))),
             run(areas),
+            run(followed),
         );
         let cur = |r: &serde_json::Map<String, serde_json::Value>| {
             r.get("cur")
@@ -233,7 +251,32 @@ impl MapDays {
                 u.areas.insert(k, int(r, "n"));
             }
         }
+        for r in &e? {
+            if let Some(k) = text(r, "feature") {
+                u.followed.insert(k, int(r, "n"));
+            }
+        }
         Ok(())
+    }
+
+    /// The users of the feature `key` over the last 30 days, as
+    /// [`MapDays::usage`] counts them for every feature: with anonymous users,
+    /// each once a day.
+    pub(crate) async fn users_of(
+        &self,
+        q: &QueryEngine,
+        project: &str,
+        m: &FeatureMap,
+        f: &Filters,
+        key: &str,
+    ) -> Result<i64> {
+        let sql = format!(
+            "SELECT count(DISTINCT who) AS n FROM {people} WHERE cur AND {USER} AND feature = {key}",
+            people = self.people(m, f)?,
+            key = lit(key)?,
+        );
+        let rows = q.sql(project, &sql).await?.rows;
+        Ok(rows.first().map_or(0, |r| int(r, "n")))
     }
 
     /// Users and users who succeeded (when `success`: it declares a

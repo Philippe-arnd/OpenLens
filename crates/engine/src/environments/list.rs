@@ -20,6 +20,11 @@ pub struct HostRow {
     pub host: String,
     /// Events in the window.
     pub events: i64,
+    /// First event in the window (UTC).
+    pub first_seen: String,
+    /// It already sent events on the first day of the window, so it is at
+    /// least that old: since when is not known.
+    pub since_before: bool,
     /// Last event (UTC).
     pub last_seen: String,
     /// The rule that applies to this host now, if any.
@@ -59,6 +64,7 @@ pub async fn environments(q: &QueryEngine, project: &str, rules: &Rules) -> Resu
         .to_string();
     let sql = format!(
         "SELECT environment, COALESCE({HOST_SQL}, '') AS host, COUNT(*) AS events, \
+         CAST(MIN(timestamp) AS VARCHAR) AS first_seen, \
          CAST(MAX(timestamp) AS VARCHAR) AS last_seen FROM events \
          WHERE date >= '{since}' GROUP BY 1, 2 ORDER BY events DESC LIMIT {MAX_HOSTS}"
     );
@@ -68,7 +74,10 @@ pub async fn environments(q: &QueryEngine, project: &str, rules: &Rules) -> Resu
         .iter()
         .map(|row| {
             let host = text(row, "host").unwrap_or_default();
+            let first_seen = text(row, "first_seen").unwrap_or_default();
             HostRow {
+                since_before: first_seen.starts_with(&since),
+                first_seen,
                 environment: text(row, "environment").unwrap_or_default(),
                 rule: rules.lookup(&host).map(str::to_owned),
                 events: int(row, "events"),

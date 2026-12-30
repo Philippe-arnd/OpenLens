@@ -40,7 +40,7 @@ async fn dashboard_requires_a_session_and_pages_are_locked_down() {
         .unwrap();
     let html = String::from_utf8_lossy(&body);
     assert!(
-        html.contains("warming up"),
+        html.contains("Waiting for the first events"),
         "empty project shows the onboarding state"
     );
     assert!(html.contains(&h.key), "and the capture key to wire the app");

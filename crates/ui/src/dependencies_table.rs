@@ -4,24 +4,10 @@
 //! reads back a path or a query. Without client stats, how to send them.
 
 use openlens_engine::commands::dependencies::{Dependencies, Dependency};
-use openlens_engine::commands::routes::Routes;
 
 use super::*;
 use crate::routes_page::{ms, with_before};
 use crate::tables::Col;
-
-/// What the Errors page shows of the backend besides its error groups:
-/// the routes' line and the outgoing dependencies, each absent when it
-/// could not be read.
-#[derive(Clone, Copy, Default)]
-pub struct ErrorsBackend<'a> {
-    /// `routes.list`.
-    pub routes: Option<&'a Routes>,
-    /// `dependencies.list`.
-    pub dependencies: Option<&'a Dependencies>,
-    /// The browser's failed requests, the interrupted ones apart (#971).
-    pub failed: Option<&'a openlens_engine::FailedRequests>,
-}
 
 fn row(x: &Dependency, previous: Option<&str>) -> Markup {
     let c = x.change.as_ref();

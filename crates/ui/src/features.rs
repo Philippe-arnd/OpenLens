@@ -37,6 +37,9 @@ pub struct MapView<'a> {
     pub draft: Option<&'a str>,
     /// A notice to show.
     pub notice: Option<&'a str>,
+    /// The board of Home, for the most done tasks and what nobody used
+    /// (#1317); none when checking a draft.
+    pub home: Option<&'a crate::FromHome<Board>>,
 }
 
 /// The map's app outcomes (#1077, D-171): each with its measure and the
@@ -274,7 +277,10 @@ pub(crate) fn map_health(pid: &str, h: &openlens_engine::MapHealth) -> Markup {
                         th scope="row" { code { (r.from) } }
                         td { code { (r.to) } }
                         td.num { (compact(r.from_users)) }
-                        td.num { strong { (ranged(r.reached_rate.unwrap_or(0.0), r.reached_rate_range)) } }
+                        td.num { @match r.reached_rate {
+                            Some(rate) => { strong { (ranged(rate, r.reached_rate_range)) } }
+                            None => { span.muted { "—" } }
+                        }  }
                         td.num { (compact(r.skipped)) }
                     }
                 } },
@@ -475,7 +481,7 @@ pub fn feature_map(v: &MapView<'_>) -> Markup {
                     p.muted {
                         @match (v.draft.is_some(), v.version, v.latest) {
                             (true, _, _) => "Checking an edit, not saved yet.",
-                            (_, Some(n), Some(l)) if n != l => { "Version " (n) " (latest is " a href={ "/p/" (p.id) "/features" } { (l) } ")." },
+                            (_, Some(n), Some(l)) if n != l => { "Version " (n) " (latest is " a href={ "/p/" (p.id) "/map" } { (l) } ")." },
                             (_, Some(n), _) => { "Version " (n) ", used by every board." },
                             _ => "None yet: agents push it with openlens-cli features push, or write it below.",
                         }
@@ -500,7 +506,7 @@ pub fn feature_map(v: &MapView<'_>) -> Markup {
                 section.card.wide {
                     h2.sun { (icon("gap")) "Roles sent that no role matches" }
                     p { @for (i, r) in v.live.unmapped_roles.iter().enumerate() { @if i > 0 { ", " } code { (r) } } }
-                    p.muted.small { "Add them to a role's " code { "match" } " list, or they count apart on the board." }
+                    p.muted.small { "Add them to a role's " code { "match" } " list, or their people count apart." }
                 }
             }
             @if !v.live.unmapped_plans.is_empty() {
@@ -540,6 +546,9 @@ pub fn feature_map(v: &MapView<'_>) -> Markup {
                     },
                 ))
             }
+            @if let Some(h) = v.home.filter(|_| v.map.is_some()) {
+                (crate::board::moved::features(p.id, &Filters::default(), h))
+            }
             @if let Some(g) = v.map.and_then(openlens_engine::outcomes::grouped) { (app_outcomes(p.id, v.map, &g)) }
             @if let (Some(m), Some(x)) = (v.map, v.roles) { (role_matrix(p.id, m, x)) }
             @if let Some(h) = v.health { (map_health(p.id, h)) }
@@ -558,7 +567,7 @@ pub fn feature_map(v: &MapView<'_>) -> Markup {
             @if v.admin {
                 section.card.wide {
                     h2.mint { (icon("code")) "Edit" }
-                    form.sqlbox method="post" action={ "/p/" (p.id) "/features" } {
+                    form.sqlbox method="post" action={ "/p/" (p.id) "/map" } {
                         label for="map-yaml" { "openlens.features.yaml" }
                         textarea #map-yaml name="yaml" rows="18" spellcheck="false" { (v.yaml) }
                         label for="map-message" { "Why (kept with the version)" }
@@ -575,7 +584,7 @@ pub fn feature_map(v: &MapView<'_>) -> Markup {
                 section.card.wide {
                     h2 { (icon("clock")) "History" }
                     ul.plain-list.small { @for h in v.history {
-                        li { a href={ "/p/" (p.id) "/features?v=" (h.version) } { "Version " (h.version) } " · " (h.created_at.get(..16).unwrap_or(&h.created_at).replace('T', " ")) " UTC · " (h.bytes) " bytes"
+                        li { a href={ "/p/" (p.id) "/map?v=" (h.version) } { "Version " (h.version) } " · " (h.created_at.get(..16).unwrap_or(&h.created_at).replace('T', " ")) " UTC · " (h.bytes) " bytes"
                             @if let Some(a) = &h.author { " · " (a) }
                             @if Some(h.version) == v.latest { " · " span.status.good { "current" } }
                             @if let Some(m) = &h.message { br; span.muted { (m) } } }

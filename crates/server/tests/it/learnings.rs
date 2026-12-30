@@ -1,4 +1,4 @@
-//! Product memory (#1092, D-235) over MCP, the API and the Tickets page.
+//! Product memory (#1092, D-235) over MCP, the API and the dashboard.
 
 use openlens_meta::findings::{FindingSubject, FindingVersion};
 use openlens_meta::product_memory::PredictionRow;
@@ -50,12 +50,15 @@ async fn a_ticket_shows_its_prediction_next_to_its_conclusion() {
     let h = harness();
     tried(&h);
     let admin = login_cookie(&h).await;
-    let page = body_text(get(&h, "/p/default/tickets", Some(&admin), false).await).await;
+    let page = body_text(get(&h, "/p/default/actions/t1", Some(&admin), false).await).await;
     assert!(page.contains("An agent predicted, 70% sure"), "{page}");
     assert!(page.contains("(wrong)") && page.contains("Carts stay empty."));
-    // (0.7 − 0)² over the only judged one; no person predicted.
-    assert!(page.contains("0.49") && page.contains("over 1 judged prediction"));
-    assert!(page.contains("no judged prediction yet"), "{page}");
+    // How many were right, and no score on screen; no person predicted.
+    let past = "/p/default/actions/history";
+    let past = body_text(get(&h, past, Some(&admin), false).await).await;
+    assert!(past.contains("<strong>0 were right</strong>"), "{past}");
+    assert!(past.contains("No prediction of a person is checked yet."));
+    assert!(!past.contains("0.49"), "{past}");
 
     let (_, token) = h
         .state

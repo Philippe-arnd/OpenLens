@@ -12,8 +12,9 @@
 //! - after new data, the previous result is still served for [`STALE`] while
 //!   one recomputation runs in the background, so a captured event shows on
 //!   the board within about 20 s (10 s flush + [`STALE`]). A board that
-//!   takes long to compute rests before that ([`rest_of`], D-264, D-316), is
-//!   served meanwhile ([`served_for`]), and says when it was computed once
+//!   takes long to compute rests before that ([`rest_of`], D-264, D-316),
+//!   but not for the numbers it counts for the next boards too
+//!   (`own_part`, D-360). It is served meanwhile ([`served_for`]), and says when it was computed once
 //!   that is over a minute ago ([`LIVE`]);
 //! - after an erasure, nothing computed before it is served
 //!   ([`BoardCache::forget`]);
@@ -22,8 +23,8 @@
 //!   copy of its events in memory any more (#502, D-051), so their number
 //!   is not capped; only a background rollup pass waits for them, and
 //!   they for it ([`BoardCache::exclusive`]);
-//! - a date range entirely before today keeps its period blocks past new
-//!   data, until a day it read is written ([`crate::closed_days`], #516);
+//! - a date range entirely before today, as the default 28 whole days are,
+//!   keeps its period blocks past new data, until a day it read is written ([`crate::closed_days`], #516);
 //! - a board that failed is not kept, and the failure is logged (D-071):
 //!   an intermittent failure (a query out of memory beside the others)
 //!   looked like a cache that never served the second request. Its queries
@@ -33,7 +34,7 @@
 //!   never fresh: it is computed again as one that failed ([`Attempt`]);
 //! - a board served while the last attempt at it failed says why
 //!   ([`BoardCache::refresh_failed`], D-313);
-//! - the default board page of each project (production, the last 7 days,
+//! - the default board page of each project (production, the last 28 days,
 //!   no role or release) is computed ahead in the background
 //!   ([`prewarm`], D-072): after startup, and after new data while its
 //!   boards were asked for in the last quarter of an hour, so the page is
@@ -46,15 +47,18 @@
 //!   were counted ([`openlens_engine::Long`], D-266);
 //! - how long each key took to compute last is kept ([`ready`], D-073),
 //!   so a cold board page can say how long it will wait;
-//! - what the board page does not show is computed when the whole board is
-//!   asked for ([`full`]), and kept beside its board (#1198, D-263).
+//! - what the board page does not show is read when another page
+//!   ([`aside_from_home`], #1318) or the whole board ([`full`]) is asked for,
+//!   and kept beside its board (#1198, D-263).
 
+use std::future::Future;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
-use openlens_engine::{Board, Filters};
+use openlens_engine::{Board, Filters, Window, WithAside};
 use openlens_featuremap::FeatureMap;
+use openlens_ui::FromHome;
 
 use crate::AppState;
 
@@ -67,7 +71,7 @@ pub use cache::BoardCache;
 pub(crate) use cache::RevenueResult;
 #[cfg(test)]
 use cache::{Attempt, CAPACITY, MAX_AGE, STALE, rest_of, served_for};
-use cache::{End, Entry, Key, LIVE, cost_of, fresh, servable};
+use cache::{End, Entry, Key, LIVE, cost_of, fresh, own_part, servable};
 pub(crate) use detail::{Parts, for_job, full, full_if_read};
 
 /// The cache key of a board.
@@ -80,7 +84,7 @@ fn key_of(project: &str, f: &Filters, map: Option<(&FeatureMap, i64)>) -> Key {
 }
 
 /// Compute the default board page of each project ahead (#452, D-072):
-/// production, the last 7 days (D-161), no role or release, as
+/// production, the last 28 days (D-373), no role or release, as
 /// `GET /p/{id}` asks for it. A project's board is computed once after
 /// startup, then after new data only while somebody watches its boards
 /// ([`BoardCache::ahead_in`]). It is skipped while a rollup
@@ -238,22 +242,111 @@ pub(crate) async fn board(
     f: &Filters,
     map: Option<(&FeatureMap, i64)>,
 ) -> openlens_engine::Result<Board> {
-    Ok(with_revenue(state, project, f, map).await?.0)
+    let e = cached(state, project, f, map).await?;
+    Ok(served(state, project, f, map, &e).await)
 }
 
-/// [`board`] and the revenue of the same filters (#231), from the cache
-/// when possible: the revenue query reads 30 days of properties, so
-/// running it on every board page made a cached board page as slow as a
-/// cold one (#480).
+/// [`board`] and the blocks of it that Home does not show (#1318): read now
+/// when nothing asked for them since this board was computed.
+async fn with_aside(
+    state: &AppState,
+    project: &str,
+    f: &Filters,
+    map: Option<(&FeatureMap, i64)>,
+) -> openlens_engine::Result<WithAside> {
+    let e = cached(state, project, f, map).await?;
+    let b = served(state, project, f, map, &e).await;
+    e.parts.beside(state, project, f, map, b).await
+}
+
+/// How long a page waits for the board of Home before it shows the rest.
+const SOON: Duration = Duration::from_millis(800);
+
+/// The board of Home for the environment, the role and the release of `f`,
+/// for a page that shows a block of it beside its own numbers (#1317). It is
+/// the kept one when Home has the same filters. A page does not wait for a
+/// cold one: it goes on in the background, for the next time.
+pub(crate) async fn from_home(
+    state: &AppState,
+    project: &str,
+    f: &Filters,
+    map: Option<(&FeatureMap, i64)>,
+) -> FromHome<Board> {
+    let (state, id, f, map) = owned(state, project, f, map);
+    soon(project, async move {
+        board(&state, &id, &f, map.as_ref().map(|(m, v)| (m, *v))).await
+    })
+    .await
+}
+
+/// [`from_home`], for a page that shows a block that Home does not.
+pub(crate) async fn aside_from_home(
+    state: &AppState,
+    project: &str,
+    f: &Filters,
+    map: Option<(&FeatureMap, i64)>,
+) -> FromHome<WithAside> {
+    let (state, id, f, map) = owned(state, project, f, map);
+    soon(project, async move {
+        with_aside(&state, &id, &f, map.as_ref().map(|(m, v)| (m, *v))).await
+    })
+    .await
+}
+
+/// What a read of the board of Home keeps when its page does not wait. Each
+/// role, release and environment has a board of its own: a reader who goes
+/// through them starts one after the other, so these leave a slot to the
+/// queries of the pages (D-310).
+fn owned(
+    state: &AppState,
+    project: &str,
+    f: &Filters,
+    map: Option<(&FeatureMap, i64)>,
+) -> (AppState, String, Filters, Option<(FeatureMap, i64)>) {
+    let f = Filters {
+        window: Window::DEFAULT_PAGE,
+        ..f.clone()
+    };
+    let map = map.map(|(m, v)| (m.clone(), v));
+    (state.behind_pages(), project.to_owned(), f, map)
+}
+
+/// What `read` gives within [`SOON`]; after that it goes on alone.
+async fn soon<T: Send + 'static>(
+    project: &str,
+    read: impl Future<Output = openlens_engine::Result<T>> + Send + 'static,
+) -> FromHome<T> {
+    match tokio::time::timeout(SOON, tokio::spawn(read)).await {
+        Ok(Ok(Ok(b))) => FromHome::Read(Box::new(b)),
+        Ok(Ok(Err(err))) => FromHome::Unread(openlens_engine::UnreadReason::of(&err)),
+        Ok(Err(err)) => {
+            tracing::warn!(project, %err, "board of Home not read");
+            FromHome::Unread(openlens_engine::UnreadReason::Error)
+        }
+        Err(_) => FromHome::BeingCounted,
+    }
+}
+
+/// [`with_aside`] and the revenue of the same filters (#231), for the
+/// Revenue page. The revenue comes from the cache when possible: its query
+/// reads 30 days of properties, so running it on every board page made a
+/// cached board page as slow as a cold one (#480).
 pub(crate) async fn with_revenue(
     state: &AppState,
     project: &str,
     f: &Filters,
     map: Option<(&FeatureMap, i64)>,
-) -> openlens_engine::Result<(Board, RevenueResult)> {
+) -> openlens_engine::Result<(WithAside, RevenueResult)> {
     let e = cached(state, project, f, map).await?;
     let b = served(state, project, f, map, &e).await;
+    let b = e.parts.beside(state, project, f, map, b).await?;
     Ok((b, (*e.revenue).clone()))
+}
+
+/// Whether what was counted `at` is no longer live ([`LIVE`]).
+fn old(at: &chrono::DateTime<chrono::Utc>) -> bool {
+    let age = chrono::Utc::now().signed_duration_since(*at);
+    age.to_std().is_ok_and(|age| age >= LIVE)
 }
 
 /// The kept board `e` as it is served now: when it was computed if that
@@ -269,10 +362,6 @@ async fn served(
     let mut b = (*e.board).clone();
     b.computed_at = e.behind_since(state.boards.generation(project));
     b.refresh_failed = state.boards.refresh_failed(&key_of(project, f, map));
-    let old = |at: &chrono::DateTime<chrono::Utc>| {
-        let age = chrono::Utc::now().signed_duration_since(*at);
-        age.to_std().is_ok_and(|age| age >= LIVE)
-    };
     b.long_computed_at = b.long_computed_at.filter(old);
     crate::environments::offer(state, project, &mut b, &f.environment).await;
     // The finding on the newest release (#1145), as it stands now: it may
@@ -282,6 +371,10 @@ async fn served(
     }
     // And every finding of the environment (#1148, D-212).
     b.read_findings(&state.meta, project, &f.environment, &f.tz);
+    // And how the measures stand against the goals (D-376).
+    b.read_goals(&state.meta, project);
+    // The features that the map did not hold when the period started.
+    b.read_map_changes(&state.meta, project);
     b
 }
 
@@ -335,86 +428,58 @@ async fn compute(
         query: state.query.patient(),
         ..state.clone()
     };
-    // A date range before today: its period blocks may be kept (#516).
-    let closed = f.window.closed_utc_days(&f.tz, chrono::Utc::now());
+    // Days before today: their period blocks may be kept (#516). With
+    // anonymous users the board reads the days of UTC (D-322).
+    let zone = match state.query.daily(project).await {
+        Ok(daily) if !daily.on() => f.tz.as_str(),
+        _ => "UTC",
+    };
+    let closed = f.window.closed_utc_days(zone, chrono::Utc::now());
     let kept = closed.and_then(|days| cache.inner.closed.get(&key, days));
     let since = cache.inner.closed.mark();
     let started = Instant::now();
-    // The frictions and the accounts (#1060): read with the
-    // board, so the page reads them from the cache too. They read the
-    // last 14 and 30 days from now, so only for the default board page
-    // (the rolling window, no role: neither is split by role); a range, a
-    // release or the fixed window of alerts, the digest and share links
-    // get none. Frictions come from the cached ones only: reading
-    // recordings never holds the board back (they are derived apart,
-    // below).
-    let page = matches!(f.window, openlens_engine::Window::Rolling) && f.role.is_none();
-    let frictions = async {
-        if !page {
-            return None;
-        }
-        openlens_engine::commands::frictions::board_groups(
-            state,
-            project,
-            &f.environment,
-            f.release.as_deref(),
-        )
-        .await
-    };
     let long = openlens_engine::Long::of(&state.query, project, f, map.map(|(_, v)| v)).await;
-    // The newest release compared, for the status strip and the lead (#614,
-    // #615): read with the board, so the page reads it from the cache too.
-    // The app's status too, for its last event: read on every page, it cost
-    // a cached board page a query over the day's events, as the feedback
-    // did (#791). The page reads the rest of the status again.
-    let (board, revenue, latest, frictions, accounts, status) = tokio::join!(
-        Box::pin(openlens_engine::board_reusing(
-            &state.query,
-            project,
-            f,
-            map,
-            kept.as_deref(),
-            &long,
-        )),
-        long.read(
-            "revenue",
-            openlens_engine::revenue(&state.query, project, map.map(|(m, _)| m), f),
-        ),
-        Box::pin(openlens_engine::commands::releases::latest(
-            state,
-            project,
-            &f.environment,
-            &long
-        )),
-        Box::pin(frictions),
-        Box::pin(async {
-            if !page {
-                return Ok(None);
-            }
-            let tile = openlens_engine::commands::accounts::tile(state, project, &f.environment);
-            long.read("accounts", tile).await
-        }),
-        Box::pin(openlens_engine::commands::alerts::status_now(
-            state, project
-        ))
-    );
+    // The newest release compared, beside the finding on it (#615): read with
+    // the board, so a page reads it from the cache too.
+    let blocks = async {
+        tokio::join!(
+            Box::pin(openlens_engine::board_reusing(
+                &state.query,
+                project,
+                f,
+                map,
+                kept.as_deref(),
+                &long,
+            )),
+            long.read(
+                "revenue",
+                openlens_engine::revenue(&state.query, project, map.map(|(m, _)| m), f),
+            ),
+            Box::pin(openlens_engine::commands::releases::latest(
+                state,
+                project,
+                &f.environment,
+                &long
+            )),
+        )
+    };
+    let (blocks, own) = openlens_query::timed(Box::pin(blocks)).await;
+    let (board, revenue, latest) = blocks;
     let revenue = revenue.map_err(|err| {
         tracing::warn!(project, %err, "revenue not computed");
         err.to_string()
     });
-    // Neither makes the board one that lacks a block: nothing concludes
-    // from them. Their tiles say it (D-281).
+    let paid = revenue.as_ref().ok().and_then(Option::as_ref);
+    note_first_payment(state, project, f, paid);
+    // It does not make the board one that lacks a block: nothing concludes
+    // from it. Its place says it (D-281).
     let unread_beside = openlens_engine::UnreadBeside {
         revenue: revenue.is_err(),
-        accounts: accounts.is_err(),
     };
-    let accounts = accounts.unwrap_or_else(|err| {
-        tracing::warn!(project, %err, "accounts not read");
-        None
-    });
     if kept.is_none()
         && let (Some(days), Ok(b)) = (closed, &board)
         && b.unread.is_empty()
+        && b.window.as_ref().is_some_and(|w| w.until.is_some())
     {
         let blocks = openlens_engine::PeriodBlocks::of(b);
         cache.inner.closed.put(key.clone(), days, since, blocks);
@@ -424,22 +489,21 @@ async fn compute(
     let mut board = board.inspect_err(|err| {
         tracing::warn!(project, %err, "board not computed; not cached");
         let end = End::Failed(openlens_engine::UnreadReason::of(err));
-        cache.attempted(key.clone(), started.elapsed(), end);
+        let ran = started.elapsed();
+        cache.attempted(key.clone(), (ran, ran), end);
     })?;
     if let openlens_engine::board_verdict::LatestRelease::Unavailable { reason } = &latest {
         tracing::warn!(project, %reason, "latest release not compared");
     }
-    board.latest_release = Some(latest);
-    if let Some(fr) = &frictions
-        && fr.underived > 0
+    if let Some(r) = latest.report()
+        && f.environment == openlens_engine::releases::PRODUCTION
     {
-        derive_frictions(state, project, f);
+        let name = r.release.clone();
+        state.caches.latest_release.insert(project.to_owned(), name);
     }
-    board.frictions = frictions.map(|fr| fr.groups);
-    board.accounts = accounts;
+    board.latest_release = Some(latest);
     board.unread_beside = unread_beside;
     board.long_computed_at = long.oldest();
-    board.alerts = Some(status);
     // The week's feedback per feature for the findings (#718), read only
     // when a map names features. Kept with the board, as the
     // revenue is (#480): read on every page, it made a cached board page
@@ -448,11 +512,12 @@ async fn compute(
         board.feedback_week = crate::feedback::week(state, project, f).await;
     }
     let took = started.elapsed();
+    let own = own_part(took, own, long.counted());
     let entry = Entry {
         generation,
         at: Instant::now(),
         took,
-        cost: cost_of(cache.took(&key), took),
+        cost: cost_of(cache.own(&key), own),
         board: Arc::new(board),
         revenue: Arc::new(revenue),
         parts: Parts::default(),
@@ -461,7 +526,7 @@ async fn compute(
     for u in &entry.board.unread {
         tracing::warn!(project, block = u.block.key(), err = %u.error, "board block not read");
     }
-    cache.attempted(key.clone(), took, End::with(&entry.board));
+    cache.attempted(key.clone(), (took, own), End::with(&entry.board));
     // How long a board took, computed for a page or ahead (D-072): the
     // `scale` job reads it, since the page may be served from the cache.
     tracing::info!(
@@ -474,26 +539,51 @@ async fn compute(
     Ok(entry)
 }
 
-/// Derive the recordings' frictions a board left out (#1060), in the
-/// background and once at a time per project and filters: the next board
-/// reads them from the cache.
-fn derive_frictions(state: &AppState, project: &str, f: &Filters) {
-    let (project, env) = (project.to_owned(), f.environment.clone());
-    let release = f.release.clone();
-    let work = Work::Frictions(project.clone(), env.clone(), release.clone());
+/// Keep the date of the project's first payment (#1356) when the board's
+/// revenue finds one, in production: a test payment is not one.
+fn note_first_payment(
+    state: &AppState,
+    project: &str,
+    f: &Filters,
+    revenue: Option<&openlens_engine::Revenue>,
+) {
+    let Some(at) = revenue.and_then(|r| r.first_at) else {
+        return;
+    };
+    if f.environment != openlens_engine::releases::PRODUCTION {
+        return;
+    }
+    if let Err(err) = state.meta.saw_payment(project, at) {
+        tracing::warn!(project, %err, "first payment not kept");
+    }
+}
+
+/// Compare the releases of the list that lack their better and worse counts
+/// (#1367), in the background and once at a time per project and
+/// environment: the next list has them. A rollup pass goes first, since its
+/// tables make the comparison lighter.
+pub(crate) fn compare_releases(state: &AppState, project: &str, environment: &str) {
+    let (project, environment) = (project.to_owned(), environment.to_owned());
+    let work = Work::Releases(project.clone(), environment.clone());
     let Some(busy) = Busy::with(&state.boards, work) else {
         return;
     };
     let state = state.behind_pages();
     tokio::spawn(async move {
         let _busy = busy;
-        openlens_engine::commands::frictions::derive_board(
-            &state,
-            &project,
-            &env,
-            release.as_deref(),
-        )
-        .await;
+        let _quiet = state.boards.inner.quiet.read().await;
+        let began = Instant::now();
+        let compared =
+            openlens_engine::commands::releases::compare_listed(&state, &project, &environment);
+        match compared.await {
+            Ok(releases) => tracing::info!(
+                project,
+                releases,
+                ms = u64::try_from(began.elapsed().as_millis()).unwrap_or(u64::MAX),
+                "releases compared"
+            ),
+            Err(err) => tracing::warn!(project, %err, "releases not compared"),
+        }
     });
 }
 

@@ -198,3 +198,40 @@ async fn a_prediction_is_made_once_and_before_the_change_is_closed() {
     );
     assert!(all.calibration.iter().all(|c| c.brier.is_none()));
 }
+
+/// A decision that is stored is no failure when the memory cannot keep it:
+/// the answer has the new state, and says what was not kept (#1277).
+#[tokio::test]
+async fn a_stored_decision_says_what_was_not_kept_beside_it() {
+    let (h, p, id) = shop();
+    h.meta().lose_table_for_tests("decisions").unwrap();
+    let ask = actions::AskInput {
+        project: p.id.clone(),
+        id: id.clone(),
+        note: "Which browsers?".into(),
+        seen: None,
+    };
+    let asked = actions::AskMore::run(&h, &Caller::default(), ask).await;
+    let approved = actions::Approve::run(&h, &Caller::default(), approve(&p, &id, None)).await;
+    let input = DismissInput {
+        project: p.id.clone(),
+        id: id.clone(),
+        reason: "Not now".into(),
+        seen: None,
+    };
+    let dismissed = actions::Dismiss::run(&h, &Caller::default(), input).await;
+    for (done, state) in [
+        (asked, actions::State::NeedsEvidence),
+        (approved, actions::State::Approved),
+        (dismissed, actions::State::Dismissed),
+    ] {
+        let a = done.unwrap();
+        assert_eq!(a.state, state);
+        let lost = a.unkept.unwrap();
+        assert!(lost.contains("product memory"), "{lost}");
+    }
+    // Once the memory works again, nothing is said.
+    h.meta().find_table_for_tests("decisions").unwrap();
+    let again = actions::Approve::run(&h, &Caller::default(), approve(&p, &id, None)).await;
+    assert_eq!(again.unwrap().unkept, None);
+}

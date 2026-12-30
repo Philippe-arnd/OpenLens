@@ -46,6 +46,21 @@ impl TestHost {
         *self.map.lock().unwrap() = Some(map);
     }
 
+    /// The project's feature map can no longer be read.
+    pub(crate) fn lose_map(&self) {
+        *self.map.lock().unwrap() = None;
+        self.meta.lose_table_for_tests("feature_maps").unwrap();
+    }
+
+    /// A query returns at most `rows` rows from now on.
+    pub(crate) fn limit_rows(&mut self, rows: usize) {
+        let limits = Limits {
+            max_rows: rows,
+            ..Limits::default()
+        };
+        self.query = QueryEngine::new(self.dir.path(), limits);
+    }
+
     /// The queries that contain one of `sql` fail from now on.
     pub(crate) fn fail_queries(&mut self, sql: &[&str]) {
         self.query = self.query.failing_for_tests(sql);

@@ -1,8 +1,8 @@
-//! The motion rules of `app.css` (#552): everything that moves sits inside
+//! The motion rules of the stylesheet (#552): everything that moves sits inside
 //! `prefers-reduced-motion: no-preference`, nothing animates a layout
 //! property, and the layers stay flat and closed. A small brace walker
 //! reads the stylesheet; it knows comments, strings and parentheses, which
-//! is all `app.css` uses.
+//! is all it uses.
 
 /// One declaration and the preludes of the blocks around it, outermost
 /// first.
@@ -199,7 +199,7 @@ fn layout_animated(decls: &[Decl]) -> Vec<String> {
 
 #[test]
 fn everything_that_moves_waits_for_no_preference() {
-    let (decls, blocks) = walk(crate::CSS).unwrap_or_else(|e| panic!("{e}"));
+    let (decls, blocks) = walk(&crate::CSS).unwrap_or_else(|e| panic!("{e}"));
     // Everything that moves, the logo included (#591), is in the motion
     // layer: no exception list.
     let new = unguarded(&decls);
@@ -234,7 +234,7 @@ fn everything_that_moves_waits_for_no_preference() {
 
 #[test]
 fn nothing_animates_a_layout_property() {
-    let (decls, _) = walk(crate::CSS).unwrap_or_else(|e| panic!("{e}"));
+    let (decls, _) = walk(&crate::CSS).unwrap_or_else(|e| panic!("{e}"));
     let bad = layout_animated(&decls);
     assert!(bad.is_empty(), "layout animated: {bad:?}");
     let (probe, _) =
@@ -245,7 +245,7 @@ fn nothing_animates_a_layout_property() {
 
 #[test]
 fn the_stylesheet_closes_and_its_layers_sit_at_the_top() {
-    let (_, blocks) = walk(crate::CSS).unwrap_or_else(|e| panic!("{e}"));
+    let (_, blocks) = walk(&crate::CSS).unwrap_or_else(|e| panic!("{e}"));
     let nested: Vec<&String> = blocks
         .iter()
         .filter(|(p, ctx)| p.starts_with("@layer") && !ctx.is_empty())

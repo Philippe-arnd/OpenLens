@@ -87,9 +87,9 @@ async fn a_missed_target_is_named_with_its_value_and_its_sample() {
     // Three sessions are few, and the line says so.
     assert_eq!(
         (said[4].0, said[4].1.as_str()),
-        ("search", "Task completion 0%, target 90% (3 sessions)")
+        ("search", "Finished 0%, target 90% (3 sessions)")
     );
-    assert_eq!(said[0].1, "Task completion 60%, target 80% (10 sessions)");
+    assert_eq!(said[0].1, "Finished 60%, target 80% (10 sessions)");
     assert_eq!(
         said[1].1,
         "Sessions without an error 70%, target 95% (10 sessions)"
@@ -112,7 +112,7 @@ async fn a_missed_target_is_named_with_its_value_and_its_sample() {
     assert_eq!(d.below_target, got);
     let md = openlens_engine::digest_markdown("Shop", "https://x", &d);
     assert!(
-        md.contains("## Below target\n\n- **Checkout:** Task completion 60%, target 80%"),
+        md.contains("## Below target\n\n- **Checkout:** Finished 60%, target 80%"),
         "{md}"
     );
 }
@@ -169,7 +169,7 @@ async fn a_target_is_a_draft_then_a_rule_that_opens_once_and_closes_on_recovery(
     let c = drafts[0];
     assert_eq!(c.key, "target-completion-checkout");
     assert_eq!((c.rule.value, c.rule.min_sample), (Some(80.0), 10));
-    assert_eq!(c.words, "Task completion of checkout below 80% over 7 days");
+    assert_eq!(c.words, "Finished on checkout below 80% over 7 days");
     assert!(
         c.evidence.contains("sets this target: 80%"),
         "{}",
@@ -219,6 +219,49 @@ async fn a_target_is_a_draft_then_a_rule_that_opens_once_and_closes_on_recovery(
     assert_eq!(open, 0);
 }
 
+/// A history that cannot be read is not a week without a measure.
+#[tokio::test]
+async fn a_target_whose_history_cannot_be_read_says_so() {
+    let (mut h, p) = TestHost::new();
+    h.set_map(map());
+    let now = Utc::now();
+    store(&h, &sessions(now - Duration::days(2), true));
+    h.fail_queries(&["AS part"]);
+    let key = "target-completion-checkout";
+    let d = propose(&h, &p, Some(key), chrono_tz::UTC, now).await;
+    let told = &d.drafts[0].evidence;
+    assert!(told.contains("could not be read"), "{told}");
+    assert!(!told.contains("Not measured"), "{told}");
+}
+
+/// A map that cannot be read for a moment says nothing of the feature: the
+/// incident stays open, and is not announced again after it.
+#[tokio::test]
+async fn an_unread_map_does_not_end_the_incident_of_a_feature() {
+    let (h, p) = TestHost::new();
+    h.set_map(map());
+    let now = Utc::now();
+    store(&h, &sessions(now - Duration::days(2), true));
+    let rule = json!({"measure": "completion", "subject": "checkout", "condition": "below",
+        "value": 80, "window_minutes": 10080});
+    set(&h, &p, "paid", rule).await.unwrap();
+    tick(&h, &p, now).await;
+    assert_eq!(h.sent().len(), 1);
+    h.lose_map();
+    tick(&h, &p, now + Duration::minutes(5)).await;
+    let check = view(&h, &p, "paid").await.check.unwrap();
+    assert_eq!(check.outcome, Outcome::NotRead);
+    assert!(
+        h.meta()
+            .open_incident(&p.id, "rule:paid")
+            .unwrap()
+            .is_some()
+    );
+    h.set_map(map());
+    tick(&h, &p, now + Duration::minutes(10)).await;
+    assert_eq!(h.sent().len(), 1, "{:?}", h.sent());
+}
+
 /// Four sessions on the checkout since 40 minutes, their last event 5
 /// minutes before `now`, with nothing paid yet.
 fn still_open(now: DateTime<Utc>) -> Vec<Event> {
@@ -257,10 +300,7 @@ async fn an_open_session_is_left_out_of_a_features_completion_everywhere() {
     assert_eq!(errors.sessions, 14, "the errors keep every session");
 
     let missed = below(h.query(), &p.id, &map(), now).await;
-    assert_eq!(
-        missed[0].words(),
-        "Task completion 60%, target 80% (10 sessions)"
-    );
+    assert_eq!(missed[0].words(), "Finished 60%, target 80% (10 sessions)");
 
     let fields = json!({"measure": "completion", "subject": "checkout",
         "condition": "below", "value": 80, "window_minutes": 10080});

@@ -136,7 +136,9 @@ async fn the_digest_says_the_map_changed_instead_of_a_usage_change() {
     // days ago adds `board` and changes `task-details`; v1 is older than
     // the two weeks, so it is the map in force when they began.
     let history = [at(1, 30, V1), at(2, 10, V1), at(3, 3, V2)];
-    let mut d = digest(&q, "p", Some((&v2, 3))).await.unwrap();
+    let mut d = digest(&q, "p", Some((&v2, 3)), &openlens_engine::Week::default())
+        .await
+        .unwrap();
     let plain = digest_markdown("App", "http://x/p/p", &d);
     assert!(
         plain.contains("new this week"),

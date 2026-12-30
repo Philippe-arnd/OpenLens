@@ -71,6 +71,7 @@ fn a_refused_change_is_not_stored_in_part() {
         projects: None,
         disabled: Some(true),
         timezone: Some("Europe/Paris"),
+        unlink_at: None,
     };
     assert!(m.change_user(&ann.id, &change).is_err());
     assert_eq!(m.user(&ann.id).unwrap().unwrap(), ann);

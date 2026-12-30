@@ -1,18 +1,27 @@
 //! Recordings as commands (#961): `replays.digest`, one recorded session
 //! as a short list of moments. `GET /api/projects/{id}/replays/{session}/digest`,
 //! `openlens-cli session-digest` and the MCP `session_digest` tool run it.
-//! The rules are in [`crate::session_digest`].
+//! The rules are in [`crate::session_digest`]. `replays.list` is in `replays/list.rs`.
 
 use std::collections::BTreeMap;
 
-use chrono::Utc;
+use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
 use super::{Access, Caller, Command, Error, Host};
 use crate::frictions::derive;
-use crate::session_digest::around::{self, Context};
+use crate::session_digest::around::{self, Context, TaskEnd};
 use crate::session_digest::story::{Marker, Part, Tally};
 use crate::session_digest::{self, Kind, Moment};
+
+mod context;
+mod list;
+
+pub use context::{End, Used};
+pub use list::{
+    Counts, DEFAULT_DAYS, List, ListInput, MAX_LIMIT, MAX_MOMENTS, Mark, Recording, Replays, Show,
+    read_moments, waiting,
+};
 
 /// The most other sessions with the same error returned.
 pub const SAME_ERROR_MAX: usize = 5;
@@ -90,6 +99,11 @@ pub struct SameError {
     /// recording, D-155); absent otherwise, never computed for this.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tally: Option<Tally>,
+    /// The features it used the most, by name, at most 3.
+    pub features: Vec<String>,
+    /// Of the features it used, those with a success event in the map, and
+    /// whether the session sent it.
+    pub reached: Vec<TaskEnd>,
     /// The dashboard player.
     pub replay: String,
 }
@@ -163,9 +177,8 @@ impl Command for Digest {
         );
         let built = session_digest::build(&rec, &events, input.from, input.to, &replay);
         let now = Utc::now();
-        // Other sessions with the same error: only among the recordings
-        // the player opens (the latest `openlens_replay::LIST_LIMIT`), and
-        // only when this session met an error.
+        // Other sessions with the same error: only among the latest
+        // recordings (`openlens_replay::LIST_LIMIT`), and only when this session met an error.
         let errored = built.counts.get(&Kind::Error).copied().unwrap_or(0) > 0;
         let recorded = if errored {
             let (root, pid) = (host.data_dir().to_path_buf(), p.id.clone());
@@ -199,8 +212,8 @@ impl Command for Digest {
             Vec::new()
         });
         let version = map.as_ref().map_or(0, |(_, v)| *v);
-        let same_error = if others.is_empty() {
-            Vec::new()
+        let (mut same_error, span) = if others.is_empty() {
+            (Vec::new(), None)
         } else {
             let (root, pid) = (host.data_dir().to_path_buf(), p.id.clone());
             let base = replay.trim_end_matches(session).to_owned();
@@ -210,6 +223,20 @@ impl Command for Digest {
             .await
             .map_err(|e| Error::Unavailable(e.to_string()))?
         };
+        if let Some(span) = span {
+            let ids: Vec<&str> = same_error.iter().map(|s| s.session.as_str()).collect();
+            let map = map.as_ref().map(|(m, _)| m);
+            let read = around::used(host.query(), &p.id, &src, map, &ids, span).await;
+            match read {
+                Ok(mut used) => {
+                    for s in &mut same_error {
+                        let u = used.remove(&s.session).unwrap_or_default();
+                        (s.features, s.reached) = (u.features, u.reached);
+                    }
+                }
+                Err(_) => unread_extras.push("what those sessions used"),
+            }
+        }
         let mut note = NOTE.to_owned();
         if rec.unread > 0 || rec.unread_pages > 0 {
             note.push_str(&format!(
@@ -252,9 +279,13 @@ impl Command for Digest {
     }
 }
 
+/// From an instant to another.
+type Span = (DateTime<Utc>, DateTime<Utc>);
+
 /// The recordings of `all` among `others` (session ids, latest first),
 /// at most [`SAME_ERROR_MAX`], with their tally when cached. `base` is
-/// the players' address up to the session id. Blocking file work.
+/// the players' address up to the session id. With them, when the first
+/// started and the last ended. Blocking file work.
 fn same_error_rows(
     root: &std::path::Path,
     project: &str,
@@ -262,40 +293,28 @@ fn same_error_rows(
     others: &[String],
     map: i64,
     base: &str,
-) -> Vec<SameError> {
+) -> (Vec<SameError>, Option<Span>) {
     let kept: Vec<openlens_replay::Summary> = others
         .iter()
         .filter_map(|id| all.iter().find(|s| s.session_id == *id).cloned())
         .take(SAME_ERROR_MAX)
         .collect();
     let tallies = derive::tallies(root, project, &kept, map);
-    kept.into_iter()
+    let span = kept
+        .iter()
+        .map(|s| (s.started, s.updated))
+        .reduce(|a, b| (a.0.min(b.0), a.1.max(b.1)));
+    let rows = kept
+        .into_iter()
         .map(|s| SameError {
             tally: tallies.get(&s.session_id).copied(),
             started: s.started.format("%Y-%m-%d %H:%M:%S").to_string(),
             secs: (s.updated - s.started).num_seconds().max(0),
+            features: Vec::new(),
+            reached: Vec::new(),
             replay: format!("{base}{}", s.session_id),
             session: s.session_id,
         })
-        .collect()
-}
-
-/// Each recording's frictions and errors for the replay list (#1061):
-/// read from the cache kept next to it (D-155) when it is fresh, and
-/// absent otherwise. A list request never reads a recording: the cache is
-/// written when `frictions.list` or the insights derive a session.
-pub async fn tallies<H: Host>(
-    host: &H,
-    project: &str,
-    list: &[openlens_replay::Summary],
-) -> BTreeMap<String, Tally> {
-    let version = host.feature_map(project).await.map_or(0, |(_, v)| v);
-    let (root, pid, list) = (
-        host.data_dir().to_path_buf(),
-        project.to_owned(),
-        list.to_vec(),
-    );
-    tokio::task::spawn_blocking(move || derive::tallies(&root, &pid, &list, version))
-        .await
-        .unwrap_or_default()
+        .collect();
+    (rows, span)
 }

@@ -5,7 +5,7 @@
  * attributes: `title`, `alt` or a link's address would be recorded as they
  * are. They are rewritten here, in the full snapshots and in the changes,
  * so nothing unmasked waits in memory or leaves the page. What draws the
- * page stays, and is named below, its addresses without their query string
+ * page stays, and is named below, its addresses down to their host and path
  * (D-298); any other attribute is masked unless it
  * holds one short word. So are the texts rrweb misses in the changes,
  * those directly under a shadow root.
@@ -15,7 +15,7 @@
  *
  * No DOM of its own here, so it is tested under Node.
  */
-import { pageAddress } from "./route";
+import { fromHost, pageAddress } from "./route";
 
 /** The part of an element this module reads (a DOM `Element` fits; a text
  * node or a document has neither `closest` nor attributes). */
@@ -148,14 +148,21 @@ const SVG = names(
  * (`data-state="open"`): one short word, with 6 digits at most. */
 const WORD = /^(?=#?[\w.:%-]{0,40}$)(?!(?:\D*\d){7})/;
 
-/** An address, in quotes or not, without its query string (D-298). The
- * replay page loads nothing from another site: the drawing does not need
- * it. A `data:` address is the picture itself. */
-const bare = (address: string) => (/^["']?\s*data:/i.test(address) ? address : address.replace(/\?[^#]*?(?=["']?$|#)/, ""));
+/** An address, in quotes or not, down to what finds the picture: its host
+ * and its path (D-298), and after `#` one short word (a part of a drawing) or
+ * a time. The replay page loads nothing from another site: the drawing does
+ * not need the rest. A `data:` address is the picture itself, and `#gradient`
+ * alone is a part of the page. */
+const bare = (address: string) =>
+  /^["']?\s*data:/i.test(address)
+    ? address
+    : fromHost(address)
+        .replace(/\?[^#]*?(?=["']?$|#)/, "")
+        .replace(/([^\s"'])(#[^]*?)(?=["']?$)/, (all, before: string, part: string) => (WORD.test(part) || /^#t=[\d.,:]{0,20}$/.test(part) ? all : before));
 
 /** The same for the addresses of a `srcset`, each up to a space or to the
  * comma that ends it. */
-const bareSet = (set: string) => set.replace(/(^|\s)(?!data:)([^\s?]*)\?\S*?(?=,?(?:\s|$))/gi, "$1$2");
+const bareSet = (set: string) => set.replace(/\S+?(?=,?(?:\s|$))/g, bare);
 
 const QUOTED = `"[^"\\\\\n]*(?:\\\\[^][^"\\\\\n]*)*"?|'[^'\\\\\n]*(?:\\\\[^][^'\\\\\n]*)*'?`;
 /** Where a style holds an address: `url(…)`, `@import "…"`. */
@@ -181,14 +188,17 @@ function bareSets(css: string): string {
     .join("");
 }
 
+/** Where an address may hold more than its host and its path. */
+const MORE = /[?#@]/;
+
 /** The same for the addresses in a style, or in the paint of a drawing. */
-const bareStyle = (css: string) => (css.includes("?") ? bareSets(css).replace(URLS, (_, at: string, address: string) => at + bare(address)) : css);
+const bareStyle = (css: string) => (MORE.test(css) ? bareSets(css).replace(URLS, (_, at: string, address: string) => at + bare(address)) : css);
 
 /** The same for what an animation goes through, between `;`. */
-const bareSteps = (steps: string) => bareStyle(steps).replace(/\?[^;#]*/g, "");
+const bareSteps = (steps: string) => bareStyle(steps).replace(/[^;]+/g, (step) => (/url\(|image-set\(/i.test(step) ? step.replace(/\?[^#]*/g, "") : bare(step)));
 
-/** An address and its query string, in any text. */
-const QUERY = /\?[^\s"'?!)]/;
+/** An address and its query string, or who signs in to it, in any text. */
+const QUERY = /\?[^\s"'?!)]|\/\/[^\s/]*@/;
 
 /** Does this attribute stay whatever it holds? */
 function stays(name: string, tag: string, svg: boolean): boolean {

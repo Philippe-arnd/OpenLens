@@ -253,14 +253,13 @@ pub fn convert(text: &str, format: &str, m: &Mapping) -> Result<Converted, Strin
     let mut out = Converted::default();
     match format {
         "csv" => {
-            let rows = csv(text)?;
+            // Before the first cell is read: a quote after the mark would not
+            // open it.
+            let rows = csv(text.trim_start_matches('\u{feff}'))?;
             let Some((head, body)) = rows.split_first() else {
                 return Ok(out);
             };
-            let head: Vec<String> = head
-                .iter()
-                .map(|h| h.trim().trim_start_matches('\u{feff}').to_owned())
-                .collect();
+            let head: Vec<String> = head.iter().map(|h| h.trim().to_owned()).collect();
             for (i, r) in body.iter().enumerate() {
                 let rec: Map<String, Value> = head
                     .iter()
@@ -321,6 +320,21 @@ mod tests {
         let b: Value = serde_json::from_str(&lines[1]).unwrap();
         assert_eq!(b["properties"]["note"], "two\nlines");
         assert_eq!(b["properties"]["$pathname"], "/start");
+    }
+
+    /// Excel and others start a file with a byte order mark, and quote every
+    /// header.
+    #[test]
+    fn a_byte_order_mark_does_not_hide_a_quoted_header() {
+        let rows = "\"event\",\"distinct_id\",\"timestamp\",\"plan, now\"\n\
+                    \"saved\",\"u1\",\"1732350000\",\"pro\"\n";
+        let plain = convert(rows, "csv", &Mapping::default()).unwrap();
+        let marked = format!("\u{feff}{rows}");
+        let marked = convert(&marked, "csv", &Mapping::default()).unwrap();
+        assert!(marked.errors.is_empty(), "{:?}", marked.errors);
+        assert_eq!(marked.lines.len(), 1);
+        assert_eq!(marked.lines, plain.lines);
+        assert!(marked.lines[0].contains("\"plan, now\":\"pro\""));
     }
 
     #[test]

@@ -356,6 +356,8 @@ impl Finding {
         let what = match self.kind {
             Kind::App => "The app".to_owned(),
             Kind::Release => format!("Release {}", self.name),
+            // On a share link, a ticket has no title (D-333).
+            Kind::Ticket if self.name.is_empty() => "A ticket".to_owned(),
             Kind::Ticket => format!("Ticket {}", self.name),
             Kind::Feature => format!("Feature {}", self.name),
             Kind::Account => format!("Account {}", self.name),

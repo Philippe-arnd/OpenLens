@@ -44,6 +44,10 @@ impl Host for AppState {
             .map_err(|e| e.to_string())?
     }
 
+    fn compare_releases(&self, project: &str, environment: &str) {
+        crate::boards::compare_releases(self, project, environment);
+    }
+
     async fn board(
         &self,
         project: &str,
@@ -66,7 +70,7 @@ impl Host for AppState {
     }
 
     fn changes(&self, project: &str, releases: &[(String, String)], days: i64) -> Vec<Change> {
-        crate::timeline::collect(self, project, releases, days)
+        crate::timeline::collect_or_none(self, project, releases, days, "UTC")
             .into_iter()
             .map(|m| Change {
                 day: m.day,
@@ -171,8 +175,22 @@ impl Host for AppState {
         crate::s3_asked::bring_back(self).await
     }
 
+    async fn erase_collected(
+        &self,
+        project: &str,
+    ) -> Result<openlens_engine::commands::projects::Erased, Error> {
+        let (st, id) = (self.clone(), project.to_owned());
+        tokio::task::spawn_blocking(move || crate::purge::erase_collected(&st, &id))
+            .await
+            .map_err(|_| Error::Storage("the erasure stopped before its end".to_owned()))
+    }
+
     fn digest_to(&self) -> Vec<String> {
         crate::digest::recipients()
+    }
+
+    fn digest_mail(&self) -> openlens_engine::commands::digest::Mail {
+        crate::digest::readiness()
     }
 
     async fn handbook_health(

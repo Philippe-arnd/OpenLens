@@ -1,26 +1,27 @@
-//! Alert channels (#800, D-128): Settings → Alerts (the instance's
+//! Alert channels (#800, D-128): Administration → Alerts (the instance's
 //! channels and every project's own), the channels card of a project's
 //! *Alerts* tab, and their API, all over the engine's `alert_channels.*`
 //! commands. Every change is audited with the channel's id and masked
 //! target, never the target itself.
-
-use std::collections::HashMap;
 
 use axum::extract::{Form, Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Redirect, Response};
 use axum::routing::{get, patch, post, put};
 use axum::{Json, Router};
-use maud::Markup;
 use openlens_engine::commands::alert_channels::{
     self as cmd, AddInput, ChannelInput, InheritInput, ListInput, UpdateInput,
 };
 use openlens_engine::commands::{Command, Error};
+use openlens_ui::{ChannelAddFailed, ChannelsCard, Pending};
 use serde::Deserialize;
 use serde_json::json;
 
 use crate::AppState;
 use crate::web::html_page;
+
+mod forms;
+use forms::{AddForm, EditForm, Typed, filled, form_field, typed_headers};
 
 pub(crate) fn routes() -> Router<AppState> {
     Router::new()
@@ -76,38 +77,11 @@ pub(crate) fn notice(done: &str) -> Option<&'static str> {
         "channel-added" => Some("Alert channel added. Send it a test."),
         "channel-saved" => Some("Alert channel saved."),
         "channel-removed" => Some("Alert channel removed."),
-        "channel-tested" => Some("Test delivered: the answer is first in the channel's log."),
+        "channel-tested" => Some("Test delivered: the answer is first in the channel's messages."),
         "channel-failed" => Some(openlens_ui::CHANNEL_TEST_FAILED),
         "inherit" => Some("Saved: where this project's alerts go."),
         _ => None,
     }
-}
-
-/// The channels card of a project's *Alerts* tab.
-pub(crate) async fn project_card(
-    state: &AppState,
-    headers: &HeaderMap,
-    project: &str,
-    admin: bool,
-    pending: Option<&openlens_ui::Pending>,
-    failed: Option<&openlens_ui::ChannelAddFailed>,
-) -> Option<Markup> {
-    let caller = crate::commands::caller(state, headers);
-    let input = ListInput {
-        project: Some(project.to_owned()),
-    };
-    let listing = cmd::List::run(state, &caller, input).await.ok()?;
-    Some(openlens_ui::alert_channels_card(
-        &openlens_ui::ChannelsCard {
-            listing: &listing,
-            action: format!("/p/{project}/settings/alerts/channels"),
-            project: Some(project),
-            admin,
-            pending,
-            projects: &[],
-            failed,
-        },
-    ))
 }
 
 fn audit(state: &AppState, headers: &HeaderMap, project: Option<&str>, action: &str, detail: &str) {
@@ -117,8 +91,25 @@ fn audit(state: &AppState, headers: &HeaderMap, project: Option<&str>, action: &
 /// What the audit log says of a channel: its id, masked target and
 /// format, never a key or a header value.
 fn named(c: &cmd::ChannelView) -> String {
-    format!("#{} {} ({})", c.id, c.target, c.delivery.format)
+    let label = match c.label.as_str() {
+        "" => String::new(),
+        label => format!(" \"{label}\""),
+    };
+    format!("#{}{label} {} ({})", c.id, c.target, c.delivery.format)
 }
+
+/// What the audit log says of a test: the channel, and whether it answered.
+fn tested(t: &cmd::Tested) -> String {
+    let done = if t.attempt.error.is_none() {
+        "delivered"
+    } else {
+        "not delivered"
+    };
+    format!("#{} {}: {done}", t.id, t.target)
+}
+
+/// What the audit log calls a test message.
+pub(crate) const TESTED: &str = "alert_channels.test";
 
 // ----- The pages (admins change; the access layer checks) -----
 
@@ -133,11 +124,15 @@ fn oops(e: &Error) -> Response {
     )
 }
 
-/// Where a form goes back to.
-fn back(project: Option<&str>, done: &str) -> Response {
-    let to = match project {
-        Some(p) => format!("/p/{p}/settings/alerts?done={done}#channels"),
-        None => format!("/settings/alerts?done={done}#channels"),
+/// Where a form goes back to: the page, with the line of `item` open.
+fn back(project: Option<&str>, done: &str, item: Option<i64>) -> Response {
+    let page = match project {
+        Some(p) => format!("/p/{p}/settings/alerts?done={done}"),
+        None => format!("/settings/alerts?done={done}"),
+    };
+    let to = match item {
+        Some(id) => format!("{page}&item={id}#channel-{id}"),
+        None => format!("{page}#channels"),
     };
     Redirect::to(&to).into_response()
 }
@@ -146,7 +141,8 @@ fn back(project: Option<&str>, done: &str) -> Response {
 pub(crate) struct Done {
     #[serde(default)]
     done: Option<String>,
-    /// `?confirm=remove&item=<id>`: that channel's removal dialog (#681).
+    /// `?confirm=remove&item=<id>`: that channel's removal dialog (#681);
+    /// `item` alone opens its line.
     #[serde(default)]
     confirm: Option<String>,
     #[serde(default)]
@@ -163,16 +159,21 @@ async fn page(
     instance_page(&state, &headers, &q, None).await
 }
 
-/// The instance's page; `failed`: an add just refused (#1028 B2), the
-/// page then comes back as a 400 with its dialog open.
+/// The channel whose line a page opens.
+pub(crate) fn opened(item: Option<&str>) -> Option<i64> {
+    item?.parse().ok()
+}
+
+/// The instance's page; `failed`: a form just refused (#1028 B2), the
+/// page then comes back as a 400 with that form open.
 async fn instance_page(
     state: &AppState,
     headers: &HeaderMap,
     q: &Done,
-    failed: Option<&openlens_ui::ChannelAddFailed>,
+    failed: Option<&ChannelAddFailed>,
 ) -> Response {
     let caller = crate::commands::caller(state, headers);
-    let pending = openlens_ui::Pending::parse(q.confirm.as_deref(), q.item.as_deref());
+    let pending = Pending::parse(q.confirm.as_deref(), q.item.as_deref());
     // The projects an instance channel's routing may be limited to.
     let projects: Vec<(String, String)> = state
         .meta
@@ -190,142 +191,34 @@ async fn instance_page(
         Ok(l) => html_page(
             status,
             openlens_ui::alert_channels_page(
-                &l,
+                &ChannelsCard {
+                    listing: &l,
+                    action: "/settings/alerts/channels".into(),
+                    project: None,
+                    admin: true,
+                    pending: pending.as_ref(),
+                    projects: &projects,
+                    failed,
+                    open: opened(q.item.as_deref()),
+                    timezone: &crate::auth::tz_for(state, headers),
+                    email: None,
+                    edit: None,
+                },
                 q.done.as_deref().and_then(notice),
-                failed,
-                pending.as_ref(),
-                &projects,
             ),
         ),
         Err(e) => oops(&e),
     }
 }
 
-/// The add form. Headers are typed one per line (`Name: value`); the
-/// routing fields (`route…`) land in `rest`.
-#[derive(Deserialize)]
-pub(crate) struct AddForm {
-    #[serde(flatten)]
-    rest: HashMap<String, String>,
-    target: String,
-    #[serde(default)]
-    label: String,
-    #[serde(default)]
-    kind: String,
-    #[serde(default)]
-    format: String,
-    #[serde(default)]
-    chat_id: String,
-    #[serde(default)]
-    key: String,
-    #[serde(default)]
-    headers: String,
-}
-
-/// The edit form: an empty target, key or headers field keeps the stored
-/// one; the two boxes remove the key or the headers.
-#[derive(Deserialize)]
-pub(crate) struct EditForm {
-    #[serde(flatten)]
-    rest: HashMap<String, String>,
-    #[serde(default)]
-    label: String,
-    #[serde(default)]
-    target: String,
-    #[serde(default)]
-    format: Option<String>,
-    #[serde(default)]
-    chat_id: Option<String>,
-    #[serde(default)]
-    key: String,
-    #[serde(default)]
-    headers: String,
-    #[serde(default)]
-    clear_key: Option<String>,
-    #[serde(default)]
-    clear_headers: Option<String>,
-}
-
-/// A form field: none when left empty.
-fn filled(s: String) -> Option<String> {
-    Some(s).filter(|v| !v.trim().is_empty())
-}
-
-/// The headers typed in a form: none when the field is empty.
-fn typed_headers(text: &str) -> Result<Option<Vec<cmd::Header>>, Error> {
-    if text.trim().is_empty() {
-        return Ok(None);
-    }
-    cmd::parse_headers(text).map(Some).map_err(Error::Invalid)
-}
-
-/// The field of the add form an engine refusal is about (#1028 B2), by
-/// the start of its message (`check_add`'s and `validate_config`'s);
-/// none: the whole form.
-fn add_field(msg: &str) -> &'static str {
-    let starts = |prefixes: &[&str]| prefixes.iter().any(|p| msg.starts_with(p));
-    if starts(&["the label"]) {
-        "channel-label"
-    } else if starts(&["the target", "the webhook", "ntfy"]) {
-        "channel-target"
-    } else if starts(&["the key", "the signing key"])
-        || (msg.starts_with("the ")
-            && (msg.ends_with("needs its key") || msg.ends_with("takes no key")))
-    {
-        "channel-key"
-    } else if starts(&["the format", "an ntfy topic takes"]) {
-        "channel-format"
-    } else if starts(&[
-        "Telegram needs the chat id",
-        "the chat id",
-        "only Telegram takes a chat id",
-    ]) {
-        "channel-chat"
-    } else if starts(&[
-        "at most 5 headers",
-        "a header name",
-        "the header ",
-        "headers:",
-    ]) {
-        "channel-headers"
-    } else {
-        ""
-    }
-}
-
-/// The header names typed, one `Name:` per line: shown back after a
-/// refusal, never their values (secrets).
-fn header_names(text: &str) -> String {
-    text.lines()
-        .filter_map(|l| l.split_once(':').map(|(n, _)| n.trim()))
-        .filter(|n| !n.is_empty())
-        .take(20)
-        .map(|n| format!("{n}: "))
-        .collect::<Vec<_>>()
-        .join("\n")
-}
-
-/// What a refused add brings back (#1028 B2): the error on its field and
-/// what was typed, never the target, key or header values (secrets).
-fn add_failed(f: &AddForm, field: &str, msg: &str) -> openlens_ui::ChannelAddFailed {
-    openlens_ui::ChannelAddFailed {
-        errors: openlens_ui::FormErrors::field(field, msg)
-            .keep("channel-label", &f.label)
-            .keep("channel-format", &f.format)
-            .keep("channel-chat", &f.chat_id)
-            .keep("channel-headers", &header_names(&f.headers)),
-        routing: crate::alert_routing::from_form(&f.rest).unwrap_or_default(),
-    }
-}
-
-/// An add the engine refused (`Invalid`): the page again, its dialog open
+/// A form the engine refused (`Invalid`): the page again, that form open
 /// with the error and what was typed (#1028 B2). Any other error stays the
 /// plain error page.
-async fn add_refused(
+async fn form_refused(
     state: &AppState,
     headers: &HeaderMap,
     project: Option<String>,
-    failed: openlens_ui::ChannelAddFailed,
+    failed: ChannelAddFailed,
 ) -> Response {
     match project {
         Some(id) => {
@@ -344,8 +237,8 @@ async fn add(
     let typed = match typed_headers(&f.headers) {
         Ok(h) => h,
         Err(Error::Invalid(m)) => {
-            let failed = add_failed(&f, "channel-headers", &m);
-            return add_refused(state, headers, project, failed).await;
+            let failed = Typed::add(&f).refused("headers", &m);
+            return form_refused(state, headers, project, failed).await;
         }
         Err(e) => return oops(&e),
     };
@@ -370,11 +263,11 @@ async fn add(
                 "alert_channels.add",
                 &named(&c),
             );
-            back(project.as_deref(), "channel-added")
+            back(project.as_deref(), "channel-added", Some(c.id))
         }
         Err(Error::Invalid(m)) => {
-            let failed = add_failed(&f, add_field(&m), &m);
-            add_refused(state, headers, project, failed).await
+            let failed = Typed::add(&f).refused(form_field(&m), &m);
+            form_refused(state, headers, project, failed).await
         }
         Err(e) => oops(&e),
     }
@@ -387,8 +280,12 @@ async fn edit(
     id: i64,
     f: EditForm,
 ) -> Response {
+    let kept = Typed::edit(id, &f);
     let typed = match typed_headers(&f.headers) {
         Ok(h) => h,
+        Err(Error::Invalid(m)) => {
+            return form_refused(state, headers, project, kept.refused("headers", &m)).await;
+        }
         Err(e) => return oops(&e),
     };
     let input = UpdateInput {
@@ -422,7 +319,10 @@ async fn edit(
                 "alert_channels.update",
                 &named(&c),
             );
-            back(project.as_deref(), "channel-saved")
+            back(project.as_deref(), "channel-saved", Some(id))
+        }
+        Err(Error::Invalid(m)) => {
+            form_refused(state, headers, project, kept.refused(form_field(&m), &m)).await
         }
         Err(e) => oops(&e),
     }
@@ -448,7 +348,7 @@ async fn remove(
                 "alert_channels.remove",
                 &format!("#{id}"),
             );
-            back(project.as_deref(), "channel-removed")
+            back(project.as_deref(), "channel-removed", None)
         }
         Err(e) => oops(&e),
     }
@@ -461,8 +361,16 @@ async fn test(state: &AppState, headers: &HeaderMap, project: Option<String>, id
     };
     let caller = crate::commands::caller(state, headers);
     match cmd::Test::run(state, &caller, input).await {
-        Ok(t) if t.attempt.error.is_none() => back(project.as_deref(), "channel-tested"),
-        Ok(_) => back(project.as_deref(), "channel-failed"),
+        Ok(t) => {
+            audit(state, headers, project.as_deref(), TESTED, &tested(&t));
+            let ok = t.attempt.error.is_none();
+            let said = if ok {
+                "channel-tested"
+            } else {
+                "channel-failed"
+            };
+            back(project.as_deref(), said, Some(id))
+        }
         Err(e) => oops(&e),
     }
 }
@@ -580,7 +488,7 @@ async fn project_inherit(
                 "alert_channels.inherit",
                 detail,
             );
-            back(Some(&id), "inherit")
+            back(Some(&id), "inherit", None)
         }
         Err(e) => oops(&e),
     }
@@ -786,8 +694,15 @@ async fn test_api(
         Err(r) => return *r,
     };
     let caller = crate::commands::caller(state, headers);
-    match cmd::Test::run(state, &caller, ChannelInput { project, id }).await {
-        Ok(t) => Json(t).into_response(),
+    let input = ChannelInput {
+        project: project.clone(),
+        id,
+    };
+    match cmd::Test::run(state, &caller, input).await {
+        Ok(t) => {
+            audit(state, headers, project.as_deref(), TESTED, &tested(&t));
+            Json(t).into_response()
+        }
         Err(e) => api_failed(e),
     }
 }

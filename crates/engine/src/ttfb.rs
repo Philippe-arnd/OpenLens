@@ -302,13 +302,13 @@ fn median(mut v: Vec<f64>) -> f64 {
 }
 
 /// The slow TTFB measurements of the last 7 days, their parts and page,
-/// from the typed columns (#971), [`MAX_SAMPLES`] at most.
+/// from the typed columns (#971): the latest [`MAX_SAMPLES`] at most.
 fn samples_sql(src: &str, w7: &str, good: f64) -> String {
     format!(
         "SELECT vital_value AS v, ttfb_wait AS wait, ttfb_dns AS dns, ttfb_connect AS connect, \
          ttfb_server AS server, net_rtt AS rtt, net_type AS network, path \
          FROM {src} WHERE {w7} AND event = '$vital' AND vital_name = 'TTFB' AND vital_value > {good} \
-         LIMIT {MAX_SAMPLES}"
+         ORDER BY timestamp DESC, uuid LIMIT {MAX_SAMPLES}"
     )
 }
 

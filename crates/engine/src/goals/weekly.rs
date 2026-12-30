@@ -1,12 +1,15 @@
 //! The reads behind the goals' weekly series ([`Weekly`]).
 
 use std::collections::BTreeMap;
+use std::future::Future;
+use std::hash::{DefaultHasher, Hash, Hasher};
+use std::time::Duration;
 
 use chrono::NaiveDate;
 use openlens_featuremap::FeatureMap;
 use openlens_query::QueryEngine;
 
-use super::{RevenueWeeks, Weekly, fold_adoption, fold_revenue, fold_users, monday, users};
+use super::{RevenueWeeks, Weekly, fold_adoption, fold_revenue, fold_users, home, monday, users};
 use crate::board_blocks::only;
 use crate::keylist::among;
 use crate::population::{COUNTED_DAYS, FOLLOWED};
@@ -28,27 +31,71 @@ pub(crate) enum WeeklyPart {
     Adoption,
     /// The *Not great* answers.
     NotGreat,
+    /// Performance over the days of Home.
+    Performance,
+    /// The active people over the days of Home.
+    Active,
 }
 
 /// Every part.
-const EVERY: [WeeklyPart; 6] = [
+const EVERY: [WeeklyPart; 8] = [
     WeeklyPart::Users,
     WeeklyPart::Vitals,
     WeeklyPart::Success,
     WeeklyPart::Revenue,
     WeeklyPart::Adoption,
     WeeklyPart::NotGreat,
+    WeeklyPart::Performance,
+    WeeklyPart::Active,
 ];
 
 /// Measure [`Weekly`] over the last 16 weeks, every count of people made
-/// in SQL (#1184).
+/// in SQL (#1184). It reads the events of these weeks, so the server keeps it
+/// in proportion to what that cost, one hour at most, as the long numbers of
+/// a board (D-266): Goals, Next actions and the digest all ask for it, each
+/// time they are opened.
 pub async fn weekly(
     q: &QueryEngine,
     project: &str,
     map: Option<&FeatureMap>,
     f: &Filters,
 ) -> Result<Weekly> {
-    weekly_of(q, project, map, f, &EVERY).await
+    let read = weekly_of(q, project, map, f, &EVERY);
+    if !q.keeps_long() {
+        return read.await;
+    }
+    kept(q, project, map, f, Box::pin(read)).await
+}
+
+/// `read`, or what it gave the last time for the same filters and map.
+async fn kept(
+    q: &QueryEngine,
+    project: &str,
+    map: Option<&FeatureMap>,
+    f: &Filters,
+    read: impl Future<Output = Result<Weekly>>,
+) -> Result<Weekly> {
+    // Before anything is read: an erasure since then keeps nothing.
+    let began = chrono::Utc::now();
+    // The first person identified changes who is a user (D-191).
+    let anyone = crate::any_person(q, project).await?;
+    let mut of_map = DefaultHasher::new();
+    format!("{map:?}").hash(&mut of_map);
+    let key = format!(
+        "{} {f:?} {anyone} {:x}",
+        began.date_naive(),
+        of_map.finish()
+    );
+    let kept = q.kept();
+    let how_long = |took| {
+        if kept.forgotten_since(project, began) {
+            Duration::ZERO
+        } else {
+            crate::long::keep(took)
+        }
+    };
+    let weekly = kept.get(project, "weekly", key, how_long, read).await?;
+    Ok(weekly.value)
 }
 
 /// These `parts` of [`weekly`]; the others are left empty (D-311).
@@ -150,7 +197,7 @@ pub(crate) async fn weekly_of(
             None => Ok(None),
         }
     };
-    let (u, own, v, rev, aw, a30, month, ng) = futures::join!(
+    let (u, own, v, rev, aw, a30, month, ng, home) = futures::join!(
         opt((wants(WeeklyPart::Users) || wants(WeeklyPart::Adoption)).then_some(users)),
         opt(followed),
         opt(wants(WeeklyPart::Vitals).then_some(vitals)),
@@ -162,6 +209,13 @@ pub(crate) async fn weekly_of(
             wants(WeeklyPart::NotGreat),
             crate::not_great::weeks(q, project, map, f)
         ),
+        Box::pin(home::read(
+            q,
+            project,
+            map,
+            f,
+            (wants(WeeklyPart::Performance), wants(WeeklyPart::Active)),
+        )),
     );
     let per_week = users::week_users(&u?.map(|r| r.rows).unwrap_or_default());
     let mut out = fold_users(&per_week, today);
@@ -175,6 +229,7 @@ pub(crate) async fn weekly_of(
         );
     }
     out.not_great = ng?;
+    out.home = home?;
     if let Some(rows) = rev? {
         let cut = whole::cut(&rows);
         let rows: Vec<(String, Option<String>, f64)> = rows
@@ -198,6 +253,7 @@ pub(crate) async fn weekly_of(
     }
     if let (Some(weeks), Some(last30), Some(month)) = (aw?, a30?, month?) {
         let month = month.rows.first().map_or(0, |r| int(r, "n"));
+        out.adoption_of = month;
         // The latest weeks first: a cut read has whole weeks, fewer of them.
         let (weeks, cut) = whole::whole(weeks, "wk");
         let read_from = weeks.last().and_then(|r| text(r, "wk")).filter(|_| cut);
@@ -247,4 +303,43 @@ pub(crate) async fn weekly_of(
         }
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A weekly series that took `ms` to read, told by its `adoption_of`.
+    async fn slowly(n: i64, ms: u64) -> Result<Weekly> {
+        openlens_query::ran_for(Duration::from_millis(ms));
+        Ok(Weekly {
+            adoption_of: n,
+            ..Weekly::default()
+        })
+    }
+
+    /// Three pages ask for it: on a large app, one read serves them. A light
+    /// one is read each time, and an erasure leaves nothing.
+    #[tokio::test]
+    async fn the_weeks_are_read_once_for_every_page_that_shows_them() {
+        let dir = tempfile::tempdir().unwrap();
+        let q = QueryEngine::new(dir.path(), openlens_query::Limits::default()).keeping_long();
+        let f = Filters::default();
+        let map = FeatureMap::default();
+        let read = async |map: Option<&FeatureMap>, f: &Filters, n, ms| {
+            let weekly = kept(&q, "p", map, f, Box::pin(slowly(n, ms))).await;
+            weekly.unwrap().adoption_of
+        };
+        assert_eq!(read(None, &f, 1, 1).await, 1);
+        assert_eq!(read(None, &f, 2, 500).await, 2, "a light one is not kept");
+        assert_eq!(read(None, &f, 3, 500).await, 2);
+        let admins = Filters {
+            role: Some("admin".into()),
+            ..f.clone()
+        };
+        assert_eq!(read(None, &admins, 4, 500).await, 4);
+        assert_eq!(read(Some(&map), &f, 5, 500).await, 5);
+        q.kept().forget("p");
+        assert_eq!(read(None, &f, 6, 500).await, 6);
+    }
 }

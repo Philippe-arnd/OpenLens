@@ -8,17 +8,19 @@
 //! read stays in this file: a block that was not looks like one without
 //! data, so [`Now`] answers the KPIs it was asked for and no other.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use openlens_featuremap::FeatureMap;
 
 use super::{Error, Host};
 use crate::board::board_of;
+use crate::board_aside::aside_of;
 use crate::board_blocks::{Block, Blocks};
 use crate::board_detail::releases_table;
 use crate::commands::subscriptions;
-use crate::goals::{self, Weekly, WeeklyPart};
-use crate::{Board, Detail, EngineError, Filters, FullBoard, Long, retention_cohorts};
+use crate::goals::{self, Behind, Weekly, WeeklyPart};
+use crate::ranges::Range;
+use crate::{Aside, Board, Detail, EngineError, Filters, FullBoard, Long, retention_cohorts};
 
 /// The KPIs asked for, and what they are read from.
 pub(super) struct Now {
@@ -37,6 +39,14 @@ impl Now {
             return None;
         }
         goals::kpi_values_with(&self.board, &self.weekly, kpi).0
+    }
+
+    /// What that value is made from; nothing known for the same ones.
+    pub(super) fn behind(&self, kpi: &str) -> Behind {
+        if !self.kpis.contains(kpi) {
+            return Behind::default();
+        }
+        goals::behind(&self.board, &self.weekly, kpi)
     }
 
     /// The error rate of each release, oldest first: what a target on it is
@@ -60,6 +70,7 @@ fn block_of(kpi: &str) -> Option<Block> {
         "signup_rate" => Block::Lifecycle,
         "paid_conversion" => Block::Plans,
         "weekly_retention" => Block::Retention,
+        "churn" => Block::Churn,
         k if k.starts_with("success:") => Block::Features,
         _ => return None,
     })
@@ -70,11 +81,33 @@ fn part_of(kpi: &str) -> Option<WeeklyPart> {
     Some(match kpi {
         "lcp_p75" | "inp_p75" | "cls_p75" => WeeklyPart::Vitals,
         "revenue" => WeeklyPart::Revenue,
+        "performance" => WeeklyPart::Performance,
+        "active_people" => WeeklyPart::Active,
         k if k.starts_with("success:") => WeeklyPart::Success,
         k if k.starts_with("feature_adoption:") => WeeklyPart::Adoption,
         k if crate::not_great::is_kpi(k) => WeeklyPart::NotGreat,
         _ => return None,
     })
+}
+
+/// The value now of each of `kpis`, with its 95% range when it has one, for
+/// what is shipped (D-386).
+///
+/// # Errors
+/// [`Error::Unavailable`] when a number that one of them needs cannot be
+/// read.
+pub(crate) async fn values<H: Host>(
+    host: &H,
+    project: &str,
+    map: Option<(&FeatureMap, i64)>,
+    kpis: BTreeSet<String>,
+) -> Result<BTreeMap<String, (Option<f64>, Option<Range>)>, Error> {
+    let now = read(host, project, map, kpis, false).await?;
+    if let Some(why) = &now.unread {
+        return Err(Error::Unavailable(why.clone()));
+    }
+    let of = |k: &String| (now.value(k), now.behind(k).spread.range());
+    Ok(now.kpis.iter().map(|k| (k.clone(), of(k))).collect())
 }
 
 /// Read `kpis` for `project`, over production and the days of UTC. With
@@ -101,14 +134,21 @@ pub(super) async fn read<H: Host>(
     let f = Filters::default();
     // As patient as the board that the pages read (D-267).
     let q = host.query().patient();
+    let long = Long::of(&q, project, &f, map.map(|(_, v)| v)).await;
+    let only = Blocks::Only(&blocks);
     let home = if blocks.iter().any(|b| !b.on_demand()) {
-        let long = Long::of(&q, project, &f, map.map(|(_, v)| v)).await;
-        let only = Blocks::Only(&blocks);
         let read = Box::pin(board_of(&q, project, &f, map, None, &long, only)).await;
         read.and_then(|b| b.all_read().map(|()| b))
             .map_err(unavailable)?
     } else {
         Board::default()
+    };
+    let aside = if blocks.iter().any(|b| b.aside()) {
+        let read = Box::pin(aside_of(&q, project, &f, map, &home, &long, only)).await;
+        read.and_then(|a| a.all_read().map(|()| a))
+            .map_err(unavailable)?
+    } else {
+        Aside::default()
     };
     let mut detail = Detail::default();
     if blocks.contains(&Block::Releases) {
@@ -121,7 +161,11 @@ pub(super) async fn read<H: Host>(
             .await
             .map_err(unavailable)?;
     }
-    let board = FullBoard { home, detail };
+    let board = FullBoard {
+        home,
+        aside,
+        detail,
+    };
     let parts: BTreeSet<WeeklyPart> = kpis
         .iter()
         .filter(|k| goals::kpi_values(&board, k).0.is_none())

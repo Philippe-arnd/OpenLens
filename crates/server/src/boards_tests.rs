@@ -204,6 +204,7 @@ fn a_failed_board_rests_in_proportion_to_its_attempt() {
         ran,
         end: End::Failed(UnreadReason::Memory),
         took: None,
+        own: None,
     };
     let slow = Duration::from_secs(100);
     assert!(failed(slow).rests(at + slow * 3));
@@ -215,7 +216,7 @@ fn a_failed_board_rests_in_proportion_to_its_attempt() {
     let key = |i: usize| (format!("p{i}"), String::new(), 0);
     let many = super::CAPACITY * 5;
     for i in 0..many {
-        c.attempted(key(i), slow, End::Failed(UnreadReason::Memory));
+        c.attempted(key(i), (slow, slow), End::Failed(UnreadReason::Memory));
     }
     assert!(c.inner.attempts.lock().unwrap().len() < many);
     assert!(c.rests(&key(many - 1)), "the newest is kept");
@@ -262,12 +263,27 @@ async fn a_board_rests_for_the_shorter_of_its_last_two_computations() {
     let key = super::key_of(&p.id, &f, None);
     // The time before this one, as short as can be.
     let end = End::Whole;
-    state.boards.attempted(key.clone(), Duration::ZERO, end);
+    let none = (Duration::ZERO, Duration::ZERO);
+    state.boards.attempted(key.clone(), none, end);
     super::board(&state, &p.id, &f, None).await.unwrap();
     let e = state.boards.get(&key).unwrap();
     assert!(e.took > Duration::ZERO, "what it really took is still said");
     assert_eq!(e.cost, Duration::ZERO);
     assert_eq!(state.boards.took(&key), Some(e.took));
+}
+
+/// D-360: a board that counts numbers for the next ones too does not rest
+/// for them: they already rest, for a hundred times what they cost.
+#[test]
+fn a_board_does_not_rest_for_the_numbers_it_counts_for_the_next_ones() {
+    use std::time::Duration;
+    let secs = Duration::from_secs;
+    assert_eq!(super::own_part(secs(18), secs(10), secs(8)), secs(10));
+    assert_eq!(super::own_part(secs(12), secs(12), secs(0)), secs(12));
+    // Two queries at a time ran for longer than the board did.
+    assert_eq!(super::own_part(secs(20), secs(10), secs(30)), secs(5));
+    // No query ran: its time is its own.
+    assert_eq!(super::own_part(secs(2), secs(0), secs(0)), secs(2));
 }
 
 /// D-264: neither the server nor a page has a heavy board computed
@@ -607,22 +623,27 @@ async fn the_parts_of_a_board_are_computed_on_demand_and_kept_with_it() {
         .unwrap();
     let key = super::key_of(&p.id, &f, None);
     let computed = || state.boards.get(&key).unwrap().parts.computed();
+    let none = (false, false);
     let lacks_parts = async |state: &crate::AppState| {
         let b = super::full(state, &p.id, &f, None).await.unwrap();
         b.is_unread(openlens_engine::BoardBlock::Detail)
     };
     super::prewarm(&state).await;
     super::board(&state, &p.id, &f, None).await.unwrap();
-    assert!(!computed(), "nothing asked for them");
+    assert_eq!(computed(), none, "nothing asked for them");
 
     let broken = without_queries(&state);
     assert!(lacks_parts(&broken).await);
     super::full_if_read(&broken, &p.id, &f, None)
         .await
         .unwrap_err();
-    assert!(!computed(), "a failure is not kept");
+    assert_eq!(computed(), none, "a failure is not kept");
+    // A page that shows one of its blocks reads these alone (#1318).
+    let (b, _) = super::with_revenue(&state, &p.id, &f, None).await.unwrap();
+    assert!(b.home.unread.is_empty());
+    assert_eq!(computed(), (true, false));
     assert!(!lacks_parts(&state).await, "nor said again");
-    assert!(computed());
+    assert_eq!(computed(), (true, true));
     // Where no query works, the kept ones are served.
     assert!(!lacks_parts(&broken).await);
     assert_eq!(state.boards.computed(), 1, "all beside one board");
@@ -668,7 +689,11 @@ async fn a_board_that_lacks_a_block_is_never_kept_as_a_whole_one() {
     Host::full_board(&failing, &p.id, &f, None)
         .await
         .unwrap_err();
-    assert!(!entry().parts.computed(), "its parts were for nothing");
+    assert_eq!(
+        entry().parts.computed(),
+        (false, false),
+        "its parts were for nothing"
+    );
     let portfolio = async || super::kept_default(&state, &p, None).await.board.is_some();
     assert!(!portfolio().await);
     // The API gives the rest of the whole board.
@@ -677,7 +702,9 @@ async fn a_board_that_lacks_a_block_is_never_kept_as_a_whole_one() {
     // It has rested, and no new data came: a whole one takes its place.
     assert!(state.boards.rests(&key), "as a board that failed");
     let whole = std::time::Duration::ZERO;
-    state.boards.attempted(key.clone(), whole, End::Whole);
+    state
+        .boards
+        .attempted(key.clone(), (whole, whole), End::Whole);
     set_took(&state, std::time::Duration::ZERO);
     super::prewarm(&state).await;
     assert_eq!(state.boards.computed(), 2);
@@ -687,10 +714,10 @@ async fn a_board_that_lacks_a_block_is_never_kept_as_a_whole_one() {
     assert_eq!(state.boards.computed(), 2, "whole, it is up to date");
 }
 
-/// D-281: the revenue and the accounts are read beside the board. One that
-/// could not be read is said on it, and the board still decides.
+/// D-281: the revenue is read beside the board. When it could not be read,
+/// the board says it, and still decides.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_board_says_when_its_revenue_or_its_accounts_could_not_be_read() {
+async fn a_board_says_when_its_revenue_could_not_be_read() {
     use openlens_engine::commands::Host;
     let dir = tempfile::tempdir().unwrap();
     let meta = openlens_meta::Meta::in_memory().unwrap();
@@ -704,22 +731,18 @@ async fn a_board_says_when_its_revenue_or_its_accounts_could_not_be_read() {
         .unwrap();
     let b = super::board(&state, &p.id, &f, map).await.unwrap();
     assert_eq!(b.unread_beside, openlens_engine::UnreadBeside::default());
-    // A piece of the SQL of each.
-    let revenue = "GROUPING SETS ((cur, event), (cur, role), (cur, release))";
-    let accounts = "count(*) AS seen, sum(a) AS active, sum(b) AS before_n";
-    for (sql, revenue, accounts) in [(revenue, true, false), (accounts, false, true)] {
-        // Nothing kept from the board before.
-        crate::privacy::erased(&state, &p.id);
-        let failing = crate::AppState {
-            query: state.query.failing_for_tests(&[sql]),
-            ..state.clone()
-        };
-        let b = super::board(&failing, &p.id, &f, map).await.unwrap();
-        let unread = openlens_engine::UnreadBeside { revenue, accounts };
-        assert_eq!(b.unread_beside, unread);
-        assert!(b.unread.is_empty(), "{:?}", b.unread);
-        Host::board(&failing, &p.id, &f, map).await.unwrap();
-    }
+    // Nothing kept from the board before.
+    crate::privacy::erased(&state, &p.id);
+    // A piece of its SQL.
+    let sql = "GROUPING SETS ((cur, event), (cur, role), (cur, release))";
+    let failing = crate::AppState {
+        query: state.query.failing_for_tests(&[sql]),
+        ..state.clone()
+    };
+    let b = super::board(&failing, &p.id, &f, map).await.unwrap();
+    assert!(b.unread_beside.revenue);
+    assert!(b.unread.is_empty(), "{:?}", b.unread);
+    Host::board(&failing, &p.id, &f, map).await.unwrap();
 }
 
 /// D-269: the numbers of a past range are not kept from a board that lacks
@@ -758,4 +781,89 @@ fn a_bump_only_ages_its_own_project() {
     c.bump("a");
     assert_eq!(c.generation("a"), 2);
     assert_eq!(c.generation("b"), 0, "project b is untouched");
+}
+
+/// #1367: the list of releases never waits for its better and worse counts.
+/// It asks for them, and a later one has them.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_releases_are_compared_behind_the_list() {
+    use openlens_engine::commands::releases::{List, ListInput};
+    use openlens_engine::commands::{Caller, Command};
+    use openlens_engine::release_changes::State;
+    let dir = tempfile::tempdir().unwrap();
+    let meta = openlens_meta::Meta::in_memory().unwrap();
+    let p = meta.create_project("Shipped", None).unwrap();
+    let state = state_in(dir.path(), meta);
+    let state = crate::AppState {
+        query: state.query.clone().keeping_long(),
+        ..state
+    };
+    let seen = |release: &str, days: i64| {
+        let ts = chrono::Utc::now() - chrono::Duration::days(days);
+        openlens_event::Event {
+            uuid: format!("e-{release}"),
+            project: p.id.clone(),
+            event: "$pageview".into(),
+            distinct_id: "u1".into(),
+            session_id: Some(format!("s-{release}")),
+            timestamp: ts,
+            received_at: ts,
+            url: None,
+            path: Some("/".into()),
+            feature: None,
+            role: None,
+            account: None,
+            plan: None,
+            environment: "production".into(),
+            release: Some(release.into()),
+            flags: None,
+            properties: "{}".into(),
+        }
+    };
+    {
+        let mut writer = state.writer.lock().unwrap();
+        writer.append(&[seen("v1", 9), seen("v2", 6)]).unwrap();
+        writer.flush().unwrap();
+    }
+    let newest = async || {
+        let input = ListInput {
+            project: p.id.clone(),
+            environment: None,
+        };
+        let r = List::run(&state, &Caller::default(), input).await.unwrap();
+        assert_eq!(r.releases[0].release, "v2");
+        r.releases[0].changes.clone().unwrap()
+    };
+    let first = newest().await;
+    assert_eq!(first.state, State::NotComparedYet);
+    assert_eq!(first.with.as_deref(), Some("v1"));
+    let mut later = first;
+    for _ in 0..200 {
+        if later.state != State::NotComparedYet {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        later = newest().await;
+    }
+    assert_eq!(later.state, State::Compared);
+    assert!(later.better.is_some() && later.worse.is_some());
+}
+
+/// D-310: the board of Home that a page asks for beside its own numbers does
+/// not take the slot of the pages: a reader who goes from role to role starts
+/// one for each, and they go on after the page is gone.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_board_read_beside_a_page_leaves_a_slot_to_the_pages() {
+    let dir = tempfile::tempdir().unwrap();
+    let meta = openlens_meta::Meta::in_memory().unwrap();
+    let p = meta.create_project("Beside", None).unwrap();
+    let state = state_in(dir.path(), meta);
+    let f = crate::board_query::BoardQuery::default()
+        .filters("UTC")
+        .unwrap();
+    let (beside, _, asked, _) = super::owned(&state, &p.id, &f, None);
+    assert!(beside.query.is_behind_pages() && !state.query.is_behind_pages());
+    // It is the board of Home all the same: kept for it.
+    super::board(&beside, &p.id, &asked, None).await.unwrap();
+    assert!(super::warm(&state, &p.id, &f, None));
 }

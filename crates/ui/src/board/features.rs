@@ -1,236 +1,163 @@
-//! What people use most (#618, #1059): the five most used features, each
-//! with its share of the active users, its curve over the window and the
-//! days before it, its change against the days before and what the open
-//! finding on it concludes (`Board::feature_signals`, #1148);
-//! beside it, the most done tasks (the features with a success event)
-//! and how often they succeed. Every length is an SVG attribute (the CSP
-//! forbids `style`).
+//! What people use (#1315): the five features most people used, each with its
+//! share of people, how that share moved, and the share that finished. One
+//! sentence names the one that grew the most and the one that fell the most,
+//! when the engine calls the change clear.
 
+use super::states;
+use crate::feature_line::{Change, FeatureLine, Finished, feature_lines};
 use crate::*;
-use openlens_engine::{FeatureCurve, FeatureUse};
+use openlens_engine::{BoardBlock, FeatureUse, ShareChange};
 
-/// How many features the list shows.
-const TOP: usize = openlens_engine::board_curves::FEATURES;
+/// How many features the card lists.
+const TOP: usize = 5;
 
-/// How many tasks the card shows.
-const TASKS: usize = 4;
-
-/// The map health finding for a success event every user reaches.
-fn always_finding(pid: &str, key: &str) -> String {
-    format!(
-        "/p/{pid}/features#{}",
-        crate::features::finding_anchor("success_always", Some(key))
-    )
+/// The share before, with the engine's word on whether the change is clear.
+/// Without a range, nothing is.
+fn change(before: Option<f64>, change: Option<&ShareChange>) -> Option<Change> {
+    Some(Change {
+        before: before?,
+        clear: change.and_then(|c| c.clear) == Some(true),
+    })
 }
 
-/// A feature's users in the window against the days before: "↑ 6%",
-/// "Same", "2× more", "New"; nothing to compare with without a window. A
-/// count has no range, so it has an arrow and no colour (D-253). With anonymous
-/// users, the change is made before the averages are rounded (D-322).
-fn change(users: Option<&FeatureCurve>) -> Markup {
-    let Some(c) = users else {
-        return html! { span.muted { "—" } };
-    };
-    let (now, before) = (c.now, c.before);
-    let text = if before <= 0 {
-        if now > 0 { "New" } else { "—" }.to_owned()
-    } else {
-        let r = c.change.map_or(now as f64 / before as f64, |c| 1.0 + c);
-        let d = (r - 1.0) * 100.0;
-        if r >= 2.0 {
-            format!("{r:.0}× more")
-        } else if d.abs() < 0.5 {
-            "Same".to_owned()
-        } else if d > 0.0 {
-            format!("↑ {d:.0}%")
-        } else {
-            format!("↓ {:.0}%", -d)
-        }
-    };
-    html! { span.delta.flat { (text) } }
+fn name(x: &FeatureUse) -> &str {
+    x.name.as_deref().unwrap_or(&x.key)
 }
 
-/// "Used by this week" for the default window, else "Used by".
-fn used_by(b: &Board) -> &'static str {
-    match &b.window {
-        Some(w) if w.days == 7 && w.release.is_none() && w.until.is_none() => "Used by this week",
-        _ => "Used by",
-    }
-}
-
-/// A feature's curve, with the window's releases marked.
-fn curve(b: &Board, c: Option<&FeatureCurve>) -> Markup {
-    let (Some(curves), Some(c)) = (&b.curves, c) else {
-        return html! {};
-    };
-    let days: Vec<&str> = curves.series.iter().map(|d| d.day.as_str()).collect();
-    let marks: Vec<usize> = super::charts::release_days(&days, super::charts::window_releases(b))
-        .into_iter()
-        .map(|(i, _)| i)
-        .collect();
-    let points: Vec<Option<f64>> = c.daily.iter().map(|n| Some(*n as f64)).collect();
-    super::charts::sparkline(&points, &marks, 110.0, 24.0)
-}
-
-/// The section: the list and the tasks side by side.
-pub(super) fn features(pid: &str, f: &Filters, b: &Board) -> Markup {
-    // Adoption is over the active users of the same period: the last 30
-    // days (MAU), or the board's window (D-161, D-060).
-    let active = b
-        .window
-        .as_ref()
-        .map_or(b.users.mau, |w| w.current.users)
-        .max(1);
-    // The engine's order (most users first), as its curves were read.
-    let top: Vec<(&FeatureUse, Vec<openlens_engine::Signal>)> = b
+/// The most used features, the largest share first; ties keep the order of
+/// the engine. Each with its share of the `total` active people.
+fn top(b: &Board, total: i64) -> Vec<(&FeatureUse, f64)> {
+    let mut all: Vec<(&FeatureUse, f64)> = b
         .features
         .iter()
         .filter(|x| x.users > 0)
-        .take(TOP)
-        .map(|x| (x, b.feature_signals(x)))
+        .map(|x| {
+            let share = x.share.unwrap_or(x.users as f64 / total.max(1) as f64);
+            (x, share)
+        })
         .collect();
-    // The declared features nobody used, where the map does not expect it:
-    // named under the list, with the engine's words for it.
-    let unused: Vec<(&FeatureUse, &str)> = b
-        .features
-        .iter()
-        .filter_map(|x| Some((x, b.not_used(x)?)))
-        .collect();
-    let curve_of = |key: &str| {
-        b.curves
-            .as_ref()
-            .and_then(|c| c.features.iter().find(|x| x.key == key))
+    all.sort_by(|a, z| z.1.total_cmp(&a.1));
+    all.truncate(TOP);
+    all
+}
+
+/// "Export grew the most, Reports fell the most.": clear changes only.
+/// Nothing when there is no period before to compare with.
+fn moves(b: &Board) -> Option<String> {
+    let m = b.feature_moves.as_ref()?;
+    let named = |key: Option<&String>| {
+        let key = key?;
+        let known = b.features.iter().find(|x| x.key == *key);
+        Some(known.map_or(key.as_str(), name).to_owned())
     };
+    Some(match (named(m.grew.as_ref()), named(m.fell.as_ref())) {
+        (Some(up), Some(down)) => format!("{up} grew the most, {down} fell the most."),
+        (Some(up), None) => format!("{up} grew the most."),
+        (None, Some(down)) => format!("{down} fell the most."),
+        (None, None) => "No clear change in this period.".to_owned(),
+    })
+}
+
+/// "231 of 312 people." and, with a value before, whether the difference
+/// says something.
+fn detail(b: &Board, x: &FeatureUse, total: i64) -> Markup {
+    let small = |c: Option<&ShareChange>| c.and_then(|c| c.clear) == Some(false);
+    let before = x.before.as_ref();
+    let used = small(before.and_then(|p| p.share_change.as_ref()));
+    let finished = small(before.and_then(|p| p.finished_change.as_ref()));
     html! {
-        section.stack aria-labelledby="use-h" {
-            div.section-head {
-                h2 id="use-h" { "What people use most" } // no_detail: the link beside it and each row open their pages
-                @if !shared() && !b.features.is_empty() {
-                    a.small href=(detail_url(pid, "/features", f)) {
-                        "All features"
-                    }
-                }
+        (name(x)) ": " (compact(x.users)) " of " (super::measures::people(total))
+        // The people of a period are then an average of its days (D-322).
+        @if b.population.is_some() { " on an average day" }
+        "."
+        @if used { " The difference is too small to call." }
+        @if finished && !used { " For those who finished, the difference is too small to call." }
+        @if let Some(why) = &x.no_before { " " (why) }
+    }
+}
+
+/// Without a feature map: what it is, and what to ask the agent for one. A
+/// shared page says only that there is none.
+fn no_map(p: &ProjectInfo<'_>) -> Markup {
+    html! {
+        @if shared() {
+            p.muted { "This app has no list of its features yet." }
+        } @else {
+            p {
+                "Your coding agent can read the features in the code of the app and write them in "
+                code { "openlens.features.yaml" }
+                ". Home then says which ones people use, and who finishes what they start. Paste this to your agent:"
             }
-            div.use {
-                div.card.table-card {
-                    @if top.is_empty() {
-                        p.muted.pad { "No feature has been used yet. Features come from " code { "data-feature" } " attributes and the feature map." }
-                    } @else {
-                        div.scroll { table.stacked {
-                            thead { tr {
-                                th scope="col" { "Feature" }
-                                th scope="col" { (used_by(b)) }
-                                th scope="col" { (curve_days(b)) }
-                                th.num scope="col" { "vs before" }
-                                th scope="col" { "Finding" }
-                            } }
-                            tbody {
-                                @for (i, (x, signals)) in top.iter().enumerate() {
-                                    @let adoption = x.share.unwrap_or(x.users as f64 / active as f64);
-                                    @let c = curve_of(&x.key);
-                                    tr {
-                                        th scope="row" {
-                                            span.muted.num { (i + 1) ". " }
-                                            (feature_link(pid, &x.key, x.name.as_deref().unwrap_or(&x.key), x.declared, f))
-                                        }
-                                        td title={ (compact(x.users)) (if x.users == 1 { " user" } else { " users" }) } {
-                                            (super::charts::bar_with(adoption, &format!("{} · {}", pct(adoption), compact(x.users))))
-                                        }
-                                        td { (curve(b, c)) }
-                                        td.num { (change(c)) }
-                                        td {
-                                            @if let Some(s) = signals.first() {
-                                                span class={ "tag tone-" (s.tone) } { (s.label) }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        } }
-                        p.muted.small.pad {
-                            "Of the " (compact(active)) " users active " (super::period(b, "in the last 30 days")) "."
-                        }
-                    }
-                    @if let Some((_, label)) = unused.first() {
-                        p.muted.small.pad {
-                            (label) ": "
-                            @for (i, (x, _)) in unused.iter().enumerate() {
-                                @if i > 0 { ", " }
-                                (feature_link(pid, &x.key, x.name.as_deref().unwrap_or(&x.key), x.declared, f))
-                            }
-                            "."
-                        }
-                    }
-                }
-                (tasks(pid, f, b))
-            }
+            (crate::rows::copy_text(
+                "map-prompt",
+                "What to ask your agent",
+                &crate::setup_progress::map_prompt(p.name, p.id),
+            ))
+            (crate::copy_button::script())
         }
     }
 }
 
-/// The curve column's header: the days it spans.
-fn curve_days(b: &Board) -> String {
-    b.curves.as_ref().map_or_else(
-        || "Curve".to_owned(),
-        |c| format!("{} days", c.series.len()),
-    )
-}
-
-/// Whether `x` is a task the card can count: declared, with a success
-/// event reached.
-fn is_task(x: &FeatureUse) -> bool {
-    x.declared && x.users > 0 && x.completed_users > 0
-}
-
-/// Most done tasks: the features with a success event, by success events
-/// reached, with the share of their users who reached it. A success
-/// every user reaches may fire on entry (#612): it is said under the
-/// list, with its Map health finding, and the reader knows which.
-fn tasks(pid: &str, f: &Filters, b: &Board) -> Markup {
-    let mut done: Vec<&FeatureUse> = b.features.iter().filter(|x| is_task(x)).collect();
-    done.sort_by_key(|x| std::cmp::Reverse(x.completed));
-    done.truncate(TASKS);
-    let always: Vec<&FeatureUse> = done
+/// The card.
+pub(super) fn features(p: &ProjectInfo<'_>, f: &Filters, b: &Board) -> Markup {
+    let pid = p.id;
+    // Over the active people of the same period: the board's window, or the
+    // last 30 days.
+    let total = b.window.as_ref().map_or(b.users.mau, |w| w.current.users);
+    let top = top(b, total);
+    let hrefs: Vec<Option<String>> = top
         .iter()
-        .copied()
-        .filter(|x| x.success_always())
+        .map(|(x, _)| {
+            let path = format!("/features/{}", url_enc(&x.key));
+            (x.declared && !shared()).then(|| detail_url(pid, &path, f))
+        })
         .collect();
+    let lines: Vec<FeatureLine<'_>> = top
+        .iter()
+        .zip(&hrefs)
+        .map(|((x, share), href)| {
+            let before = x.before.as_ref();
+            FeatureLine {
+                name: name(x),
+                href: href.as_deref(),
+                share: *share,
+                change: change(
+                    before.and_then(|p| p.share_before),
+                    before.and_then(|p| p.share_change.as_ref()),
+                ),
+                finished: x.success_rate.map_or(Finished::NoEndStep, |r| {
+                    Finished::Share(
+                        r,
+                        change(
+                            before.and_then(|p| p.finished_before),
+                            before.and_then(|p| p.finished_change.as_ref()),
+                        ),
+                    )
+                }),
+                detail: detail(b, x, total),
+            }
+        })
+        .collect();
+    let declared = b.features.iter().filter(|x| x.declared).count();
     html! {
-        div.card.pad.tasks {
-            div.section-head {
-                h3 { "Most done tasks" }
-                @if !done.is_empty() { span.small.muted { "Succeed" } }
-            }
-            @if done.is_empty() {
-                p.muted.small { "No task done yet: a task is a feature with a success event in the feature map." }
-            }
-            @for x in &done {
-                @let rate = x.success_rate.unwrap_or(0.0);
-                @let name = x.name.as_deref().unwrap_or(&x.key);
-                @let row = html! {
-                    b { (name) }
-                    span.small.muted.num { (compact(x.completed)) " done" }
-                    span class="delta flat" { (pct(rate)) }
-                };
-                @if shared() { div.task { (row) } }
-                @else { a.task href=(detail_url(pid, &format!("/features/{}", url_enc(&x.key)), f)) { (row) } }
-            }
-            @for x in &always {
-                p.small.muted {
-                    @if shared() { (x.name.as_deref().unwrap_or(&x.key)) }
-                    @else { a href=(always_finding(pid, &x.key)) { (x.name.as_deref().unwrap_or(&x.key)) } }
-                    ": every user reached its success event. Check that it does not fire on entry."
+        section.card.home-card aria-labelledby="use-h" {
+            div.title-row {
+                h2 id="use-h" { "What people use" } // no_detail: the link beside it and each line open their pages
+                (crate::glossary::bubble("about-use", "What people use", html! { "Share of people who used each one, and share of them who finished." }))
+                @if !shared() && declared > 0 {
+                    a.small.mlink href=(detail_url(pid, "/features", f)) {
+                        @if declared == 1 { "The feature" } @else { "All " (declared) " features" }
+                    }
                 }
             }
-            @if !done.is_empty() {
-                p.small.muted { "Done counts everyone, visitors included. Succeed is the share of the feature's users." }
-            }
-            @if !shared() {
-                p.small {
-                    a href=(detail_url(pid, "/features", f)) { "All tasks" }
-                    " · "
-                    a href=(detail_url(pid, "/flows?to=success", f)) { "Paths to success" }
-                }
+            @if b.map_version.is_none() { (no_map(p)) }
+            (super::notices::compares_from(b))
+            @if lines.is_empty() {
+                @if b.map_version.is_some() { p.muted { "No feature was used in this period." } }
+            } @else {
+                @if let Some(said) = moves(b) { p { (said) } }
+                (states::unread(b, BoardBlock::FeatureMoves))
+                (feature_lines(&lines))
             }
         }
     }

@@ -211,6 +211,40 @@ async fn a_run_twice_its_usual_time_alerts_only_with_a_rule() {
     assert!(!open(&h, &p.id, "rule:slow"));
 }
 
+/// Two slow runs in a row are one alert, as live, and the rule's wait and
+/// its minimum of runs count.
+#[tokio::test]
+async fn the_replay_of_a_slow_job_counts_what_would_be_announced() {
+    let (h, p) = TestHost::new();
+    let t0 = chrono::Utc::now().timestamp() - 10 * 3600;
+    for (k, ms) in [1000, 1010, 1020, 1030, 1000, 2600, 2600, 1000]
+        .into_iter()
+        .enumerate()
+    {
+        let run = CheckInInput {
+            ms: Some(ms),
+            ..input("export")
+        };
+        record(h.meta(), &p.id, &run, t0 + k as i64 * 3600).unwrap();
+    }
+    let now = chrono::DateTime::from_timestamp(t0 + 8 * 3600, 0).unwrap();
+    let rule = serde_json::json!({"measure": "job_time", "subject": "export", "value": 200});
+    set(&h, &p, "slow", rule).await.unwrap();
+    let r = replay(&h, &p, "slow", now).await;
+    assert_eq!(r.times, 1, "{r:?}");
+    let (start, end) = (t0 + 5 * 3600, t0 + 7 * 3600);
+    assert_eq!((r.firings[0].start, r.firings[0].end), (start, Some(end)));
+    for (fields, times) in [
+        (serde_json::json!({"wait_minutes": 90}), 1),
+        (serde_json::json!({"wait_minutes": 150}), 0),
+        (serde_json::json!({"wait_minutes": 0, "min_sample": 8}), 0),
+    ] {
+        set(&h, &p, "slow", fields).await.unwrap();
+        let r = replay(&h, &p, "slow", now).await;
+        assert_eq!(r.times, times, "{r:?}");
+    }
+}
+
 #[tokio::test]
 async fn a_declared_gap_is_watched_from_the_first_check_in() {
     let (h, p) = TestHost::new();

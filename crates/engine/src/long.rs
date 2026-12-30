@@ -54,6 +54,8 @@ pub struct Long<'a> {
     /// included.
     began: DateTime<Utc>,
     oldest: Mutex<Option<DateTime<Utc>>>,
+    /// For how long the queries of those counted with this board ran.
+    counted: Mutex<Duration>,
 }
 
 impl<'a> Long<'a> {
@@ -74,6 +76,7 @@ impl<'a> Long<'a> {
             means: format!("{version:?} {anyone:?}"),
             began: Utc::now(),
             oldest: Mutex::default(),
+            counted: Mutex::default(),
         }
     }
 
@@ -142,7 +145,13 @@ impl<'a> Long<'a> {
         let kept = self.q.kept();
         let how_long = |took| {
             let on = self.q.keeps_long() && !kept.forgotten_since(self.project, self.began);
-            if on { keep(took) } else { Duration::ZERO }
+            let how_long = if on { keep(took) } else { Duration::ZERO };
+            if !how_long.is_zero()
+                && let Ok(mut counted) = self.counted.lock()
+            {
+                *counted = counted.saturating_add(took);
+            }
+            how_long
         };
         let d = kept.get(self.project, what, key, how_long, compute).await?;
         if d.at < self.began
@@ -151,6 +160,13 @@ impl<'a> Long<'a> {
             *oldest = Some(oldest.map_or(d.at, |o| o.min(d.at)));
         }
         Ok(d.value)
+    }
+
+    /// For how long the queries of the numbers counted with this board ran,
+    /// of those that the next boards will not count again (D-360).
+    #[must_use]
+    pub fn counted(&self) -> Duration {
+        self.counted.lock().map_or(Duration::ZERO, |c| *c)
     }
 
     /// When the oldest of the numbers read so far was counted, among those

@@ -26,12 +26,17 @@ pub mod alerts;
 pub mod announcements;
 pub mod approvals;
 pub mod ask;
+pub mod audit;
 pub mod board;
 pub mod capacity;
+mod days;
 pub mod delivery;
 pub mod dependencies;
 pub mod deploys;
+pub mod digest;
 pub mod documents;
+pub mod errors;
+pub mod events;
 pub mod evidence;
 pub mod explore;
 pub mod features;
@@ -53,7 +58,9 @@ pub mod maintenance;
 pub mod mood;
 pub mod orders;
 pub mod pages;
+pub mod people;
 pub mod portfolio;
+pub mod projects;
 pub mod release_notes;
 pub mod releases;
 pub mod replays;
@@ -65,6 +72,7 @@ pub mod setup;
 pub mod status_page;
 pub mod storage;
 pub mod subscriptions;
+pub mod surveys;
 pub mod tickets;
 pub mod tokens;
 pub mod uptime;
@@ -132,6 +140,7 @@ pub const fn spec<C: Command>() -> Spec {
 pub const REGISTRY: &[Spec] = &[
     spec::<goals::List>(),
     spec::<goals::Set>(),
+    spec::<goals::ChangeGoal>(),
     spec::<goals::Delete>(),
     spec::<goals::SetObjective>(),
     spec::<goals::DeleteObjective>(),
@@ -176,10 +185,14 @@ pub const REGISTRY: &[Spec] = &[
     spec::<findings::Close>(),
     // Next actions (#715, D-114).
     spec::<actions::Next>(),
+    spec::<actions::Curve>(),
+    spec::<actions::PastDecisions>(),
     spec::<actions::Propose>(),
     spec::<actions::AskMore>(),
     spec::<actions::Approve>(),
     spec::<actions::Dismiss>(),
+    spec::<actions::Undo>(),
+    spec::<actions::Predict>(),
     // Product memory: what was tried, dismissed and predicted (#1092).
     spec::<learnings::List>(),
     spec::<deploys::RotateHook>(),
@@ -197,8 +210,12 @@ pub const REGISTRY: &[Spec] = &[
     spec::<ask::Sql>(),
     spec::<ask::Vitals>(),
     spec::<ask::Goals>(),
+    spec::<ask::lookups::GetTrend>(),
+    spec::<ask::lookups::GetPage>(),
+    spec::<ask::lookups::GetFeedback>(),
     spec::<flags::List>(),
     spec::<flags::Update>(),
+    spec::<flags::GetEffects>(),
     // Explore (#507).
     spec::<explore::GetPerson>(),
     spec::<explore::Breakdown>(),
@@ -271,21 +288,31 @@ pub const REGISTRY: &[Spec] = &[
     spec::<jobs::SetAvailability>(),
     // Capacity follows the host (#606).
     spec::<capacity::Get>(),
+    spec::<audit::List>(),
     // The S3 destination (#1227).
     spec::<storage::Get>(),
     spec::<storage::DeleteLeftovers>(),
     spec::<storage::BringBack>(),
+    // What a project collected, erased (#1412).
+    spec::<projects::EraseData>(),
     // The portfolio across projects (#717).
     spec::<portfolio::Get>(),
+    // The errors of a period.
+    spec::<errors::List>(),
     // What users say (#718).
     spec::<feedback::List>(),
     spec::<feedback::Record>(),
+    // The micro-surveys and their answers (#1398).
+    spec::<surveys::List>(),
     // Searches with no result and help asked for (#1104).
     spec::<searches::List>(),
     // What becomes of the AI features' answers (#1101).
     spec::<ai_outcomes::Outcomes>(),
     // Account health (#719).
     spec::<accounts::List>(),
+    // The weekly digest by email, for the caller (#1446, D-436).
+    spec::<digest::Subscribe>(),
+    spec::<digest::Unsubscribe>(),
     // Recurring revenue (#1102, D-251).
     spec::<subscriptions::Record>(),
     spec::<subscriptions::Report>(),
@@ -294,6 +321,7 @@ pub const REGISTRY: &[Spec] = &[
     // What the agent did on a project, and its status lines (#805).
     spec::<setup::GetActivity>(),
     spec::<setup::Note>(),
+    spec::<setup::GetArrivals>(),
     // API tokens belong to a team member (#807, D-127).
     spec::<tokens::List>(),
     spec::<tokens::Create>(),
@@ -313,18 +341,23 @@ pub const REGISTRY: &[Spec] = &[
     spec::<views::Insights>(),
     spec::<views::KpiReport>(),
     // Pages and their heatmap (#961).
+    spec::<events::Summary>(),
     spec::<pages::List>(),
     spec::<pages::GetClickMap>(),
     // One recorded session as moments (#961).
+    spec::<replays::List>(),
     spec::<replays::Digest>(),
     // Frictions across recorded sessions (#961).
     spec::<frictions::List>(),
     // A feature's health in words (#1062).
     spec::<features::Health>(),
+    spec::<features::Trend>(),
     spec::<features::Handbook>(),
     spec::<features::Subtraction>(),
     // The change brief (#1088).
     spec::<features::Brief>(),
+    // One value of the map (D-420).
+    spec::<features::SetChurnWindow>(),
     // What the data allow to say (#1095).
     spec::<evidence::Compare>(),
     spec::<evidence::Chart>(),
@@ -333,6 +366,8 @@ pub const REGISTRY: &[Spec] = &[
     spec::<usage::Rhythm>(),
     // The shape of use (#1105).
     spec::<usage::Shape>(),
+    // The people of a period.
+    spec::<people::List>(),
     // The journeys people really take, as a test spec (#1093).
     spec::<journeys::Export>(),
 ];
@@ -413,7 +448,7 @@ pub trait Host: Sync {
     fn project(&self, id: &str) -> impl Future<Output = Option<Project>> + Send;
     /// The project's latest valid feature map, with its version.
     fn feature_map(&self, project: &str) -> impl Future<Output = Option<(FeatureMap, i64)>> + Send;
-    /// The board for these filters (cached by the host).
+    /// What Home shows for these filters (cached by the host).
     fn board(
         &self,
         project: &str,
@@ -421,7 +456,7 @@ pub trait Host: Sync {
         map: Option<(&FeatureMap, i64)>,
     ) -> impl Future<Output = crate::Result<Board>> + Send;
     /// The whole board for these filters: [`Self::board`] and the parts
-    /// computed on demand (#1198; both cached by the host).
+    /// computed on demand (#1198, #1318; all cached by the host).
     fn full_board(
         &self,
         project: &str,
@@ -430,14 +465,25 @@ pub trait Host: Sync {
     ) -> impl Future<Output = crate::Result<FullBoard>> + Send {
         async move {
             let home = self.board(project, f, map).await?;
-            let detail = Box::pin(crate::board_detail(self.query(), project, f, map, &home));
-            let detail = detail.await?;
-            Ok(FullBoard::of(home, detail))
+            let q = self.query();
+            let long = crate::Long::of(q, project, f, map.map(|(_, v)| v)).await;
+            let aside = Box::pin(crate::board_aside(q, project, f, map, &home, &long)).await?;
+            aside.all_read()?;
+            let detail = crate::board_detail(q, project, f, map, &home, &aside);
+            let detail = Box::pin(detail).await?;
+            Ok(FullBoard::of(home, aside, detail))
         }
     }
     /// What happened in the project over the last `days` (releases first
     /// seen, changes, alerts, notes).
     fn changes(&self, project: &str, releases: &[(String, String)], days: i64) -> Vec<Change>;
+    /// Compare the newest releases of the environment that are not compared
+    /// yet, without waiting for them: the next `releases.list` has their
+    /// better and worse counts (#1367). A host that does no work behind its
+    /// pages leaves them out.
+    fn compare_releases(&self, project: &str, environment: &str) {
+        let _ = (project, environment);
+    }
     /// The alert level of one of the project's environments (`notify` or
     /// `log`, #410), from the rules the host keeps.
     fn alert_level(&self, project: &str, env: &str) -> String;
@@ -545,10 +591,22 @@ pub trait Host: Sync {
     ) -> impl Future<Output = Result<storage::ColdDays, Error>> + Send {
         async { Err(Error::Invalid(NO_S3.to_owned())) }
     }
-    /// Who receives the weekly digest by email (#1113): the handbook says
-    /// which owners do. Nobody by default.
+    /// Erase what a project collected and keep the project (#1412).
+    fn erase_collected(
+        &self,
+        project: &str,
+    ) -> impl Future<Output = Result<projects::Erased, Error>> + Send {
+        let _ = project;
+        async { Err(Error::Invalid("this host stores no events".to_owned())) }
+    }
+    /// The addresses that the server's settings send the weekly digest to
+    /// (#1113), for every project. Nobody by default.
     fn digest_to(&self) -> Vec<String> {
         Vec::new()
+    }
+    /// Whether the weekly digest can be emailed (#1446). Not by default.
+    fn digest_mail(&self) -> digest::Mail {
+        digest::Mail::NoServer
     }
     /// Every feature's health for the handbook (#1081, D-174), as the host
     /// keeps it for map `version`; none while it is being read, and the

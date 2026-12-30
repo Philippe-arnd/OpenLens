@@ -17,9 +17,13 @@ use crate::churn::Quiet;
 use crate::forms::FormStats;
 use crate::keylist::held;
 use crate::{
-    AcquisitionRow, Audience, BreakdownRow, ChurnReport, EngineError, EventRow, Filters, Flow,
-    FlowQuery, Live, Touch, VitalReport,
+    AcquisitionReport, Audience, BreakdownRow, ChurnReport, EngineError, EventRow, Filters, Live,
+    QuietUser, Touch, VitalReport,
 };
+
+mod flows;
+
+pub use flows::{FlowReport, Flows, FlowsInput, flow_query};
 
 /// The query the SQL page opens with.
 pub const DEFAULT_SQL: &str = "SELECT event, count(*) AS n FROM events\nWHERE date >= current_date - INTERVAL '7 days'\nGROUP BY event ORDER BY n DESC";
@@ -52,7 +56,18 @@ pub struct PersonInput {
     pub project: String,
     /// The app's user id.
     pub distinct_id: String,
+    /// The environment and the zone of [`Profile::activity`]; the defaults
+    /// (production, UTC days) when absent.
+    #[serde(default)]
+    pub filters: Filters,
+    /// The last days of [`Profile::activity`], 1 to [`MAX_PERSON_DAYS`];
+    /// when absent, the period of `filters`, else 30 days.
+    #[serde(default)]
+    pub days: Option<i64>,
 }
+
+/// The most [`PersonInput::days`].
+pub const MAX_PERSON_DAYS: i64 = super::days::MAX_DAYS;
 
 /// A person's profile: what is known of them, their roles over time,
 /// their recordings and their last 100 events.
@@ -70,6 +85,9 @@ pub struct Profile {
     /// At risk and why, stage, first touch, account health, latest
     /// session and features (#1063); none when it could not be read.
     pub story: Option<crate::person_story::Story>,
+    /// Their days, sessions, errors and features over the period asked
+    /// (#1404); none when they could not be read.
+    pub activity: Option<crate::person_period::PersonPeriod>,
     /// Their answers to the mood check, newest first (#1120): only for a
     /// caller who may read what users wrote (an admin, D-116), else empty.
     pub mood: Vec<crate::mood_score::PersonAnswer>,
@@ -88,6 +106,7 @@ impl Serialize for Profile {
             "replays": self.replays,
             "events": self.events,
             "story": self.story,
+            "activity": self.activity,
             "mood": self.mood,
         })
         .serialize(s)
@@ -119,6 +138,11 @@ impl Command for GetPerson {
         if who.is_empty() || who.len() > 200 {
             return Err(Error::Invalid("No such person.".into()));
         }
+        let f = crate::person_period::filters(input.filters, &who);
+        let period = match super::days::period(host, &p.id, f, input.days).await {
+            Err(e @ Error::Invalid(_)) => return Err(e),
+            r => r.ok(),
+        };
         let with_version = host.feature_map(&p.id).await;
         let map = with_version.as_ref().map(|(m, _)| m);
         let person = host.meta().person(&p.id, &who).ok().flatten();
@@ -152,6 +176,19 @@ impl Command for GetPerson {
         )
         .await
         .ok();
+        let activity = match period {
+            Some((f, period)) => crate::person_period::read(
+                host.query(),
+                &p.id,
+                with_version.as_ref(),
+                &f,
+                period,
+                &who,
+            )
+            .await
+            .ok(),
+            None => None,
+        };
         // Their answers to the mood check (#1120): only for who may read
         // what users wrote (an admin, D-116).
         let mood = if caller.detail {
@@ -168,6 +205,7 @@ impl Command for GetPerson {
             replays,
             events,
             story,
+            activity,
             mood,
         })
     }
@@ -259,7 +297,8 @@ pub struct AcquisitionInput {
     pub project: String,
     /// The board filters.
     pub filters: Filters,
-    /// `channel` (default), `source`, `campaign` or `referrer`.
+    /// `channel` (default), `source`, `campaign`, `referrer` or `page` (the
+    /// first page).
     #[serde(default)]
     pub by: Option<String>,
     /// `first` (default) or `last`.
@@ -270,26 +309,27 @@ pub struct AcquisitionInput {
 /// The acquisition table, with what it is grouped by.
 #[derive(Debug, Clone, Serialize)]
 pub struct Acquisition {
-    /// `channel`, `source`, `campaign` or `referrer`.
+    /// `channel`, `source`, `campaign`, `referrer` or `page`.
     pub by: &'static str,
     /// Grouped by the last touch rather than the first.
     pub last: bool,
-    /// The rows.
-    pub rows: Vec<AcquisitionRow>,
+    /// The rows, and the steps of the whole project.
+    #[serde(flatten)]
+    pub report: AcquisitionReport,
 }
 
-/// What an acquisition table is grouped by: `source`, `campaign` or
-/// `referrer` when asked, `channel` otherwise.
+/// What an acquisition table is grouped by: `source`, `campaign`, `referrer`
+/// or `page` when asked, `channel` otherwise.
 #[must_use]
 pub fn acquisition_by(by: Option<&str>) -> &'static str {
-    ["source", "campaign", "referrer"]
+    ["source", "campaign", "referrer", "page"]
         .into_iter()
         .find(|b| by == Some(*b))
         .unwrap_or("channel")
 }
 
-/// `explore.acquisition`: users per channel, source, campaign or referrer
-/// (#226).
+/// `explore.acquisition`: users per channel, source, campaign, referrer
+/// or first page (#226), and the steps from a visit to a habit (#1354).
 pub struct GetAcquisition;
 
 impl Command for GetAcquisition {
@@ -308,10 +348,11 @@ impl Command for GetAcquisition {
         let last = input.touch.as_deref() == Some("last");
         let touch = if last { Touch::Last } else { Touch::First };
         let map = map(host, &p.id).await;
-        let rows = crate::acquisition(host.query(), &p.id, map.as_ref(), &input.filters, by, touch)
-            .await
-            .map_err(unavailable)?;
-        Ok(Acquisition { by, last, rows })
+        let report =
+            crate::acquisition_report(host.query(), &p.id, map.as_ref(), &input.filters, by, touch)
+                .await
+                .map_err(unavailable)?;
+        Ok(Acquisition { by, last, report })
     }
 }
 
@@ -357,23 +398,38 @@ impl Command for GetLifecycle {
     }
 }
 
+/// The input of `explore.forms`.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct FormsInput {
+    /// Project id.
+    pub project: String,
+    /// The board filters.
+    #[serde(default)]
+    pub filters: Filters,
+    /// The last days read, 1 to 90; when absent, the period of `filters`,
+    /// else 30 days.
+    #[serde(default)]
+    pub days: Option<i64>,
+}
+
 /// `explore.forms`: the forms and where people give up (#232).
 pub struct Forms;
 
 impl Command for Forms {
     const NAME: &'static str = "explore.forms";
     const ACCESS: Access = Access::Read;
-    type Input = FilteredInput;
+    type Input = FormsInput;
     type Output = Vec<FormStats>;
 
     async fn run<H: Host>(
         host: &H,
         _: &Caller,
-        input: FilteredInput,
+        input: FormsInput,
     ) -> Result<Vec<FormStats>, Error> {
         let p = project(host, &input.project).await?;
+        let (f, period) = super::days::period(host, &p.id, input.filters, input.days).await?;
         let map = map(host, &p.id).await;
-        crate::forms::forms(host.query(), &p.id, map.as_ref(), &input.filters)
+        crate::forms::forms_over(host.query(), &p.id, map.as_ref(), &f, &period)
             .await
             .map_err(unavailable)
     }
@@ -394,16 +450,38 @@ pub struct ChurnInput {
     pub quiet: Quiet,
 }
 
-/// The churn report of `p`, with `f` or the defaults (UTC days).
-async fn churn_report<H: Host>(
+/// The report of `explore.churn` for its page, which does not wait for the
+/// numbers that take long: also whether the caller has to start counting
+/// them ([`crate::churn::count_reasons`]).
+///
+/// # Errors
+/// As [`Churn`].
+pub async fn churn_at_once<H: Host>(
     host: &H,
-    p: &Project,
-    f: Option<Filters>,
-    quiet: Quiet,
-) -> crate::Result<ChurnReport> {
-    let f = f.unwrap_or_default();
+    input: ChurnInput,
+) -> Result<(ChurnReport, bool), Error> {
+    input.quiet.check().map_err(Error::Invalid)?;
+    let p = project(host, &input.project).await?;
+    let f = input.filters.unwrap_or_default();
     let map = map(host, &p.id).await;
-    crate::churn(host.query(), &p.id, map.as_ref(), &f, quiet).await
+    crate::churn::churn_at_once(host.query(), &p.id, map.as_ref(), &f, input.quiet)
+        .await
+        .map_err(unavailable)
+}
+
+/// The people of `explore.churn` who pass its limits, without the rest of
+/// the report.
+///
+/// # Errors
+/// As [`Churn`].
+pub async fn quiet_people<H: Host>(host: &H, input: ChurnInput) -> Result<Vec<QuietUser>, Error> {
+    input.quiet.check().map_err(Error::Invalid)?;
+    let p = project(host, &input.project).await?;
+    let f = input.filters.unwrap_or_default();
+    let map = map(host, &p.id).await;
+    crate::churn::quiet_people(host.query(), &p.id, map.as_ref(), &f, input.quiet)
+        .await
+        .map_err(unavailable)
 }
 
 /// `explore.churn`: who left, what differs from those who stayed, and who is
@@ -419,7 +497,9 @@ impl Command for Churn {
     async fn run<H: Host>(host: &H, _: &Caller, input: ChurnInput) -> Result<ChurnReport, Error> {
         input.quiet.check().map_err(Error::Invalid)?;
         let p = project(host, &input.project).await?;
-        churn_report(host, &p, input.filters, input.quiet)
+        let f = input.filters.unwrap_or_default();
+        let map = map(host, &p.id).await;
+        crate::churn(host.query(), &p.id, map.as_ref(), &f, input.quiet)
             .await
             .map_err(unavailable)
     }
@@ -658,6 +738,9 @@ fn free_key(taken: &[String], day: &str) -> String {
 pub struct MadeFlag {
     /// Its key.
     pub key: String,
+    /// What the change history says of it.
+    #[serde(skip)]
+    pub said: String,
 }
 
 /// `explore.make_audience`: a flag, off, listing the quiet users the
@@ -687,12 +770,17 @@ impl Command for MakeAudience {
             ));
         }
         let p = project(host, &input.project).await?;
-        let Ok(c) = churn_report(host, &p, input.filters, input.quiet).await else {
+        let list = ChurnInput {
+            project: p.id.clone(),
+            filters: input.filters,
+            quiet: input.quiet,
+        };
+        let Ok(quiet) = quiet_people(host, list).await else {
             return Err(Error::Unavailable(
                 "The churn report is unavailable.".into(),
             ));
         };
-        if c.quiet.is_empty() {
+        if quiet.is_empty() {
             return Err(Error::Invalid(
                 "No user passes these limits right now.".into(),
             ));
@@ -708,22 +796,23 @@ impl Command for MakeAudience {
         let key = free_key(&taken, &chrono::Utc::now().format("%y%m%d").to_string());
         let flag = openlens_flags::Flag {
             key: key.clone(),
-            description: format!("Win-back nudge for {} quiet users", c.quiet.len()),
+            description: format!("Win-back nudge for {} quiet users", quiet.len()),
             enabled: false,
             rollout: 100,
             roles: Vec::new(),
             accounts: Vec::new(),
             variants: Vec::new(),
             rules: Vec::new(),
-            users: c.quiet.iter().map(|a| a.distinct_id.clone()).collect(),
+            users: quiet.into_iter().map(|a| a.distinct_id).collect(),
             holdout: input.holdout.unwrap_or(20).min(50),
         };
-        flag.validate().map_err(Error::Storage)?;
-        let json = serde_json::to_string(&flag).map_err(|e| Error::Storage(e.to_string()))?;
-        host.meta()
-            .save_flag(&p.id, &flag.key, &json)
-            .map_err(|e| Error::Storage(e.to_string()))?;
-        Ok(MadeFlag { key })
+        // Never in the place of a flag made meanwhile.
+        let none = Some(crate::commands::flags::NO_FLAG);
+        let saved = crate::commands::flags::save(host.meta(), &p.id, &flag, none)?;
+        Ok(MadeFlag {
+            key,
+            said: saved.said,
+        })
     }
 }
 
@@ -767,49 +856,6 @@ impl Command for GetAudience {
     }
 }
 
-/// The input of `explore.flows`.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-pub struct FlowsInput {
-    /// Project id.
-    pub project: String,
-    /// The board filters.
-    pub filters: Filters,
-    /// Start at the first use of this feature.
-    #[serde(default)]
-    pub from: Option<String>,
-    /// `success`: only sessions that reached a success event.
-    #[serde(default)]
-    pub to: Option<String>,
-}
-
-/// The flow query of `from` (blank: none) and `to` (`success` or not).
-#[must_use]
-pub fn flow_query(from: Option<&str>, to: Option<&str>) -> FlowQuery {
-    FlowQuery {
-        from: from.filter(|s| !s.trim().is_empty()).map(str::to_owned),
-        to_success: to == Some("success"),
-    }
-}
-
-/// `explore.flows`: how sessions move between features (#224).
-pub struct Flows;
-
-impl Command for Flows {
-    const NAME: &'static str = "explore.flows";
-    const ACCESS: Access = Access::Read;
-    type Input = FlowsInput;
-    type Output = Flow;
-
-    async fn run<H: Host>(host: &H, _: &Caller, input: FlowsInput) -> Result<Flow, Error> {
-        let p = project(host, &input.project).await?;
-        let fq = flow_query(input.from.as_deref(), input.to.as_deref());
-        let map = map(host, &p.id).await;
-        crate::flows(host.query(), &p.id, map.as_ref(), &input.filters, &fq)
-            .await
-            .map_err(unavailable)
-    }
-}
-
 /// `explore.live`: what is happening now (#228).
 pub struct GetLive;
 
@@ -848,6 +894,7 @@ mod tests {
         assert_eq!(acquisition_by(None), "channel");
         assert_eq!(acquisition_by(Some("source")), "source");
         assert_eq!(acquisition_by(Some("referrer")), "referrer");
+        assert_eq!(acquisition_by(Some("page")), "page");
         assert_eq!(acquisition_by(Some("nope")), "channel");
     }
 

@@ -6,26 +6,40 @@
 import { chromium } from "playwright";
 import { mkdirSync } from "node:fs";
 import { createRequire } from "node:module";
+import { plant as decide, walk } from "./decisions.mjs";
+import { dirname, join } from "node:path";
+import { plant } from "./screens-data.mjs";
+import { cards, firstDays, mockups } from "./screens-mockups.mjs";
+import { ADMIN_PAGES, PROJECT_PAGES, eachState, withoutScript } from "./settings-states.mjs";
 
 // axe-core is injected by this test only (the dashboard ships no script).
 const axePath = createRequire(import.meta.url).resolve("axe-core/axe.min.js");
 
 const [server, token, out] = process.argv.slice(2);
 mkdirSync(out, { recursive: true });
-const pages = ["", "/events", "/pages", "/errors", "/replays", "/flags", "/surveys", "/digest", "/audience", "/flows", "/features", "/settings", "/breakdown?by=role", "/acquisition", "/churn", "/live", "/uptime", "/rules", "/rules?drafts=1", "/rules/edit", "/goals", "/revenue", "/forms", "/retention", "/actions", "/tickets", "/releases", "/handbook"];
+const pages = ["", "/events", "/pages", "/heatmap", "/heatmap?mode=rage", "/heatmap?mode=scroll", "/errors", "/replays", "/flags", "/surveys", "/digest", "/audience", "/audience?period=quarter&state=left", "/audience/visitors", "/accounts", "/accounts?sort=change", "/flows", "/features", "/map", ...PROJECT_PAGES.map((p) => p.replace("/p/default", "")), "/breakdown?by=role", "/acquisition", "/acquisition?view=lifecycle&by=channel", "/churn", "/live", "/uptime", "/rules", "/rules?drafts=1", "/rules/edit", "/goals", "/revenue", "/forms", "/retention", "/actions", "/actions/history", "/releases", "/handbook", "/ask"];
 // Pages outside a project (the owner is an admin, so /users is allowed).
-const global = ["/projects", "/users", "/welcome", "/setup", "/setup/agent"];
+const global = ["/projects", ...ADMIN_PAGES, "/welcome", "/setup", "/setup/agent"];
 
 const browser = await chromium.launch();
 const ctx = await browser.newContext({ viewport: { width: 1360, height: 900 }, deviceScaleFactor: 2, reducedMotion: "reduce" });
 const tab = await ctx.newPage();
 const problems = [];
+// A step that throws must not hide what was found before it.
+process.on("uncaughtExceptionMonitor", () => console.error(problems.join("\n")));
 tab.on("console", (m) => m.type() === "error" && problems.push(`${tab.url()}: ${m.text()}`));
 tab.on("pageerror", (e) => problems.push(`${tab.url()}: ${e.message}`));
 
 await tab.goto(`${server}/login`);
 await tab.fill("input[name=token]", token);
 await Promise.all([tab.waitForNavigation(), tab.click("button[type=submit]")]);
+
+// One screenshot per mockup of UI v4 (#1294): Home before the feature map
+// first, then the data that the other pages and every check below read.
+await firstDays(browser, server, token, out, problems);
+await plant(server, token, join(dirname(out), "demo", "meta.db"), problems);
+await mockups(browser, server, token, out, problems);
+await decide(tab, server, token, problems);
 
 for (const theme of ["light", "dark"]) {
   await tab.goto(`${server}/theme/${theme}`);
@@ -75,11 +89,47 @@ for (const [w, h] of [[1366, 768], [1280, 720]]) {
   const tabs = await tab.locator('nav.section-tabs a[aria-current="page"]').count();
   if (tabs !== 1) problems.push(`the current tab is not marked at ${w}x${h} (${tabs})`);
 }
+// The palette (#1306): the shortcut opens it, the first line that matches is
+// announced and Enter opens it; the Search link opens it too.
+await tab.goto(`${server}/p/default/events`);
+await tab.keyboard.press("Control+k");
+await tab.keyboard.type("retention");
+const active = await tab.evaluate(() => {
+  const q = document.activeElement;
+  const line = document.getElementById(q?.getAttribute("aria-activedescendant") ?? "");
+  return { field: q?.id, line: line?.getAttribute("href"), on: line?.getAttribute("aria-selected") };
+});
+if (active.field !== "palette-q" || active.line !== "/p/default/retention" || active.on !== "true") problems.push(`palette: "retention" does not have its page ready (${JSON.stringify(active)})`);
+await Promise.all([tab.waitForNavigation().catch(() => {}), tab.keyboard.press("Enter")]);
+if (!tab.url().endsWith("/p/default/retention")) problems.push(`palette: Enter stayed on ${tab.url()}`);
+await tab.click(".side .search-link");
+if (!(await tab.evaluate(() => document.querySelector("#palette").matches(":popover-open")))) problems.push("palette: the Search link did not open it");
+await tab.keyboard.type("zzqx");
+if (!(await tab.isVisible("#palette-none"))) problems.push("palette: an unknown name says nothing");
+await tab.keyboard.press("Escape");
 for (const g of global) {
   const r = await tab.goto(`${server}${g}`);
   if (!r || r.status() !== 200) problems.push(`${g}: HTTP ${r ? r.status() : "none"}`);
-  await tab.screenshot({ path: `${out}${g.replace("/", "/global-")}.png`, fullPage: true });
+  await tab.screenshot({ path: `${out}/global-${g.slice(1).replace(/\//g, "-")}.png`, fullPage: true });
 }
+
+// A slow page is sent before its content, and the lists of its filters come
+// with it (D-371). Made here from a whole page: the bar keeps the values in use
+// alone, and the whole bar follows in the template.
+await tab.goto(`${server}/p/default/pages`);
+const optionsOf = () => tab.$$eval(".page-tools select", (l) => l.map((s) => `${s.closest("[popover]")?.id} ${s.name}: ${[...s.options].map((o) => o.value)}`).join("\n"));
+const wholeBar = await optionsOf();
+await tab.route("**/p/default/pages", async (route) => {
+  const whole = await (await route.fetch()).text();
+  const [, bar] = whole.match(/<!--filters-->([^]*?)<!--\/filters-->/);
+  const short = bar.replace(/<option value="[^"]*">[^<]*<\/option>/g, "");
+  if (short === bar) problems.push("the filters of a slow page: nothing to complete, so nothing is checked");
+  const slow = whole.replace(bar, () => short).replace("<!--page-->", (page) => `${page}<template id="filters-full">${bar}</template>`);
+  await route.fulfill({ contentType: "text/html; charset=utf-8", body: slow });
+});
+await tab.goto(`${server}/p/default/pages`);
+if ((await optionsOf()) !== wholeBar) problems.push("the lists of the filters of a slow page are not completed");
+await tab.unroute("**/p/default/pages");
 
 // Phones (#170): every page at 390 px wide must not scroll sideways (wide
 // tables scroll inside their card), with a screenshot of each.
@@ -117,6 +167,25 @@ for (const theme of ["light", "dark"]) {
     await pt.screenshot({ path: `${out}/phone${p.replace("/p/default", "").replace(/[\/?=]/g, "-") || "-board"}-${theme}.png`, fullPage: true });
   }
 }
+await walk(tab, server, out, "wide", problems);
+await walk(pt, server, out, "phone", problems);
+// The settings and Administration in each state they can open (#1432): none
+// of them widens a phone, and nothing that opens over the page leaves it.
+await pt.goto(`${server}/theme/light`);
+const onPhone = await eachState(pt, server, problems, async (name) => {
+  const bad = await pt.evaluate(() => {
+    const w = document.documentElement.clientWidth;
+    const over = document.documentElement.scrollWidth - w;
+    const outside = [...document.querySelectorAll("main [popover], dialog[open]")].filter((e) => {
+      const b = e.getBoundingClientRect();
+      return b.width > 0 && (b.left < -1 || b.right > w + 1);
+    });
+    return [over > 1 ? `scrolls sideways by ${over}px` : "", ...outside.map((e) => `#${e.id || "dialog"} leaves the screen`)].filter(Boolean);
+  });
+  if (bad.length) problems.push(`${name} (phone): ${bad.join(", ")}`);
+  await pt.screenshot({ path: `${out}/phone-state-${name.replace(/[^a-z0-9]+/gi, "-")}.png` });
+});
+console.log(`settings on a phone: ${onPhone.links} lines and dialogs, ${onPhone.popovers} menus and explanations, ${onPhone.refused} refused forms`);
 // Phones, one line at the top (#801): at 375 × 667 the sticky header is a
 // single row of at most 56 px on the board, a feature page, the settings
 // and the setup, with no sidebar; the logo leads home and the Menu button
@@ -125,9 +194,9 @@ for (const theme of ["light", "dark"]) {
 const se = await phone.newPage();
 await se.setViewportSize({ width: 375, height: 667 });
 await se.goto(`${server}/theme/light`);
-await se.goto(`${server}/p/default/features`);
-const featureHref = await se.evaluate(() => document.querySelector("main a[href*='/features/']")?.getAttribute("href") ?? "");
-const phonePages = ["/p/default", featureHref || "/p/default/features", "/p/default/settings", "/setup"];
+await se.goto(`${server}/p/default/map`);
+const featureHref = await se.evaluate(() => document.querySelector("main a[href*='/features/']:not([href*='/features/map.'])")?.getAttribute("href") ?? "");
+const phonePages = ["/p/default", featureHref || "/p/default/map", "/p/default/settings", "/setup"];
 for (const p of phonePages) {
   await se.goto(`${server}${p}`);
   const head = await se.evaluate(() => {
@@ -152,6 +221,10 @@ await se.screenshot({ path: `${out}/se-menu.png` });
 await se.keyboard.press("Escape");
 const menuClosed = await se.evaluate(() => !document.querySelector("#nav-drawer")?.matches(":popover-open"));
 if (!menuClosed) problems.push("375 px: Esc did not close the menu");
+await se.click(".bar-btn[popovertarget=nav-drawer]");
+await se.click("#nav-drawer .drawer-x");
+const crossed = await se.evaluate(() => [document.querySelector("#nav-drawer")?.matches(":popover-open"), document.activeElement?.getAttribute("popovertarget")]);
+if (crossed[0] || crossed[1] !== "nav-drawer") problems.push(`375 px: the close button of the menu: still open (${crossed[0]}), or the focus is not back on Menu (${crossed[1]})`);
 await se.click(".filters-btn");
 const envs = await se.$$eval("#ctx-sheet select[name=env] option", (os) => os.map((o) => ({ v: o.value, on: o.selected })));
 const other = envs.find((o) => !o.on);
@@ -160,9 +233,9 @@ else if (other) {
   await se.selectOption("#ctx-sheet select[name=env]", other.v);
   await se.screenshot({ path: `${out}/se-filters.png` });
   await Promise.all([se.waitForNavigation(), se.click("#ctx-sheet button[type=submit]")]);
-  const badge = (await se.textContent(".topbar .env-badge"))?.trim() ?? "";
+  const badge = (await se.textContent(".page-tools .env-badge"))?.trim() ?? "";
   if (!se.url().includes(`env=${encodeURIComponent(other.v)}`)) problems.push(`375 px: Apply did not set the environment (${se.url()})`);
-  if (!badge.endsWith(other.v)) problems.push(`375 px: the bar shows "${badge}", not the environment ${other.v}`);
+  if (!badge.endsWith(other.v)) problems.push(`375 px: the filters show "${badge}", not the environment ${other.v}`);
   if (!(await se.textContent(".filters-btn"))?.includes("·")) problems.push("375 px: the Filters button does not count the changed environment");
 } else console.log("375 px: one environment only, the change from the sheet is not checked");
 await phone.close();
@@ -183,6 +256,7 @@ for (const theme of ["light", "dark"]) {
     await at.goto(`${server}${p}`);
     found.push(...(await audit(at, `${p} (${theme})`)));
   }
+  await eachState(at, server, problems, async (name) => found.push(...(await audit(at, `${name} (${theme})`))));
 }
 // WCAG 2.2 AA (#303): every impact fails, minor included. Best practices
 // are listed as warnings and do not fail the run.
@@ -231,10 +305,19 @@ await Promise.all([nj.waitForNavigation(), nj.click("form[action='/login'] butto
 if (new URL(nj.url()).pathname === "/login") problems.push(`JS off: the sign-in form did not sign in (still on ${nj.url()})`);
 // Path and the title it opens (the `<title>` starts with it).
 const noJsPages = [
-  ["/p/default", "Focus board"],
+  ["/p/default", "Home"],
   ["/p/default/events", "Events"],
   ["/p/default/setup", "Setup progress"],
+  // Where the Search link leads without the palette's script.
+  ["/p/default/go", "Go to"],
   // Administration: /settings opens its first tab.
+  // A project's settings, tab by tab.
+  ["/p/default/settings", "Settings"],
+  ["/p/default/settings/install", "Install"],
+  ["/p/default/settings/alerts", "Alert settings"],
+  ["/p/default/settings/sharing", "Share links"],
+  ["/p/default/settings/environments", "Environments"],
+  ["/p/default/settings/data", "Project data"],
   ["/settings", "Team"],
   ["/users", "Team"],
   ["/settings/tokens", "API tokens"],
@@ -291,8 +374,10 @@ await nj.click(`form[action='/me/appearance'] label:has(input[name=theme][value=
 await Promise.all([nj.waitForNavigation(), nj.click("form[action='/me/appearance'] button[type=submit]")]);
 const after = await nj.locator("form[action='/me/appearance'] input[name=theme]:checked").getAttribute("value").catch(() => null);
 if (after !== next || after === before) problems.push(`JS off: the Appearance form did not save (theme ${before} -> ${after}, wanted ${next})`);
+await withoutScript(nj, server, problems);
 await noJs.close();
 console.log(`JS off: ${noJsPages.length} pages, ${forms} forms with a submit button, ${scriptControls} script controls hidden, theme ${before} -> ${after}`);
+await cards(browser, server, token, out, problems);
 await browser.close();
 
 if (problems.length) {

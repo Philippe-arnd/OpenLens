@@ -28,6 +28,10 @@ pub struct EventRow {
     pub release: Option<String>,
     /// Session (links to its replay).
     pub session_id: Option<String>,
+    /// The browser the page views of its session name (#1402): in the event
+    /// list only.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub browser: Option<String>,
 }
 
 /// One value of a KPI breakdown.
@@ -120,6 +124,51 @@ pub async fn breakdown(
         .collect())
 }
 
+/// The points of [`Live::minutes`].
+const MINUTES: i64 = 30;
+/// For how long [`Live::today`] is given again before it is read again: the
+/// page reloads every 10 seconds, and a day is more to read than 30 minutes.
+const TODAY_KEPT: std::time::Duration = std::time::Duration::from_secs(60);
+/// Features that [`Live::errors_by_feature`] names at most.
+const ERROR_FEATURES: usize = 10;
+
+/// Who was there in one minute.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct LiveMinute {
+    /// Its start (Unix seconds), at a whole minute.
+    pub start: i64,
+    /// Distinct users.
+    pub users: i64,
+    /// Everyone, users and anonymous visitors.
+    pub all_visitors: i64,
+    /// It is over. The last one is not: more people can still come in it.
+    pub over: bool,
+}
+
+/// Who came since midnight.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct LiveToday {
+    /// The day, `YYYY-MM-DD`, in the reader's time zone; of UTC once some
+    /// users are measured anonymously (D-322).
+    pub day: String,
+    /// Distinct users.
+    pub users: i64,
+    /// Everyone, users and anonymous visitors.
+    pub all_visitors: i64,
+}
+
+/// The errors of one feature.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct FeatureErrors {
+    /// The feature; none for the errors on no feature.
+    pub feature: Option<String>,
+    /// Its errors.
+    pub errors: i64,
+    /// Distinct sessions that met one: a session can meet some on several
+    /// features, so these do not add up.
+    pub sessions: i64,
+}
+
 /// Who is using the app right now (#228): the users and all visitors of
 /// the last 5 and 30 minutes (#1168, D-193), and over 30 minutes the
 /// roles, releases, features, pages and errors, plus the latest events of
@@ -137,6 +186,17 @@ pub struct Live {
     pub all_visitors_30m: i64,
     /// Errors, last 30 minutes.
     pub errors_30m: i64,
+    /// Distinct sessions with an error, last 30 minutes.
+    pub error_sessions_30m: i64,
+    /// The errors of the last 30 minutes per feature, those with the most
+    /// sessions first (10 at most), then those on no feature.
+    pub errors_by_feature: Vec<FeatureErrors>,
+    /// Who was there in each of the last 30 minutes, the oldest first, with
+    /// the current one. Somebody there for several minutes is in each of
+    /// them: the sum is not a number of people.
+    pub minutes: Vec<LiveMinute>,
+    /// Who came today, at most a minute old; none when it cannot be read.
+    pub today: Option<LiveToday>,
     /// (role, users, all visitors), last 30 minutes, most visitors first.
     pub roles: Vec<(String, i64, i64)>,
     /// (release, users, all visitors), last 30 minutes, most visitors first.
@@ -163,13 +223,28 @@ pub async fn live(
         start: 30 * 60,
         end: 0,
     };
-    let w = f.clause_span(half_hour, Utc::now())?;
+    let now = Utc::now();
+    let w = f.clause_span(half_hour, now)?;
     let five = "timestamp >= now() - INTERVAL '5 minutes'";
     let head = format!(
         "SELECT count(DISTINCT CASE WHEN {five} AND {USER} THEN distinct_id END) AS u5, {USERS} AS u30, \
          count(DISTINCT CASE WHEN {five} AND {NOT_SERVER} THEN {ONE_DAY} END) AS v5, \
-         count(DISTINCT CASE WHEN {NOT_SERVER} THEN {ONE_DAY} END) AS v30, sum({ERROR_COUNT}) AS errors \
+         count(DISTINCT CASE WHEN {NOT_SERVER} THEN {ONE_DAY} END) AS v30, sum({ERROR_COUNT}) AS errors, \
+         count(DISTINCT CASE WHEN event = '$error' AND session_id <> '' THEN session_id END) AS bad \
          FROM {src} WHERE {w}"
+    );
+    let minute = "CAST(floor(date_part('epoch', timestamp) / 60.0) AS BIGINT)";
+    let by_minute = format!(
+        "SELECT {minute} AS minute, {USERS} AS u, \
+         count(DISTINCT {ONE_DAY}) AS n FROM {src} WHERE {w} AND {NOT_SERVER} GROUP BY {minute} LIMIT 100"
+    );
+    // The errors on no feature come first, so that the limit keeps them.
+    let by_error = format!(
+        "SELECT feature AS v, feature IS NULL AS nowhere, sum({ERROR_COUNT}) AS e, \
+         count(DISTINCT CASE WHEN session_id <> '' THEN session_id END) AS s FROM {src} \
+         WHERE {w} AND event = '$error' GROUP BY feature \
+         ORDER BY nowhere DESC, s DESC, e DESC, v LIMIT {}",
+        ERROR_FEATURES + 1
     );
     let by = |col: &str| {
         format!(
@@ -183,13 +258,16 @@ pub async fn live(
         limit: 30,
         ..EventQuery::default()
     };
-    let (h, r, l, fe, pa, ev) = futures::join!(
+    let (h, r, l, fe, pa, ev, mi, er, today) = futures::join!(
         q.sql(project, &head),
         q.sql(project, &qr),
         q.sql(project, &ql),
         q.sql(project, &qf),
         q.sql(project, &qp),
         events_in(q, project, f, map, &eq, w.clone()),
+        q.sql(project, &by_minute),
+        q.sql(project, &by_error),
+        today(q, project, &src, f, now),
     );
     let rows = |r: openlens_query::QueryResult| -> Vec<(String, i64, i64)> {
         r.rows
@@ -207,7 +285,23 @@ pub async fn live(
     } else {
         ev?
     };
+    let (mut errors_by_feature, no_feature): (Vec<_>, Vec<_>) = er?
+        .rows
+        .iter()
+        .map(|r| FeatureErrors {
+            feature: text(r, "v"),
+            errors: int(r, "e"),
+            sessions: int(r, "s"),
+        })
+        .partition(|e| e.feature.is_some());
+    errors_by_feature.truncate(ERROR_FEATURES);
+    errors_by_feature.extend(no_feature);
     Ok(Live {
+        error_sessions_30m: top.map_or(0, |r| int(r, "bad")),
+        errors_by_feature,
+        minutes: minutes(&mi?.rows, now),
+        // The day costs the most: the rest of the page does without it.
+        today: today.ok(),
         users_5m: top.map_or(0, |r| int(r, "u5")),
         users_30m: top.map_or(0, |r| int(r, "u30")),
         all_visitors_5m: top.map_or(0, |r| int(r, "v5")),
@@ -219,4 +313,58 @@ pub async fn live(
         pages: rows(pa?),
         events,
     })
+}
+
+/// The points of the last [`MINUTES`] minutes at `now`, with a zero where
+/// nobody came.
+fn minutes(rows: &[Map<String, Value>], now: chrono::DateTime<Utc>) -> Vec<LiveMinute> {
+    let current = now.timestamp().div_euclid(60);
+    (current + 1 - MINUTES..=current)
+        .map(|minute| {
+            let row = rows.iter().find(|r| int(r, "minute") == minute);
+            LiveMinute {
+                start: minute * 60,
+                users: row.map_or(0, |r| int(r, "u")),
+                all_visitors: row.map_or(0, |r| int(r, "n")),
+                over: minute < current,
+            }
+        })
+        .collect()
+}
+
+/// Who came since midnight, as the board counts a day: read once a minute
+/// for all who ask with the same filters and the same map (`src` names it).
+async fn today(
+    q: &QueryEngine,
+    project: &str,
+    src: &str,
+    f: &Filters,
+    now: chrono::DateTime<Utc>,
+) -> Result<LiveToday> {
+    use chrono::SubsecRound;
+    // Somebody anonymous has another id from midnight UTC on.
+    let f = f.on_days_of(q.daily(project).await?);
+    let zone = crate::board_range::zone(&f.tz)?;
+    // Whole seconds, so that the span starts at midnight exactly.
+    let now = now.trunc_subsecs(0);
+    let day = now.with_timezone(&zone).date_naive();
+    let read = async {
+        let start = (now - crate::board_range::start_of(zone, day)).num_seconds();
+        let w = f.clause_span(Span { start, end: 0 }, now)?;
+        let sql = format!(
+            "SELECT {USERS} AS u, count(DISTINCT CASE WHEN {NOT_SERVER} THEN {ONE_DAY} END) AS n \
+             FROM {src} WHERE {w}"
+        );
+        let rows = q.sql(project, &sql).await?.rows;
+        let n = |k| rows.first().map_or(0, |r| int(r, k));
+        Ok::<_, EngineError>(LiveToday {
+            day: day.to_string(),
+            users: n("u"),
+            all_visitors: n("n"),
+        })
+    };
+    let key = format!("{day}\n{f:?}\n{src}");
+    let kept = q.kept();
+    let today = kept.get(project, "live today", key, |_| TODAY_KEPT, read);
+    Ok(today.await?.value)
 }

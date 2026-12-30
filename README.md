@@ -33,7 +33,7 @@ OpenLens captures what happens in your web app: visits, tasks, errors, slow page
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://philippe-arnd.github.io/OpenLens/img/board-dark.png">
-  <img alt="The OpenLens Focus board, on demo data" src="https://philippe-arnd.github.io/OpenLens/img/board-light.png">
+  <img alt="The Home page of OpenLens, on demo data" src="https://philippe-arnd.github.io/OpenLens/img/board-light.png">
 </picture>
 
 ## 🔁 The loop
@@ -88,12 +88,12 @@ openlens.identify(user.id, { role: user.role, account: user.orgId, plan: user.pl
 
 ## 🎯 What you see
 
-- **The Focus board:** the measures of the last 7 days against the 7 before, then the findings, by the priority their author gave. It says when the app was last analysed, or *Not analysed yet*.
-- **Next actions:** the decisions that wait for you, five at a time.
-- **People:** active users, retention, churn, accounts and plans, all by role. The team's own accounts are left out.
-- **Features:** adoption, completion and task time, the paths to each success, and where people drop off.
+- **Home:** four measures (active people, churn, sessions with errors, performance) over the last 28 whole days, against the 28 before and your goals, and the features people use most. It says when the app was last analysed, or *Not analysed yet*.
+- **Next actions:** the decisions that wait for you, one at a time, and the history of those you took.
+- **People:** who is active, who came and who left, retention, churn, accounts and revenue, by role. The team's own accounts are left out.
+- **Features:** how many people use each one, how many finish, where they struggle, and the paths to a first success.
 - **Quality:** errors grouped by cause with source maps, Web Vitals, server routes, session replays with inputs masked, click and scroll maps.
-- **Releases:** each one compared with the days before it, or with another.
+- **Releases:** what is clearly better or worse in each one, against the release or the days before.
 - **Ways to act:** feature flags, one-question surveys, alert rules, a weekly digest.
 
 Every KPI has a [fixed definition](docs/kpis.md).
@@ -129,7 +129,7 @@ The [self-hosting guide](docs/deploy/README.md) covers requirements, updates, ba
 ## 🔍 How it works
 
 <p align="center">
-  <img alt="Apps send events through the browser or server SDKs to /capture; a write-ahead log becomes daily Parquet files next to a SQLite metadata store; DataFusion and the feature map turn them into the measures behind the Focus board, the MCP server and CLI, and the weekly digest, all in one binary" src="docs/img/architecture.svg" width="860">
+  <img alt="Apps send events through the browser or server SDKs to /capture; a write-ahead log becomes daily Parquet files next to a SQLite metadata store; DataFusion and the feature map turn them into the measures behind Home, the MCP server and CLI, and the weekly digest, all in one binary" src="docs/img/architecture.svg" width="860">
 </p>
 
 Events go to a write-ahead log, then to daily Parquet files. SQLite holds the metadata, and DataFusion runs the queries. The dashboard is HTML rendered on the server and works without JavaScript. The dashboard, the CLI and the MCP server run the same commands. More in [architecture](docs/architecture.md) and [decisions](docs/decisions/README.md).

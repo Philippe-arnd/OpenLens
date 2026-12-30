@@ -1,0 +1,7 @@
+/* UI v4: the recorded sessions, each a line as long as it lasted. */
+@layer components {
+  :is(.rp-line, .rp-key) svg { overflow: visible; } .rp-line svg { flex: 1; min-width: 0; margin-right: 6px; }
+  .rp-line line { stroke: var(--field-line); stroke-width: 2; }
+  :is(.rp-line, .rp-key) circle { fill: var(--muted); } :is(.rp-line, .rp-key) circle.err { fill: var(--bad); }
+  .rp-key { display: flex; align-items: center; gap: 6px; margin: 0 0 0 auto; } .rp-key svg + svg { margin-left: 10px; } .rp-list > .pills { margin: 0 0 12px; }
+}

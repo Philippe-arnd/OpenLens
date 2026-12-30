@@ -87,15 +87,20 @@ pub(crate) async fn report(
 }
 
 /// The report of `env` for People › Revenue; none when no subscription
-/// ever paid, or when it cannot be read.
-pub(crate) async fn of_project(state: &AppState, project: &str, env: &str) -> Option<Recurring> {
+/// ever paid.
+///
+/// # Errors
+/// When it cannot be read: the page says so.
+pub(crate) async fn of_project(
+    state: &AppState,
+    project: &str,
+    env: &str,
+) -> Result<Option<Recurring>, Error> {
     let input = ReportInput {
         project: project.to_owned(),
         environment: Some(env.to_owned()),
         ..ReportInput::default()
     };
-    Report::run(state, &Caller::default(), input)
-        .await
-        .ok()
-        .filter(|r| !r.currencies.is_empty())
+    let report = Report::run(state, &Caller::default(), input).await?;
+    Ok(Some(report).filter(|r| !r.currencies.is_empty()))
 }

@@ -11,7 +11,7 @@ use openlens_engine::runtime::RuntimeShown;
 
 /// Bytes as shown.
 fn mem(b: i64) -> String {
-    crate::settings::bytes(u64::try_from(b).unwrap_or(0))
+    crate::admin_storage::bytes(u64::try_from(b).unwrap_or(0))
 }
 
 /// A growth as a signed percentage, a real minus.
@@ -74,7 +74,7 @@ pub(crate) fn missing() -> Markup {
     }
 }
 
-/// The Releases list's line, compact; nothing without runtime stats.
+/// The same in a release's line of the list, compact; nothing without runtime stats.
 pub(crate) fn compact_line(rt: Option<&RuntimeShown>) -> Markup {
     let Some(rt) = rt else {
         return html! {};
@@ -97,7 +97,7 @@ pub(crate) fn compact_line(rt: Option<&RuntimeShown>) -> Markup {
     }
     html! {
         @if !parts.is_empty() {
-            div.muted.small title="Runtime" { "Runtime: " (parts.join(" · ")) }
+            (parts.join(" · "))
         }
     }
 }

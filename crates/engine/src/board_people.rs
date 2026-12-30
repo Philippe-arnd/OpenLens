@@ -244,17 +244,29 @@ pub(crate) async fn with_interactions(
 /// was there and who did something, whatever the map each was rolled up with
 /// (D-328). A day rolled up before the interaction columns existed is read
 /// from its events, unless they are gone: its rows then still say who was
-/// there.
+/// there, not who did something. The second list names these days (#1277).
 pub(crate) async fn days_of_any_map(
     q: &QueryEngine,
     project: &str,
     now: DateTime<Utc>,
     back: i64,
-) -> Result<Vec<NaiveDate>> {
+) -> Result<(Vec<NaiveDate>, Vec<NaiveDate>)> {
+    days_with(q, project, now, back, ("person_day", "interactions")).await
+}
+
+/// [`days_of_any_map`] for any daily `table` that gained a `column` after
+/// days were rolled up, which is never null in a row made since.
+pub(crate) async fn days_with(
+    q: &QueryEngine,
+    project: &str,
+    now: DateTime<Utc>,
+    back: i64,
+    (table, column): (&'static str, &'static str),
+) -> Result<(Vec<NaiveDate>, Vec<NaiveDate>)> {
     let last = openlens_query::last_closed(now);
     let since = (now - Duration::days(back)).date_naive();
     let sql = format!(
-        "SELECT date, count(*) AS n, count(interactions) AS counted FROM person_day \
+        "SELECT date, count(*) AS n, count({column}) AS counted FROM {table} \
          WHERE date > '{since}' AND date <= '{last}' GROUP BY date"
     );
     let (mut days, mut older) = (Vec::new(), Vec::new());
@@ -271,10 +283,12 @@ pub(crate) async fn days_of_any_map(
     }
     if let (Some(first), Some(last)) = (older.iter().min(), older.iter().max()) {
         let gone = q.days_without_events(project, *first, *last).await?;
-        days.extend(older.iter().filter(|d| gone.contains(d)));
+        older.retain(|d| gone.contains(d));
+        days.extend(&older);
     }
     days.sort_unstable();
-    Ok(days)
+    older.sort_unstable();
+    Ok((days, older))
 }
 
 /// How a window of `days` days at `now`, with the filters `f`, splits
@@ -293,13 +307,26 @@ pub(crate) fn split(
     split_span(rolled, now, Span::days(days), f, role)
 }
 
+/// The first UTC day entirely inside `span` at `now`: the one it starts in
+/// when it starts at midnight, as whole days do (D-373), else the next.
+pub(crate) fn first_whole_day(now: DateTime<Utc>, span: Span) -> NaiveDate {
+    let start = now - Duration::seconds(span.start);
+    let day = start.date_naive();
+    if start.time() == chrono::NaiveTime::MIN {
+        day
+    } else {
+        day.succ_opt().unwrap_or(day)
+    }
+}
+
 /// [`split`] for any span of time (D-055): a rolled day is read from the
-/// rollup when it lies entirely inside the span, after the day the span
-/// starts in and before the day it ends in.
+/// rollup when it lies entirely inside the span, from its
+/// [`first_whole_day`] to the last one before the day it ends in.
 ///
 /// The events side names the days it reads (`date IN (…)`), never the
 /// ones it skips: the scan then lists only those days' partitions,
-/// whatever the plan makes of the rest of the clause (D-062).
+/// whatever the plan makes of the rest of the clause (D-062). A span that
+/// ends at midnight has nothing of the day that starts then.
 pub(crate) fn split_span(
     rolled: &[NaiveDate],
     now: DateTime<Utc>,
@@ -308,21 +335,24 @@ pub(crate) fn split_span(
     role: &str,
 ) -> (String, Option<String>) {
     let cutoff = (now - Duration::seconds(span.start)).date_naive();
-    let until = (now - Duration::seconds(span.end)).date_naive();
+    let first = first_whole_day(now, span);
+    let end = now - Duration::seconds(span.end);
+    let until = end.date_naive();
+    let ends_whole = end.time() == chrono::NaiveTime::MIN;
     let inside: std::collections::BTreeSet<NaiveDate> = rolled
         .iter()
         .copied()
-        .filter(|d| *d > cutoff && *d < until)
+        .filter(|d| *d >= first && *d < until)
         .collect();
     if inside.is_empty() {
         return (String::new(), None);
     }
     let quoted = |d: &NaiveDate| format!("'{}'", d.format("%Y-%m-%d"));
     let list = inside.iter().map(quoted).collect::<Vec<_>>().join(", ");
-    // Every other day of the span: its first and last days at least.
+    // Every other day of the span: those it has only a part of at least.
     let open = cutoff
         .iter_days()
-        .take_while(|d| *d <= until)
+        .take_while(|d| *d < until || (*d == until && !ends_whole))
         .filter(|d| !inside.contains(d))
         .map(|d| quoted(&d))
         .collect::<Vec<_>>()
@@ -338,7 +368,12 @@ pub(crate) fn split_span(
     if !f.internal {
         w.push_str(" AND NOT is_internal(person)");
     }
-    (format!(" AND date IN ({open})"), Some(w))
+    let events = if open.is_empty() {
+        " AND false".to_owned()
+    } else {
+        format!(" AND date IN ({open})")
+    };
+    (events, Some(w))
 }
 
 /// Whether every day from `from` to `to` starts and ends on a UTC
@@ -420,6 +455,32 @@ mod tests {
         assert!(named(&skip).contains(&gap.format("%Y-%m-%d").to_string()));
         // Nothing rolled: the events alone, with no day list.
         assert_eq!(split(&[], now, 90, &f, "role"), (String::new(), None));
+    }
+
+    /// Whole days of UTC come from the daily tables, the first one too.
+    #[test]
+    fn a_span_that_starts_at_midnight_reads_its_first_day_from_the_rollup() {
+        let noon = day("2026-03-31").and_hms_opt(12, 0, 0).unwrap_or_default();
+        let now = noon.and_utc();
+        let rolled: Vec<NaiveDate> = day("2026-03-01").iter_days().take(29).collect();
+        let f = Filters::default();
+        let midnight = 12 * 3_600;
+        let events = |start: i64, end: i64| {
+            let span = Span { start, end };
+            split_span(&rolled, now, span, &f, "role").0
+        };
+        let week = 7 * 86_400 + midnight;
+        // From the 24th to the end of the 30th: only the last day, not
+        // closed yet, is left. The 31st starts where the span ends.
+        assert_eq!(named(&events(week, midnight)), ["2026-03-30"]);
+        // A second later, the 24th is not whole.
+        let later = named(&events(week - 1, midnight));
+        assert_eq!(later, ["2026-03-24", "2026-03-30"]);
+        // Nor is the 31st, when the span ends a second after midnight.
+        let longer = named(&events(week, midnight - 1));
+        assert_eq!(longer, ["2026-03-30", "2026-03-31"]);
+        // Every day of the span is rolled up: no events at all.
+        assert_eq!(events(week, midnight + 86_400), " AND false");
     }
 
     #[test]

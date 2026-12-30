@@ -3,7 +3,7 @@
 // Test helpers may unwrap: a failure here is a test failure.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use openlens_flags::{Flag, Rule, Subject, bucket, evaluate};
+use openlens_flags::{Flag, Rule, RuleOp, Subject, bucket, evaluate};
 
 fn flag(rollout: u8) -> Flag {
     Flag {
@@ -284,6 +284,59 @@ fn property_rules_all_match_and_a_missing_property_fails() {
     assert!(json.contains("\"not_in\""), "{json}");
 }
 
+/// The editor shows a rule as text and saves what it reads back.
+#[test]
+fn a_rule_reads_back_the_same_from_its_text() {
+    for op in [RuleOp::In, RuleOp::NotIn] {
+        for values in [
+            vec!["pro", "team"],
+            vec!["Acme, Inc", "Other"],
+            vec!["a \"quoted\" one, and \\ more"],
+            vec!["two\nlines"],
+            vec![" spaced "],
+            vec!["x in y", "a not in b"],
+            vec!["[\"pro\"]", "in: b"],
+        ] {
+            let r = Rule {
+                property: "account".into(),
+                op,
+                values: values.into_iter().map(str::to_owned).collect(),
+            };
+            let text = r.to_string();
+            assert!(!text.contains('\n'), "one rule per line: {text}");
+            assert_eq!(Rule::parse(&text), Ok(r), "{text}");
+        }
+    }
+    let acme = Rule::parse(r#"account in: ["Acme, Inc"]"#).unwrap();
+    assert!(acme.matches(&Subject {
+        account: Some("acme, inc"),
+        ..Subject::default()
+    }));
+    for bad in [
+        "plan in: pro, team",
+        "plan in: []",
+        "plan in: [1]",
+        "plan in:",
+    ] {
+        assert!(Rule::parse(bad).is_err(), "{bad}");
+    }
+}
+
+/// Texts written before the JSON list keep their meaning, quotes, brackets
+/// and colons included.
+#[test]
+fn an_older_text_of_a_rule_keeps_its_meaning() {
+    for (text, values) in [
+        ("plan in pro,team", vec!["pro", "team"]),
+        (r#"plan in "pro", team"#, vec![r#""pro""#, "team"]),
+        (r#"plan in ["a", "b"]"#, vec![r#"["a""#, r#""b"]"#]),
+        ("plan in a, b in: c", vec!["a", "b in: c"]),
+        ("plan in x not in: y", vec!["x not in: y"]),
+    ] {
+        assert_eq!(Rule::parse(text).unwrap().values, values, "{text}");
+    }
+}
+
 #[test]
 fn a_user_list_with_a_holdout_keeps_a_stable_control_group() {
     let users: Vec<String> = (0..1000).map(|i| format!("u{i}")).collect();
@@ -329,4 +382,23 @@ fn a_user_list_with_a_holdout_keeps_a_stable_control_group() {
         .validate()
         .is_err()
     );
+}
+
+/// A box of names saves what it shows, whatever the names hold.
+#[test]
+fn a_box_of_names_reads_back_what_it_shows() {
+    let own = |names: &[&str]| names.iter().map(|n| (*n).to_owned()).collect::<Vec<_>>();
+    for names in [
+        own(&[]),
+        own(&["acme", "beta"]),
+        own(&["Acme, Inc", "Other"]),
+        own(&[r#"["acme"]"#]),
+        own(&["[acme]"]),
+    ] {
+        let text = openlens_flags::names_text(&names);
+        assert_eq!(openlens_flags::names_of(&text), names, "{text}");
+    }
+    // Names without a comma are written, and read, as before.
+    assert_eq!(openlens_flags::names_text(&own(&["a", "b"])), "a, b");
+    assert_eq!(openlens_flags::names_of(" a,, b ,"), own(&["a", "b"]));
 }

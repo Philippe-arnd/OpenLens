@@ -31,6 +31,9 @@ pub const MEASURES: &[&str] = &[
     "signup_rate",
     "weekly_retention",
     "not_great",
+    "churn",
+    "performance",
+    "active_people",
 ];
 
 /// An app outcome (#1077, D-171): a change the app exists to make in its

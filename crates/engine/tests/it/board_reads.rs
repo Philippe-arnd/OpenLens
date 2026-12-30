@@ -7,9 +7,10 @@
 //! measured on a shared runner would show that it stopped being true.
 
 use chrono::NaiveDate;
+use openlens_engine::card_curves::{self, Drawn};
 use openlens_engine::{
-    Long, Window, board_detail, board_reusing, churn, filter_options, retention_cohorts, rhythm,
-    rollups::day_features, use_shape,
+    Long, Window, board_aside, board_detail, board_reusing, churn, filter_options,
+    retention_cohorts, rhythm, rollups::day_features, use_shape,
 };
 use openlens_featuremap::FeatureMap;
 use openlens_query::{QueryReads, Reads};
@@ -25,12 +26,26 @@ use super::*;
 /// Reads of a few named events are not concerned (`openlens_query::Reads`).
 const ALLOWED: &[(&str, &str)] = &[
     (
-        "SELECT DISTINCT distinct_id FROM raw_events",
-        "linked visits: held to the ids of `person_aliases`, sessions or not",
-    ),
-    (
         "is_user(distinct_id) LIMIT 3",
         "who uses the app: stops at the third user",
+    ),
+    ("'\"$sw\":'", "capture coverage: page views per route"),
+    (
+        "$lib_version",
+        "capture coverage: page views per SDK version",
+    ),
+];
+
+/// The same for the parts of a board that its home page does not show
+/// (#1198, #1318), computed when another page or the whole board asks.
+const ALLOWED_ON_DEMAND: &[(&str, &str)] = &[
+    (
+        "near AS (SELECT x.* FROM half JOIN",
+        "task times: the events of the half hour before a success, in no daily table",
+    ),
+    (
+        "SELECT DISTINCT distinct_id, date FROM raw_events",
+        "linked visits: held to the ids of `person_aliases`, sessions or not",
     ),
     ("string_to_array(flags", "flags: in no daily table"),
     (
@@ -41,19 +56,7 @@ const ALLOWED: &[(&str, &str)] = &[
         "SELECT plan, count(DISTINCT distinct_id)",
         "people per plan: in no daily table",
     ),
-    ("'\"$sw\":'", "capture coverage: page views per route"),
-    (
-        "$lib_version",
-        "capture coverage: page views per SDK version",
-    ),
 ];
-
-/// The same for the parts of a board that its home page does not show
-/// (#1198), computed when something asks for the whole board.
-const ALLOWED_ON_DEMAND: &[(&str, &str)] = &[(
-    "near AS (SELECT x.* FROM half JOIN",
-    "task times: the events of the half hour before a success, in no daily table",
-)];
 
 /// The queries that the home page and the parts both start with: which days
 /// have their tables, and whether anyone is identified.
@@ -100,7 +103,7 @@ fn seed() -> tempfile::TempDir {
                 ("$pageview", "/write", "{}"),
                 ("open_editor", "/write", "{}"),
                 ("fill_section", "/write", "{}"),
-                ("entry_saved", "/write", "{}"),
+                ("entry_saved", "/write", r#"{"revenue":5}"#),
                 ("$pageview", "/search", "{}"),
                 ("search_done", "/search", "{}"),
                 ("$error", "/search", r#"{"$message":"x"}"#),
@@ -197,9 +200,14 @@ async fn a_board_reads_closed_days_from_the_daily_tables() {
     let reads = Reads::default();
     let q = QueryEngine::new(dir.path(), Limits::default()).noting(&reads);
     let (mut home, mut parts) = (Vec::new(), Vec::new());
-    // The board page as most readers open it, then the fixed windows of the
-    // alerts, the goals and the digest.
-    for (window, tz) in [(Window::Rolling, "Europe/Paris"), (Window::Fixed, "UTC")] {
+    // The board page as it opens, in UTC and off it, the rolling hours, then
+    // the fixed windows of the alerts, the goals and the digest.
+    for (window, tz) in [
+        (Window::DEFAULT_PAGE, "Europe/Paris"),
+        (Window::DEFAULT_PAGE, "UTC"),
+        (Window::Rolling, "Europe/Paris"),
+        (Window::Fixed, "UTC"),
+    ] {
         let f = Filters {
             tz: tz.into(),
             window,
@@ -208,8 +216,13 @@ async fn a_board_reads_closed_days_from_the_daily_tables() {
         let m = Some((&map, 1));
         let long = Long::of(&q, "p", &f, Some(1)).await;
         let b = board_reusing(&q, "p", &f, m, None, &long).await.unwrap();
+        // The server computes it with the home page.
+        let revenue = openlens_engine::revenue(&q, "p", Some(&map), &f).await;
+        assert!(revenue.unwrap().is_some());
         home.extend(reads.take());
-        board_detail(&q, "p", &f, m, &b).await.unwrap();
+        let aside = board_aside(&q, "p", &f, m, &b, &long).await.unwrap();
+        aside.all_read().unwrap();
+        board_detail(&q, "p", &f, m, &b, &aside).await.unwrap();
         parts.extend(reads.take());
     }
     // Opening the home page runs no query of the parts it does not show.
@@ -284,4 +297,51 @@ async fn the_filter_bar_and_the_retention_page_read_closed_days_from_the_daily_t
         assert_eq!((stay.users, rhythm.app.used_by), (2, 2), "{role:?}");
     }
     check("the Retention page", reads.take(), &[]);
+}
+
+/// The curve of a card of Next actions (#1321) reads no event at all, and a
+/// day that was not measured is no zero.
+#[tokio::test]
+async fn the_curve_of_a_card_reads_the_daily_tables_only() {
+    let dir = seed();
+    let map = map();
+    roll_up(dir.path(), &map).await;
+    let reads = Reads::default();
+    let q = QueryEngine::new(dir.path(), Limits::default()).noting(&reads);
+    let feature = |key: &str| Drawn::Feature(key.into());
+    let kpi = |key: &str| Drawn::Kpi(key.into());
+    let measured = [3, 18, 25, 27];
+    for (what, share, value) in [
+        (feature("write"), false, 2.0),
+        // Measured, and nobody used it.
+        (feature("unused"), false, 0.0),
+        (kpi("dau"), false, 2.0),
+        (kpi("error_rate"), true, 1.0),
+        (kpi("bounce_rate"), true, 0.0),
+        (kpi("task_completion"), true, 1.0),
+    ] {
+        let curve = card_curves::read(&q, "p", Some((&map, 1)), &what, Utc::now())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!((curve.days.len(), curve.previous.len()), (28, 28));
+        assert_eq!(curve.share, share, "{what:?}");
+        for (i, p) in curve.days.iter().enumerate() {
+            let wanted = measured.contains(&i).then_some(value);
+            assert_eq!(p.value, wanted, "{what:?} on {}", p.day);
+        }
+        assert!(curve.previous.iter().all(|p| p.value.is_none()), "{what:?}");
+    }
+    // Rolled up with another map, the days say nothing of a feature.
+    for (what, version) in [(feature("write"), 2), (kpi("mau"), 1)] {
+        let curve = card_curves::read(&q, "p", Some((&map, version)), &what, Utc::now()).await;
+        assert_eq!(curve.unwrap(), None, "{what:?}");
+    }
+    let events: Vec<_> = reads
+        .take()
+        .into_iter()
+        .filter(|r| !r.event_days.is_empty())
+        .map(|r| r.sql)
+        .collect();
+    assert!(events.is_empty(), "{events:#?}");
 }

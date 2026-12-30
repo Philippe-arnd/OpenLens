@@ -19,41 +19,65 @@ mod accounts;
 mod agent_views;
 mod agent_visitors;
 mod agents;
+mod ai_lines;
 mod ai_outcomes;
 mod ai_settings;
+mod alert_channel_lines;
 mod alert_channels;
+mod alert_email;
 mod alert_rules;
 mod allowlist;
 mod announcements;
 mod anonymous_mode;
 mod approvals;
+mod arrivals;
 mod ask;
 mod assets;
+mod audience_page;
+mod audit_list;
 mod auth;
 mod board_cache;
 mod board_jobs;
 mod change_trail;
 mod check_ins;
+mod churn_window;
 mod decisions_inbox;
+mod decisions_undo;
 mod digest_mail;
+mod digest_people;
+mod digest_week;
 mod environments;
+mod erase_data;
 mod erasure;
+mod errors_page;
 mod event_pages;
+mod events_curve;
 mod evidence;
 mod feature_health;
 mod feature_tabs;
 mod features;
+mod features_list;
+mod feedback_list;
 mod findings;
+mod flag_marks;
+mod flags_list;
 mod followup;
+mod forms_page;
 mod frictions;
+mod goal_dialog;
+mod goal_guardrails;
 mod goto;
 mod handbook;
+mod home_blocks;
 mod hooks;
 mod ingest;
 mod insight_candidates;
+mod instance_status_lines;
 mod instance_status_page;
 mod learnings;
+mod lifecycle_page;
 mod links;
+mod lists;
 mod maintainers;
 mod manage;
 mod mcp_http;
@@ -61,32 +85,54 @@ mod menus;
 mod mood;
 mod my_tokens;
 mod next_actions_frictions;
+mod next_history;
 mod not_great;
 mod orders;
 mod otlp;
 mod pages;
+mod pages_list;
+mod person_page;
 mod portfolio;
 mod privacy;
 mod probes;
+mod quiet_people;
 mod reach;
 mod real_journeys;
+mod recommendation_page;
+mod recordings;
 mod recurring;
 mod refusals;
 mod release_impact;
 mod releases;
+mod releases_page;
 mod replay_csp;
 mod replay_story;
+mod replays_list;
 mod routes;
 mod searches;
 mod sessions;
+mod settings_alerts;
+mod settings_data;
+mod settings_environments;
+mod settings_forms;
+mod settings_general;
+mod settings_sharing;
+mod settings_tabs;
 mod setup;
+mod share_notes;
 mod slo;
 mod status_page;
+mod storage_lines;
 mod subtraction;
+mod survey_access;
+mod survey_texts;
+mod surveys_list;
 mod team;
+mod team_page;
 mod teams;
 mod themes_erasure;
 mod time_zone;
+mod timeline_page;
 mod token_owners;
 mod totp;
 mod tracking_plan;
@@ -301,6 +347,22 @@ async fn invite(h: &Harness, body: serde_json::Value) -> String {
 }
 
 async fn post_form(h: &Harness, uri: &str, cookie: &str, body: &str) -> StatusCode {
+    post_form_answer(h, uri, cookie, body).await.status()
+}
+
+/// Where a form that was accepted leads.
+async fn post_form_location(h: &Harness, uri: &str, cookie: &str, body: &str) -> String {
+    let r = post_form_answer(h, uri, cookie, body).await;
+    assert_eq!(r.status(), StatusCode::SEE_OTHER, "{body}");
+    r.headers()["location"].to_str().unwrap().to_owned()
+}
+
+async fn post_form_answer(
+    h: &Harness,
+    uri: &str,
+    cookie: &str,
+    body: &str,
+) -> axum::response::Response {
     router(h.state.clone())
         .oneshot(
             Request::post(uri)
@@ -312,21 +374,10 @@ async fn post_form(h: &Harness, uri: &str, cookie: &str, body: &str) -> StatusCo
         )
         .await
         .unwrap()
-        .status()
 }
 
 async fn post_form_body(h: &Harness, uri: &str, cookie: &str, body: &str) -> (StatusCode, String) {
-    let r = router(h.state.clone())
-        .oneshot(
-            Request::post(uri)
-                .header("cookie", cookie)
-                .header("origin", "http://localhost:8686")
-                .header("content-type", "application/x-www-form-urlencoded")
-                .body(Body::from(body.to_owned()))
-                .unwrap(),
-        )
-        .await
-        .unwrap();
+    let r = post_form_answer(h, uri, cookie, body).await;
     let s = r.status();
     (s, body_text(r).await)
 }

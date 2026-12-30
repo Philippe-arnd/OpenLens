@@ -22,7 +22,7 @@ fn breadcrumbs_follow_the_section_and_the_instance_pages() {
         .into_string();
     assert!(i.contains("Administration") && i.contains("aria-current=\"page\">Storage"));
     assert!(
-        Crumbs::of("Focus board", Some(&p))
+        Crumbs::of("Home", Some(&p))
             .render()
             .into_string()
             .contains("aria-current=\"page\">Demo")
@@ -50,7 +50,7 @@ fn breadcrumbs_follow_the_section_and_the_instance_pages() {
     // Every settings page is in exactly one scope.
     let project: Vec<&str> = NAV
         .iter()
-        .filter(|g| g.label == "Settings")
+        .filter(|g| g.label == "Project settings")
         .flat_map(|g| g.tabs.iter().flat_map(|t| t.2.iter().copied()))
         .collect();
     let all: Vec<&str> = project
@@ -70,10 +70,12 @@ fn breadcrumbs_follow_the_section_and_the_instance_pages() {
 
 #[test]
 fn the_sidebar_has_distinct_icons_and_every_page_keeps_its_url() {
+    let page = layout("Events", Some(&demo()), html! {}).into_string();
     let icons: std::collections::HashSet<_> = NAV.iter().map(|g| g.icon).collect();
     assert_eq!(icons.len(), NAV.len(), "one distinct icon per entry");
-    // One digit per access key (#621: nine entries, 1–9).
-    assert!(NAV.len() <= 9);
+    // Nine sections and the settings: more would not fit a 720 px screen,
+    // which the browser tests measure.
+    assert!(NAV.len() <= 10);
     let paths: Vec<_> = NAV
         .iter()
         .flat_map(|g| g.tabs.iter().map(|t| t.0))
@@ -95,7 +97,6 @@ fn the_sidebar_has_distinct_icons_and_every_page_keeps_its_url() {
         "/forms",
         "/churn",
         "/goals",
-        "/tickets",
         "/timeline",
         "/releases",
         "/revenue",
@@ -103,9 +104,97 @@ fn the_sidebar_has_distinct_icons_and_every_page_keeps_its_url() {
         "/features",
         "/digest",
         "/settings",
+        "/routes",
+        "/heatmap",
+        "/retention",
+        "/handbook",
+        "/actions",
+        "/settings/install",
+        "/settings/alerts",
+        "/settings/sharing",
+        "/settings/environments",
+        "/settings/data",
     ] {
         assert!(paths.contains(&old), "{old} is reachable");
+        // From any page: the menu, a tab or the palette.
+        let link = format!("href=\"/p/d{old}\"");
+        assert!(page.contains(&link), "{old} is linked");
     }
+    // The map has no tab: the palette and the Features page lead to it.
+    assert!(page.contains("href=\"/p/d/map\""), "the map is linked");
+    // The pages of all projects are in the project switch.
+    let switch = &page[page.find("id=\"switch-menu\"").unwrap()..];
+    let switch = &switch[..switch.find("</div>").unwrap()];
+    assert!(switch.contains("href=\"/projects\""), "{switch}");
+}
+
+thread_local! {
+    static WAITING_NOW: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
+}
+
+thread_local! {
+    static PAID: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
+}
+
+/// #1357: without a payment *Revenue* is no tab, and the search still finds
+/// it.
+#[test]
+fn revenue_is_a_tab_once_a_project_had_a_payment() {
+    set_payment_source(|_| PAID.with(std::cell::Cell::get));
+    let tab = "href=\"/p/d/revenue\"";
+    for paid in [true, false] {
+        PAID.with(|p| p.set(paid));
+        let tabs = section_tabs("Churn", &demo()).into_string();
+        assert_eq!(tabs.contains(tab), paid, "{tabs}");
+        assert!(tabs.contains("href=\"/p/d/churn\""), "{tabs}");
+        let page = layout("Churn", Some(&demo()), html! {}).into_string();
+        assert!(page.contains(tab), "the search keeps it");
+    }
+    PAID.with(|p| p.set(true));
+    let (found, _) = crate::goto_sections("d", "revenue");
+    assert!(found.iter().any(|p| p.href == "/p/d/revenue"), "{found:?}");
+}
+
+/// The page *Events* with `n` decisions waiting in the project.
+fn page_with_waiting(n: Option<usize>) -> String {
+    set_waiting_source(|_| WAITING_NOW.with(std::cell::Cell::get));
+    WAITING_NOW.with(|w| w.set(n));
+    let html = layout("Events", Some(&demo()), html! {}).into_string();
+    WAITING_NOW.with(|w| w.set(None));
+    html
+}
+
+/// #1305: the menu and the drawer say how many decisions wait, to the eye
+/// and in the name of the link, and nothing when none does or nobody knows.
+#[test]
+fn next_actions_says_how_many_decisions_wait() {
+    for n in [None, Some(0)] {
+        let html = page_with_waiting(n);
+        assert!(
+            !html.contains("class=\"nav-count\"") && !html.contains("decision"),
+            "{n:?}"
+        );
+    }
+    let html = page_with_waiting(Some(4));
+    let name = "aria-label=\"Next actions, 4 decisions wait\"";
+    assert_eq!(html.matches(name).count(), 2, "sidebar and drawer: {html}");
+    let badge = "<span class=\"nav-count\" aria-hidden=\"true\">4</span>";
+    assert_eq!(html.matches(badge).count(), 2, "{html}");
+    let one = page_with_waiting(Some(1));
+    assert!(one.contains("Next actions, 1 decision waits"), "{one}");
+}
+
+/// #1305: a reader without the right sees no Administration (the source of
+/// the rights says no here), and the project's settings are drawn once in
+/// each menu, after the sections.
+#[test]
+fn the_settings_are_at_the_bottom_and_administration_needs_the_right() {
+    let html = layout("Install", Some(&demo()), html! {}).into_string();
+    let side = &html[html.find("<aside class=\"side\"").unwrap()..html.find("</aside>").unwrap()];
+    let at = "href=\"/p/d/settings\" title=\"Project settings\" aria-current=\"page\"";
+    assert_eq!(side.matches(at).count(), 1, "{side}");
+    assert!(side.find("title=\"Product\"").unwrap() < side.find(at).unwrap());
+    assert!(!html.contains("title=\"Administration\""), "{html}");
 }
 
 #[test]
@@ -124,13 +213,10 @@ fn a_page_shows_its_section_tabs_with_the_current_one_marked() {
         "one page, no tabs"
     );
     assert!(
-        section_tabs("Focus board", &p).into_string().is_empty(),
+        section_tabs("Home", &p).into_string().is_empty(),
         "the board"
     );
-    assert_eq!(
-        group_of("Focus board").map(|g| g.label),
-        Some("Focus board")
-    );
+    assert_eq!(group_of("Home").map(|g| g.label), Some("Home"));
 }
 
 /// A project may bear the name of a page: that page still says where it
@@ -157,7 +243,7 @@ fn a_project_named_like_a_page_keeps_that_page_in_its_section() {
     let html = layout("Heatmap", Some(&p), html! {}).into_string();
     assert!(
         html.contains("title=\"Behaviour\" aria-current=\"page\"")
-            && !html.contains("title=\"Focus board\" aria-current=\"page\""),
+            && !html.contains("title=\"Home\" aria-current=\"page\""),
         "{html}"
     );
     // A page outside the sections, too.
@@ -237,10 +323,18 @@ fn the_phone_menu_names_every_section_without_a_script() {
     let menu = &html[html.find(r#"id="nav-drawer" popover"#).unwrap()..];
     let menu = &menu[..menu.find("</header>").unwrap()];
     for g in NAV.iter() {
-        assert!(menu.contains(&format!("{}</a>", g.label)), "{}", g.label);
+        assert!(
+            menu.contains(&format!("{}</span></a>", g.label)),
+            "{}",
+            g.label
+        );
     }
     assert!(menu.contains(r#"aria-current="page""#), "{menu}");
     assert!(menu.contains(r#"form="logout""#), "the account is in it");
+    assert!(
+        menu.contains(r#"popovertargetaction="hide" aria-label="Close the menu""#),
+        "it closes with its own button"
+    );
     assert!(
         html.contains(r#"<form id="logout" method="post""#),
         "{html}"
@@ -250,7 +344,7 @@ fn the_phone_menu_names_every_section_without_a_script() {
     assert!(!html.replace(crate::palette_tag(), "").contains("<script"));
 }
 
-/// #1028 B3: the phone's bar holds the logo, the title, Search and Menu,
+/// #1028 B3: the phone's bar holds the logo, the project, Search and Menu,
 /// each a 44 px button the browser opens without script: Menu the
 /// drawer, Search the palette, both native popovers.
 #[test]
@@ -259,7 +353,7 @@ fn the_phone_bar_opens_the_drawer_and_the_palette_as_popovers() {
     let bar = &html[html.find("<header class=\"topbar\"").unwrap()..];
     let bar = &bar[..bar.find("</header>").unwrap()];
     let logo = bar.find(r#"<a class="logo-btn" href="/""#).unwrap();
-    let title = bar.find(r#"class="short-title">Events<"#).unwrap();
+    let title = bar.find(r#"class="short-title">demo<"#).unwrap();
     let search = bar
         .find(
             r#"<button class="bar-btn" type="button" popovertarget="palette" aria-label="Search""#,
@@ -278,14 +372,14 @@ fn the_phone_bar_opens_the_drawer_and_the_palette_as_popovers() {
         .unwrap();
     // The palette is out of the shell, so a dialog's `inert` page never
     // swallows it, and it holds the Go to… form and the page's links.
-    assert!(palette > html.find("</footer>").unwrap());
+    assert!(palette > html.find("</main>").unwrap());
     let pal = &html[palette..];
     assert!(pal.contains(r#"action="/p/d/go""#) && pal.contains(r#"href="/p/d/events""#));
     assert_eq!(html.matches(crate::palette_tag()).count(), 1);
     // The sidebar's search entry: one word and the hidden shortcut hint.
     let side = &html[html.find(r#"<aside class="side""#).unwrap()..html.find("</aside>").unwrap()];
     assert!(
-        side.contains(r#"placeholder="Search""#) && side.contains("Ctrl K"),
+        side.contains(r#"<a class="search-link" href="/p/d/go""#) && side.contains("Ctrl K"),
         "{side}"
     );
     // No project, no palette (Go to… looks names up in one) and no script.
@@ -296,21 +390,61 @@ fn the_phone_bar_opens_the_drawer_and_the_palette_as_popovers() {
     );
 }
 
-/// On a phone the top bar is the only chrome (#801): a page with no
-/// breadcrumb and no filters still renders it, marked empty so that
-/// wider screens keep hiding it. Outside a project and signed out, as
-/// in the sidebar, there is no menu to open: the logo leads home.
+/// On a phone the top bar is the only chrome (#801), and the stylesheet hides
+/// it on wider screens. Outside a project and signed out, as in the sidebar,
+/// there is no menu to open: the logo leads home.
 #[test]
 fn every_page_has_a_top_bar_with_the_logo_on_a_phone() {
     let bare = layout("Welcome", None, html! {}).into_string();
-    assert!(bare.contains(r#"class="topbar is-empty""#), "{bare}");
+    assert!(bare.contains(r#"class="topbar""#), "{bare}");
     assert!(bare.contains(r#"<a class="logo-btn" href="/""#), "{bare}");
     assert!(!bare.contains("nav-drawer"), "{bare}");
     assert!(bare.contains(r#"class="short-title">Welcome<"#), "{bare}");
     let full = layout("Events", Some(&demo()), html! {}).into_string();
     assert!(full.contains(r#"class="topbar""#), "{full}");
     assert!(full.contains(r#"popovertarget="nav-drawer""#), "{full}");
-    assert!(!full.contains("is-empty"), "{full}");
+    let wide = "@media (min-width: 641px) { .topbar,";
+    assert!(crate::CSS.contains(wide), "hidden beside a sidebar");
+}
+
+/// UI v4: the title, then the tabs, then the page. The tabs of a page that
+/// the menu names say where the reader is; a page under one of them has the
+/// way back instead.
+#[test]
+fn a_page_under_a_tab_has_the_way_back_in_place_of_the_tabs() {
+    let tab = layout("Replays", Some(&demo()), html! {}).into_string();
+    assert!(tab.contains("section-tabs") && !tab.contains("aria-label=\"Breadcrumb\""));
+    let mut crumbs = Crumbs::of("Replays", Some(&demo()));
+    if let Some(last) = crumbs.0.last_mut() {
+        last.1 = Some("/p/d/replays".to_owned());
+    }
+    crumbs.0.push(("ana".to_owned(), None));
+    let under = layout_with("Replays", Some(&demo()), &crumbs, html! {}).into_string();
+    assert!(!under.contains("section-tabs"), "{under}");
+    let trail = &under[under.find("aria-label=\"Breadcrumb\"").unwrap()..];
+    let trail = &trail[..trail.find("</nav>").unwrap()];
+    assert!(trail.contains("href=\"/p/d/replays\">Replays<") && trail.contains(">ana<"));
+    // The sidebar names the project and the section.
+    assert_eq!(trail.matches("<li>").count(), 2, "{trail}");
+}
+
+/// The head of a page is taken out whole, so that the filters stand beside
+/// it: what is inside it, before it and after it stays in order.
+#[test]
+fn the_head_of_a_page_is_cut_whole() {
+    let body =
+        "<p>Saved</p><div class=\"heading\"><div><h1>A</h1></div><div>b</div></div><div>c</div>";
+    let (head, rest) = split_head(body).unwrap();
+    assert!(head.ends_with("<div>b</div></div>"), "{head}");
+    assert_eq!(rest, "<p>Saved</p><div>c</div>");
+    // In a card, the heading is the card's: cutting it would empty it.
+    assert!(split_head("<section><div class=\"heading\"></div></section>").is_none());
+    assert!(split_head("<div class=\"heading\"><div>").is_none());
+    // The page keeps every part of its body.
+    let html = layout("Events", Some(&demo()), PreEscaped(body.to_owned())).into_string();
+    for part in ["<h1>A</h1>", "<p>Saved</p>", "<div>c</div>"] {
+        assert_eq!(html.matches(part).count(), 1, "{part}");
+    }
 }
 
 #[test]
@@ -325,6 +459,7 @@ fn moved_pages_have_their_new_section_in_the_trail_the_tabs_and_the_sidebar() {
         ("Timeline", "Releases", "/releases", "/timeline"),
         ("Releases", "Releases", "/releases", "/releases"),
         ("Goals", "Product", "/features", "/goals"),
+        ("Features", "Product", "/features", "/features"),
         ("Revenue", "People", "/audience", "/revenue"),
     ] {
         let c = Crumbs::of(title, Some(&p)).render().into_string();
@@ -350,8 +485,8 @@ fn moved_pages_have_their_new_section_in_the_trail_the_tabs_and_the_sidebar() {
             html.contains(&format!("title=\"{section}\" aria-current=\"page\"")),
             "{title}"
         );
-        // Sidebar, phone drawer (#801), breadcrumb and tabs.
-        assert_eq!(html.matches("aria-current=\"page\"").count(), 4, "{title}");
+        // Sidebar, phone drawer (#801) and tabs.
+        assert_eq!(html.matches("aria-current=\"page\"").count(), 3, "{title}");
     }
     let live = section_tabs("Live", &p).into_string();
     assert!(!live.contains("/timeline") && !live.contains("/releases"));
@@ -445,10 +580,13 @@ fn pages_carry_no_inline_style_and_no_script() {
         setup: Some((1, 3)),
         ..Board::default()
     };
-    let board = crate::board(&demo(), &b, &Filters::default(), "http://x", None, &[]).into_string();
-    // The alerts and the setup are one status strip (#614).
-    assert_eq!(board.matches(r#"class="card now""#).count(), 1);
-    assert!(board.contains("class=\"topbar\"") && board.contains("aria-label=\"Breadcrumb\""));
+    let board = crate::board(&demo(), &b, &Filters::default(), "http://x", None).into_string();
+    // The incident and the setup have a line each (#1316).
+    for line in ["1 incident is open", "1 of 3 required setup steps are done"] {
+        let text = board.replace("<strong>", "").replace("</strong>", "");
+        assert_eq!(text.matches(line).count(), 1, "{line}: {text}");
+    }
+    assert!(board.contains("class=\"topbar\"") && board.contains("class=\"page-tools\""));
     let pages = [
         board,
         layout("Heatmap", Some(&demo()), html! { p { "x" } }).into_string(),
@@ -458,8 +596,9 @@ fn pages_carry_no_inline_style_and_no_script() {
     for html in pages {
         assert!(!html.contains("style="), "inline style");
         // Only the first-party enhancements: the Ctrl K palette (#1028 B3),
-        // the filters and the toasts (B4), D-136.
-        let rest = crate::palette_script::without_palette(&html);
+        // the filters and the toasts (B4), and the Copy button of Home
+        // without a feature map (#841), D-136.
+        let rest = crate::palette_script::without_palette(&html).replacen(crate::copy_tag(), "", 1);
         assert!(!rest.contains("<script"), "script");
     }
 }
@@ -486,7 +625,7 @@ fn an_open_confirmation_leaves_the_page_behind_it_inert() {
     .into_string();
     let shell = html.find("<div class=\"shell\" inert>").unwrap();
     let open = html.find("<dialog").unwrap();
-    let shell_end = html.rfind("</footer>").unwrap();
+    let shell_end = html.rfind("</main>").unwrap();
     assert!(open > shell_end, "the dialog is outside the inert shell");
     assert!(html.find("Before").unwrap() > shell && html.find("After").unwrap() < shell_end);
     assert_eq!(html.matches("<dialog").count(), 1);

@@ -1,0 +1,15 @@
+/* Board fidelity (#588) */
+@layer components {
+  /* The lead and the ranked list, the chart and in flight: equal heights. */
+  .board .focus-grid { align-items: stretch; }
+  /* Features and funnels: the adoption bar takes the room. */
+  table.pulse td.adopt { width: 40%; }
+}
+
+/* Sign-in and logo fidelity (#591, #592) */
+@layer components {
+  /* The agent's login link under the "or", as on the mockup. */
+  .auth-card p.hint { font-size: 13px; line-height: 1.5; }
+  .auth-card p.hint code { color: var(--ink); font-size: 12.5px; overflow-wrap: anywhere; }
+}
+

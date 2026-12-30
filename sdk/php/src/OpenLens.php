@@ -100,6 +100,7 @@ final class OpenLens
     public function __construct(string $host, string $key, #[\SensitiveParameter] array $options = [])
     {
         if ($host === '' || $key === '') {
+            $options = [];
             throw new \InvalidArgumentException('OpenLens: host and key are required');
         }
         $this->host = rtrim($host, '/');
@@ -575,7 +576,7 @@ final class OpenLens
                 'POST',
                 '/api/projects/' . rawurlencode($this->project) . '/subscriptions',
                 json_encode($body, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES),
-                "authorization: Bearer {$this->token}\r\n"
+                'token'
             );
             return true;
         } catch (\Throwable $e) {
@@ -642,7 +643,7 @@ final class OpenLens
     private function tryForget(#[\SensitiveParameter] string $path, string $reason, float $timeout): array
     {
         try {
-            [$status, $said, $headers] = $this->exchange('DELETE', "{$path}?reason={$reason}", null, "authorization: Bearer {$this->eraseToken}\r\n", $timeout, 'forget');
+            [$status, $said, $headers] = $this->exchange('DELETE', "{$path}?reason={$reason}", null, 'eraseToken', $timeout, 'forget');
         } catch (\Throwable $e) {
             return [new ForgetError($e->getMessage(), 0, true), 0];
         }
@@ -744,10 +745,11 @@ final class OpenLens
         return true;
     }
 
-    /** The answer; an exception whose code is the status, 0 without an answer. */
-    private function request(string $method, string $path, ?string $body, #[\SensitiveParameter] ?string $auth = null): string
+    /** The answer; an exception whose code is the status, 0 without an answer.
+     * `$as` is that of exchange(). */
+    private function request(string $method, string $path, ?string $body, ?string $as = null): string
     {
-        [$status, $answer] = $this->exchange($method, $path, $body, $auth);
+        [$status, $answer] = $this->exchange($method, $path, $body, $as);
         if ($status < 200 || $status >= 300) {
             throw self::refusal($method, $path, $status);
         }
@@ -787,11 +789,17 @@ final class OpenLens
      * One request: the status (0 when there is none), the body and the headers
      * of the answer, their names in lowercase. An exception, whose text has
      * `$shown` or the path without its query, when there is no answer.
+     * `$as` names the token to send ('token' or 'eraseToken') in place of the
+     * public key.
      * @return array{int, string, array<string, string>}
      */
-    private function exchange(string $method, #[\SensitiveParameter] string $path, ?string $body, #[\SensitiveParameter] ?string $auth = null, ?float $timeout = null, ?string $shown = null): array
+    private function exchange(string $method, #[\SensitiveParameter] string $path, ?string $body, ?string $as = null, ?float $timeout = null, ?string $shown = null): array
     {
-        $headers = $auth ?? "x-openlens-key: {$this->key}\r\n";
+        $headers = match ($as) {
+            'token' => "authorization: Bearer {$this->token}\r\n",
+            'eraseToken' => "authorization: Bearer {$this->eraseToken}\r\n",
+            default => "x-openlens-key: {$this->key}\r\n",
+        };
         if ($body !== null) {
             $headers .= "content-type: application/json\r\n";
         }

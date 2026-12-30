@@ -5,15 +5,16 @@
 //! `crates/ui/licenses/lucide-LICENSE.txt`; provenance: `ATTRIBUTION.md`.
 //!
 //! Our names stay the API (each maps to one Lucide icon, named in the
-//! comment). Rendered once per page as an inline SVG sprite and referenced
-//! with `<use>`, so pages stay small and need no request. The stroke width
-//! is set by the stylesheet (`.icon`), so the sprite carries none.
+//! comment above it). Rendered once per page as an inline SVG sprite and
+//! referenced with `<use>`, so pages stay small and need no request. The
+//! stroke width is set by the stylesheet (`.icon`), so the sprite carries
+//! none.
 
 use maud::{Markup, PreEscaped, html};
 
 /// `(our name, body)`. To add one: copy the children of
 /// `lucide-static/icons/<name>.svg` unmodified, and list it in ATTRIBUTION.md.
-const ICONS: &[(&str, &str)] = &[
+pub(crate) const ICONS: &[(&str, &str)] = &[
     // settings
     (
         "gear",
@@ -273,6 +274,104 @@ const ICONS: &[(&str, &str)] = &[
     ),
     // arrow-left
     ("back", r#"<path d="m12 19-7-7 7-7"/><path d="M19 12H5"/>"#),
+    // UI v4 (#1295): the names from here on are Lucide's own.
+    // list-checks
+    (
+        "list-checks",
+        r#"<path d="M13 5h8"/><path d="M13 12h8"/><path d="M13 19h8"/><path d="m3 17 2 2 4-4"/><path d="m3 7 2 2 4-4"/>"#,
+    ),
+    // box
+    (
+        "box",
+        r#"<path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="m3.3 7 8.7 5 8.7-5"/><path d="M12 22V12"/>"#,
+    ),
+    // sparkle
+    (
+        "sparkle",
+        r#"<path d="M11.017 2.814a1 1 0 0 1 1.966 0l1.051 5.558a2 2 0 0 0 1.594 1.594l5.558 1.051a1 1 0 0 1 0 1.966l-5.558 1.051a2 2 0 0 0-1.594 1.594l-1.051 5.558a1 1 0 0 1-1.966 0l-1.051-5.558a2 2 0 0 0-1.594-1.594l-5.558-1.051a1 1 0 0 1 0-1.966l5.558-1.051a2 2 0 0 0 1.594-1.594z"/>"#,
+    ),
+    // package
+    (
+        "package",
+        r#"<path d="M11 21.73a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73z"/><path d="M12 22V12"/><polyline points="3.29 7 12 12 20.71 7"/><path d="m7.5 4.27 9 5.15"/>"#,
+    ),
+    // circle-check
+    (
+        "circle-check",
+        r#"<circle cx="12" cy="12" r="10"/><path d="m16 9-5.5 5.5L8 12"/>"#,
+    ),
+    // circle-alert
+    (
+        "circle-alert",
+        r#"<circle cx="12" cy="12" r="10"/><line x1="12" x2="12" y1="8" y2="12"/><line x1="12" x2="12.01" y1="16" y2="16"/>"#,
+    ),
+    // circle-equal
+    (
+        "circle-equal",
+        r#"<circle cx="12" cy="12" r="10"/><path d="M7 10h10"/><path d="M7 14h10"/>"#,
+    ),
+    // arrow-right
+    (
+        "arrow-right",
+        r#"<path d="M5 12h14"/><path d="m12 5 7 7-7 7"/>"#,
+    ),
+    // arrow-up-right
+    (
+        "arrow-up-right",
+        r#"<path d="M7 7h10v10"/><path d="M7 17 17 7"/>"#,
+    ),
+    // arrow-down-right
+    (
+        "arrow-down-right",
+        r#"<path d="m7 7 10 10"/><path d="M17 7v10H7"/>"#,
+    ),
+    // gauge
+    (
+        "gauge",
+        r#"<path d="m12 14 4-4"/><path d="M3.34 19a10 10 0 1 1 17.32 0"/>"#,
+    ),
+    // user-minus
+    (
+        "user-minus",
+        r#"<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><line x1="22" x2="16" y1="11" y2="11"/>"#,
+    ),
+    // minus
+    ("minus", r#"<path d="M5 12h14"/>"#),
+    // target
+    (
+        "target",
+        r#"<circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/>"#,
+    ),
+    // file
+    (
+        "file",
+        r#"<path d="M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z"/><path d="M14 2v5a1 1 0 0 0 1 1h5"/>"#,
+    ),
+    // mouse-pointer
+    (
+        "mouse-pointer",
+        r#"<path d="M12.79 14.52a3 3 0 0 1 1.73-1.73l4.98-1.92a1 1 0 0 0-.13-1.8l-15-6a1 1 0 0 0-1.3 1.3l6 15a1 1 0 0 0 1.86-.01z"/><path d="M13.47 13.47 21 21"/>"#,
+    ),
+    // undo
+    (
+        "undo",
+        r#"<path d="M3 7v6h6"/><path d="M21 17a9 9 0 0 0-9-9 9 9 0 0 0-6 2.3L3 13"/>"#,
+    ),
+    // arrow-down
+    (
+        "arrow-down",
+        r#"<path d="M12 5v14"/><path d="m19 12-7 7-7-7"/>"#,
+    ),
+    // user
+    (
+        "user",
+        r#"<path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/>"#,
+    ),
+    // pencil-line
+    (
+        "pencil-line",
+        r#"<path d="M13 21h8"/><path d="m15 5 4 4"/><path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z"/>"#,
+    ),
 ];
 
 pub fn sprite() -> Markup {

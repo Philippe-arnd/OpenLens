@@ -77,7 +77,13 @@ pub(crate) fn audit(
 }
 
 /// [`audit`] for `who`, an [`actor`] found before.
-fn audit_by(state: &AppState, who: &str, project: Option<&str>, action: &str, detail: &str) {
+pub(crate) fn audit_by(
+    state: &AppState,
+    who: &str,
+    project: Option<&str>,
+    action: &str,
+    detail: &str,
+) {
     if let Err(e) = state.meta.audit(who, project, action, detail) {
         tracing::warn!(%e, action, "audit entry not written");
     }
@@ -148,11 +154,15 @@ pub(crate) fn forget_blocking(
     flushed?;
     conversations?;
     set_aside.map_err(|e| e.to_string())?;
+    // When it does not work now, the next minute tries again.
+    if let Err(err) = state.meta.empty_log() {
+        tracing::warn!(project, %err, "the log of meta.db was not emptied");
+    }
     Ok((ids.len(), events, replays))
 }
 
-/// Take `ids`, those of people who are erased, out of the lists of users of
-/// the project's flags. The audit log says which flags lost someone and that
+/// Take `ids`, those of people who are erased, out of the lists of users and
+/// of accounts of the project's flags, and out of their rules. The audit log says which flags lost someone and that
 /// `by` did it, never whom. Blocking.
 pub(crate) fn leave_flags(
     state: &AppState,
@@ -214,6 +224,7 @@ pub(crate) fn erased(state: &AppState, project: &str) {
     state.boards.forget(project);
     let c = &state.caches;
     c.board_jobs.forget(project);
+    c.forget_drafts(project);
     c.ask_briefs.remove(&project.to_owned());
     c.ask_last_sent.remove(&project.to_owned());
     // Kept per link and per map: every project's go.
@@ -500,8 +511,12 @@ pub(crate) async fn api_forget(
 
 /// Bring the cold days of `project` back to the disk for an export, which
 /// covers everything kept about the person (#326). They return to S3 at the
-/// next pass, which waits for the turn returned. Blocking.
-fn bring_back(state: &AppState, project: &str) -> Result<Option<crate::cold::Turn>, &'static str> {
+/// next pass, which waits for the turn returned, if any. Also returns whether
+/// S3 answered. Blocking.
+fn bring_back(
+    state: &AppState,
+    project: &str,
+) -> Result<(Option<crate::cold::Turn>, bool), &'static str> {
     let root = &state.data_dir;
     let Some((cfg, _)) = crate::s3::configured(&state.meta, root) else {
         if crate::cold::cold_days(root)
@@ -512,22 +527,53 @@ fn bring_back(state: &AppState, project: &str) -> Result<Option<crate::cold::Tur
                 "older days are on S3 and the S3 destination is not set any more: set it again in Settings, Storage, then export",
             );
         }
-        return Ok(None);
+        return Ok((None, true));
+    };
+    let need = match crate::cold::cold_size(&cfg, root, &state.meta, Some(project)) {
+        Ok((_, need)) => Ok(need),
+        Err(err) => {
+            let turn = crate::cold::turn();
+            if all_here(state, project) {
+                tracing::warn!(project, %err, "export: S3 was not read; every day is on the disk");
+                return Ok((Some(turn), false));
+            }
+            Err(err)
+        }
     };
     let restore = || -> Result<crate::cold::Turn, String> {
-        let (_, need) = crate::cold::cold_size(&cfg, root, &state.meta, Some(project))?;
-        crate::s3_asked::room(state, need)?;
+        crate::s3_asked::room(state, need?)?;
         let (_, turn) = crate::cold::restore_project(&cfg, root, &state.meta, project)?;
         Ok(turn)
     };
     let back = restore();
     // Cold days are back on the disk until the next pass (#516).
     state.boards.closed().project_changed(project);
-    back.map(Some).map_err(|err| {
+    back.map(|turn| (Some(turn), true)).map_err(|err| {
         tracing::warn!(project, %err, "export: older days not read back from S3");
         "older days are on S3 and could not be read back; try again"
     })
 }
+
+/// Whether the disk says by itself that no day of `project` is on S3 only: the
+/// cold tier is off, no day is marked as moved, and every day that has daily
+/// tables has its events. Asked for when S3 does not answer, in one's turn.
+fn all_here(state: &AppState, project: &str) -> bool {
+    let root = &state.data_dir;
+    let today = chrono::Utc::now().date_naive();
+    let kept = chrono::Duration::days(openlens_storage::EVENT_RETENTION_DAYS);
+    let without = openlens_storage::days_without_events(root, project, today - kept, today);
+    !crate::cold::enabled(&state.meta)
+        && crate::cold::cold_days(root)
+            .iter()
+            .all(|(p, _)| p != project)
+        && without.is_ok_and(|days| days.is_empty())
+}
+
+/// What an export says of itself.
+const EXPORT_NOTE: &str = "OpenLens never stores IP addresses; page views carry a country, device, browser and OS derived at capture.";
+
+/// What it adds when S3 did not answer and [`all_here`] did.
+const WITHOUT_S3: &str = " The S3 copy could not be read during this export. The events come from the server's disk, where no day is known to be missing.";
 
 /// The ids of a person and their events, or why they cannot all be given.
 async fn events_of(
@@ -612,7 +658,7 @@ pub(crate) async fn export(
     let read = tokio::task::spawn_blocking(move || {
         // Held until the events are read: the hourly pass would move the
         // days away again.
-        let _turn =
+        let (_turn, s3_read) =
             bring_back(&st, &p).map_err(|e| (StatusCode::SERVICE_UNAVAILABLE, e.to_owned()))?;
         let (ids, events) = runtime.block_on(events_of(&st, &p, &w))?;
         let rest = kept(&st, &p, &w, &ids).map_err(|what| {
@@ -623,9 +669,9 @@ pub(crate) async fn export(
         })?;
         // The turn is this thread's, which goes on when the client has left or
         // was told that it takes too long: the next export waits for its rows.
-        Ok::<_, (StatusCode, String)>((ids, events.rows, rest, turn))
+        Ok::<_, (StatusCode, String)>((ids, events.rows, rest, s3_read, turn))
     });
-    let (ids, events, rest, _turn) = match read.await {
+    let (ids, events, rest, s3_read, _turn) = match read.await {
         Ok(Ok(read)) => read,
         Ok(Err((status, why))) => return crate::apierr::json(status, why),
         Err(_) => return busy("the export stopped; try again"),
@@ -664,7 +710,7 @@ pub(crate) async fn export(
         })).collect::<Vec<_>>(),
         "recordings": recordings,
         "events": events,
-        "note": "OpenLens never stores IP addresses; page views carry a country, device, browser and OS derived at capture.",
+        "note": format!("{EXPORT_NOTE}{}", if s3_read { "" } else { WITHOUT_S3 }),
     });
     let mut r = Json(body).into_response();
     if let Ok(v) = HeaderValue::from_str(&format!(
@@ -674,36 +720,4 @@ pub(crate) async fn export(
         r.headers_mut().insert(header::CONTENT_DISPOSITION, v);
     }
     r
-}
-
-/// `GET /audit` (admins).
-pub(crate) async fn audit_page(_: crate::access::Admin, State(state): State<AppState>) -> Response {
-    let rows: Vec<(String, String, Option<String>, String, String)> = state
-        .meta
-        .audit_log(500)
-        .unwrap_or_default()
-        .into_iter()
-        .map(|(at, a, p, act, d)| {
-            let when = chrono::DateTime::from_timestamp(at, 0).map_or_else(String::new, |t| {
-                t.format("%Y-%m-%d %H:%M:%S UTC").to_string()
-            });
-            (when, a, p, act, d)
-        })
-        .collect();
-    html_page(StatusCode::OK, openlens_ui::audit(&rows))
-}
-
-/// `GET /api/audit` (bearer).
-pub(crate) async fn api_audit(State(state): State<AppState>, headers: HeaderMap) -> Response {
-    if !auth::has_bearer(&state, &headers) {
-        return crate::apierr::json(StatusCode::UNAUTHORIZED, "admin bearer token required");
-    }
-    let rows: Vec<_> = state
-        .meta
-        .audit_log(1000)
-        .unwrap_or_default()
-        .into_iter()
-        .map(|(at, actor, project, action, detail)| json!({ "at": at, "actor": actor, "project": project, "action": action, "detail": detail }))
-        .collect();
-    Json(json!({ "audit": rows })).into_response()
 }

@@ -342,7 +342,8 @@ async fn sessions_reassembled_from_their_days_match_the_events() {
     )
     .unwrap();
     let bob = openlens_storage::People::from([("bob".to_owned(), i64::MAX)]);
-    openlens_storage::erase(root, "a", &bob).unwrap();
+    let at = "2026-03-10T12:00:00Z".parse().unwrap();
+    openlens_storage::erase_at(root, "a", &bob, at).unwrap();
     assert!(rollup::has(root, "a", day(DAYS[0])).unwrap());
     assert!(!rollup::has(root, "a", day(DAYS[1])).unwrap());
     roll_up(&q, root, &DAYS[1..]).await;

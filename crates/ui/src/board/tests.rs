@@ -1,4 +1,5 @@
-//! The Focus board's tests (#543 adds the v2 ones at the end).
+//! The tests of Home: its frame, what it says of its period, and its share
+//! link.
 
 use super::*;
 use crate::analysed::finding;
@@ -13,14 +14,14 @@ fn the_waiting_panel_says_the_wait_and_hides_when_the_board_follows() {
         name: "P",
         key: "k",
     };
-    let known = board_shell(&p, Some(4)).into_string();
-    assert!(known.contains("Computing the board…"), "{known}");
+    let known = board_shell(&p, Some(4), &Filters::default()).into_string();
+    assert!(known.contains("Computing Home…"), "{known}");
     assert!(known.contains("about 4 s"), "{known}");
     assert!(
         known.contains(r#"class="board-waiting" role="status" aria-live="polite""#),
         "{known}"
     );
-    let unknown = board_shell(&p, None).into_string();
+    let unknown = board_shell(&p, None, &Filters::default()).into_string();
     assert!(unknown.contains("a few seconds"), "{unknown}");
     // The panel is the last thing in `<main>`: the board streamed after
     // it makes it no longer the last child, which hides it.
@@ -57,7 +58,7 @@ fn the_period_picker_keeps_the_window_and_the_filters() {
     assert!(html.contains(r#"name="to" value="2026-10-31""#), "{html}");
     assert!(html.contains(r#"name="role" value="admin""#), "{html}");
     assert!(
-        html.contains(r#"<input type="radio" name="since" value="v1">Since v1"#),
+        bar.contains(r#"href="/p/p1?env=production&amp;role=admin&amp;since=v1">Since v1</a>"#),
         "{html}"
     );
     assert!(!bar.contains("<script"), "no JavaScript");
@@ -81,7 +82,10 @@ fn the_period_picker_keeps_the_window_and_the_filters() {
     };
     let bar = context_bar("p1", &b, &f, "", true).into_string();
     let html = crate::components::tests::pop_form(&bar, "Period");
-    assert!(html.contains(r#"value="v1" checked"#), "{html}");
+    assert!(
+        bar.contains(r#"since=v1" aria-current="true">Since v1</a>"#),
+        "{bar}"
+    );
     assert!(!html.contains(r#"name="from" value"#), "{html}");
     // The other chips carry the window along.
     let env = crate::components::tests::pop_form(&bar, "Environment");
@@ -100,87 +104,13 @@ fn the_board_names_the_window_it_reads() {
             users: 12,
             ..Period::default()
         },
-        previous: Period {
+        previous: Some(Period {
             users: 10,
             ..Period::default()
-        },
+        }),
         ..BoardWindow::default()
     });
     assert_eq!(period(&b, "last 7 days"), "since v2.1 (4 days)");
-    // One line under the title (#588).
-    let head = subtitle("p1", &b, &Filters::default(), "everyone").into_string();
-    assert!(head.contains("Since v2.1 (4 days)"), "{head}");
-    assert!(head.contains("compared with the 4 days before."), "{head}");
-    // One release read: no count of the releases in it.
-    assert!(!head.contains("in this period"), "{head}");
-    // The Trends card names its two lines in whole days (#1059).
-    b.curves = Some(curves(4));
-    let card = charts::trends("p1", &b, &[]).into_string();
-    let legend = between(&card, r#"class="legend""#, "</p>");
-    assert!(
-        legend.contains("Last 4 days") && legend.contains("The 4 days before"),
-        "{legend}"
-    );
-}
-
-/// The default window (D-161): the last 7 days, how many releases went
-/// out in them with a link to the Releases page, and a marker per release
-/// on the day it was first seen.
-#[test]
-fn the_last_7_days_count_and_mark_their_releases() {
-    let marker = |r: &str, at: &str| openlens_engine::ReleaseMarker {
-        release: r.into(),
-        first_seen: at.into(),
-    };
-    let mut b = Board {
-        dau_series: vec![
-            ("2026-11-16".into(), 8),
-            ("2026-11-17".into(), 80),
-            ("2026-11-18".into(), 40),
-        ],
-        ..Board::default()
-    };
-    b.window = Some(BoardWindow {
-        days: 7,
-        label: "Last 7 days".into(),
-        releases_in_window: vec![
-            marker("2026-11-17.1", "2026-11-17 09:12"),
-            marker("2026-11-17.2", "2026-11-17 15:40"),
-            marker("2026-11-18.1", "2026-11-18 08:05"),
-        ],
-        ..BoardWindow::default()
-    });
-    let head = subtitle("p1", &b, &Filters::default(), "everyone").into_string();
-    assert!(head.contains("Last 7 days"), "{head}");
-    assert!(head.contains("compared with the 7 days before."), "{head}");
-    assert!(
-        head.contains(r#"href="/p/p1/releases?env=production">3 releases in this period."#),
-        "{head}"
-    );
-    // One marker per day with a release on the Trends chart, naming them
-    // all; none on a day without one.
-    b.curves = Some(curves(3));
-    let card = charts::trends("p1", &b, &[]).into_string();
-    let chart = between(&card, r#"<svg class="tchart""#, "</svg>");
-    assert_eq!(chart.matches(r#"<g class="rel">"#).count(), 2, "{chart}");
-    let on_17 = between(chart, "<title>17 Nov", "</title>");
-    assert!(
-        on_17.contains("2026-11-17.1") && on_17.contains("2026-11-17.2"),
-        "{chart}"
-    );
-    assert!(!chart.contains("<title>16 Nov"), "{chart}");
-    // The tiles' curves mark the same days.
-    let tiles = tiles::outcomes("p1", &Filters::default(), &b, None).into_string();
-    let curve = between(&tiles, r#"<svg class="spl""#, "</svg>");
-    assert!(curve.contains(r#"<line class="rel""#), "{tiles}");
-    // Without a release in the window, the line says so.
-    b.window = Some(BoardWindow {
-        days: 7,
-        label: "Last 7 days".into(),
-        ..BoardWindow::default()
-    });
-    let head = subtitle("p1", &b, &Filters::default(), "everyone").into_string();
-    assert!(head.contains("No release in this period."), "{head}");
 }
 
 /// D-264: a board behind its data says when its numbers are from, in the
@@ -212,88 +142,12 @@ fn an_empty_board_behind_a_share_link_shows_no_setup() {
         "/c.js",
         "data-key",
         "agents.md",
-        "warming up",
+        "Waiting for the first events",
         "project key",
     ] {
         assert!(!html.contains(setup), "{setup}: {html}");
     }
     assert!(page(&Board::default()).contains("/c.js"));
-}
-
-/// D-266: a board says when the long numbers it shows were counted, and
-/// which ones they are. It says nothing when it shows none.
-#[test]
-fn a_board_dates_the_long_numbers_that_it_shows() {
-    let mut b = full();
-    let at = chrono::DateTime::parse_from_rfc3339("2026-12-28T13:05:00Z").unwrap();
-    b.long_computed_at = Some(at.with_timezone(&chrono::Utc));
-    b.newest_releases.clear();
-    assert!(!page(&b).contains("Numbers from"));
-    b.users.known = 40;
-    b.accounts = Some(openlens_engine::board_focus::AccountsTile::default());
-    let html = page(&b);
-    let line = between(&html, "Numbers from", "</p>");
-    assert!(line.contains(">13:05<"), "{line}");
-    assert!(
-        line.contains(" for known users, active accounts."),
-        "{line}"
-    );
-    // Without a window, its active users are those of the last 30 days.
-    b.window = None;
-    b.newest_releases = vec![marker("v2", "2026-12-28 09:00")];
-    assert!(page(&b).contains(" for active users, known users, active accounts, releases."));
-}
-
-#[test]
-fn the_page_head_says_the_window_once() {
-    let html = page(&full());
-    let head = between(
-        &html,
-        r#"<div class="page-head">"#,
-        r#"<div class="actions">"#,
-    );
-    assert_eq!(head.matches("<p").count(), 1, "one subtitle: {head}");
-    assert!(head.contains("compared with the 10 days before."), "{head}");
-    // The window's users are the Active users tile, against the days
-    // before.
-    let tiles = between(&html, r#"id="out-h""#, "</section>");
-    let au = between(tiles, "Active users", r#"<div class="kpi-slot">"#);
-    assert!(au.contains(">144<"), "{au}");
-    assert!(au.contains("vs the 10 days before"), "{au}");
-}
-
-#[test]
-fn the_board_reads_in_the_mockup_order() {
-    let mut b = full();
-    b.role_gaps = vec![("Admin ".into(), 3)];
-    let html = page(&b);
-    let at = |needle: &str| {
-        html.find(needle)
-            .unwrap_or_else(|| panic!("{needle} missing: {html}"))
-    };
-    // The measures first, then what was concluded of them (#1148), what
-    // people use most, the trends beside in flight, then the people.
-    let order = [
-        r#"id="out-h""#,
-        r#"class="card lead""#,
-        r#"class="card ranked""#,
-        r#"id="use-h""#,
-        r#"id="trend-h""#,
-        r#"id="loop-h""#,
-        "Do they come back?",
-    ];
-    for w in order.windows(2) {
-        assert!(at(w[0]) < at(w[1]), "{} before {}", w[0], w[1]);
-    }
-    // The link to the weekly cohorts ends the board (#620, #1198): the
-    // release comparison and the secondary cards left for their pages, no
-    // disclosure stays.
-    let tail = &html[at("Do they come back?")..];
-    assert!(
-        !tail.contains("<section") && !tail.contains("<details"),
-        "{tail}"
-    );
-    assert!(!html.contains(r#"class="card disclose"#), "{html}");
 }
 
 #[test]
@@ -311,7 +165,7 @@ fn the_board_prints_no_first_seen_and_no_iso_time() {
         newest_releases: vec![marker("v2", "2026-11-16 20:49")],
         ..Board::default()
     };
-    let html = board(&p, &b, &Filters::default(), "h", None, &[]).into_string();
+    let html = board(&p, &b, &Filters::default(), "h", None).into_string();
     assert!(
         !html.contains("2026-11-16 20:49") && !html.contains("First seen"),
         "{html}"
@@ -377,7 +231,7 @@ pub(super) fn full() -> Board {
                 users: 144,
                 sessions: now,
             },
-            previous: Period {
+            previous: Some(Period {
                 users: 150,
                 sessions: Sessions {
                     count: 700,
@@ -389,7 +243,7 @@ pub(super) fn full() -> Board {
                     value: TaskValue::new(700, 560, true),
                     ..Sessions::default()
                 },
-            },
+            }),
             ..BoardWindow::default()
         }),
         dau_series: vec![
@@ -402,6 +256,7 @@ pub(super) fn full() -> Board {
             marker("v1", "2026-09-03 10:00"),
         ],
         curves: Some(curves(10)),
+        map_version: Some(1),
         ..Board::default()
     }
 }
@@ -429,14 +284,14 @@ pub(super) fn curves(days: usize) -> openlens_engine::Curves {
 }
 
 pub(super) fn page(b: &Board) -> String {
-    board(&project(), b, &Filters::default(), "h", None, &[]).into_string()
+    board(&project(), b, &Filters::default(), "h", None).into_string()
 }
 
 /// As the server renders it for a share link (`share.rs`).
 pub(super) fn shared_page(b: &Board) -> String {
     let mut b = b.clone();
     b.share_findings();
-    render_shared(|| board(&project(), &b, &Filters::default(), "h", None, &[])).into_string()
+    render_shared(|| board(&project(), &b, &Filters::default(), "h", None)).into_string()
 }
 
 /// The part of `html` from `from` to the next `to` after it.
@@ -444,64 +299,6 @@ pub(super) fn between<'a>(html: &'a str, from: &str, to: &str) -> &'a str {
     let start = html.find(from).unwrap();
     let end = html[start..].find(to).map_or(html.len(), |e| start + e);
     &html[start..end]
-}
-
-#[test]
-fn every_kpi_delta_has_a_sign_and_says_what_it_compares_with() {
-    let html = page(&full());
-    let tiles = between(&html, r#"id="out-h""#, "</section>");
-    let deltas: Vec<&str> = tiles
-        .split(r#"<span class="delta "#)
-        .skip(1)
-        .map(|s| s.split("</div>").next().unwrap())
-        .collect();
-    assert_eq!(deltas.len(), 3, "reach, value, quality: {tiles}");
-    for d in &deltas {
-        assert!(
-            d.contains("#i-up") || d.contains("#i-down") || d.contains("#i-right"),
-            "an icon: {d}"
-        );
-        assert!(d.contains('+') || d.contains('−'), "a sign: {d}");
-        assert!(
-            d.contains("vs the 10 days before") || d.contains("was "),
-            "what it is compared with: {d}"
-        );
-    }
-    // Errors went up: the tile says so in words, and stands out no more
-    // than the others (#1148).
-    let errors = between(tiles, "Sessions with errors", "</a>");
-    assert!(
-        errors.contains("(worse)") && errors.contains("was 3.0%"),
-        "{errors}"
-    );
-    // Without a window compared with the one before, no delta at all.
-    let mut fixed = full();
-    fixed.window = None;
-    let html = page(&fixed);
-    let tiles = between(&html, r#"id="out-h""#, "</section>");
-    assert!(!tiles.contains(r#"class="delta "#));
-}
-
-#[test]
-fn each_kpi_definition_opens_from_its_button() {
-    let html = page(&full());
-    let tiles = between(&html, r#"id="out-h""#, "</section>");
-    let targets: Vec<&str> = tiles
-        .split("popovertarget=\"")
-        .skip(1)
-        .map(|s| s.split('"').next().unwrap())
-        .collect();
-    assert_eq!(targets.len(), 5, "one per tile: {tiles}");
-    for t in targets {
-        assert!(
-            tiles.contains(&format!(r#"popover="auto" id="{t}""#)),
-            "{t} has its popover"
-        );
-        // Placed by its own button (the CSP forbids style=).
-        assert!(crate::CSS.contains(&format!("#{t}-btn {{ anchor-name: --{t}; }}")));
-        assert!(crate::CSS.contains(&format!("#{t} {{ position-anchor: --{t}; }}")));
-    }
-    assert!(tiles.contains(r#"aria-label="Definition: Sessions with errors""#));
 }
 
 #[test]
@@ -517,27 +314,14 @@ fn the_board_has_no_inline_style_or_script() {
 
 #[test]
 fn the_shared_board_hides_what_needs_a_login() {
-    let b = full();
-    // A release marker on the chart: its Timeline link (the release table
-    // that also linked there left the board, #620).
-    let marks = [Mark {
-        day: "2026-11-16".into(),
-        kind: "release".into(),
-        text: "v2 first seen".into(),
-        id: None,
-        by: None,
-        author_id: None,
-    }];
-    let render = || board(&project(), &b, &Filters::default(), "h", None, &marks);
+    let b = super::measures_tests::explained();
+    let render = || board(&project(), &b, &Filters::default(), "h", None);
     let own = render().into_string();
     let shared = render_shared(render).into_string();
-    assert!(
-        shared.contains("Release v2: regressed")
-            && shared.contains("Is the product getting better?")
-    );
-    for needle in ["/digest", r#"<a class="card kpi"#, "/errors?", "/timeline"] {
-        assert!(own.contains(needle), "the signed-in board has {needle}");
-        assert!(!shared.contains(needle), "the shared board hides {needle}");
+    assert!(shared.contains("Active people"), "{shared}");
+    for needle in ["/audience?", "/churn?", "/errors?", "/pages?"] {
+        assert!(own.contains(needle), "the signed-in page has {needle}");
+        assert!(!shared.contains(needle), "the shared page hides {needle}");
     }
 }
 
@@ -589,194 +373,6 @@ pub(super) fn found(bad: i64, conclusion: &str) -> openlens_engine::board_verdic
     l
 }
 
-fn status(state: &'static str, open: &[&str]) -> openlens_engine::commands::alerts::Status {
-    openlens_engine::commands::alerts::Status {
-        state,
-        since: (!open.is_empty()).then_some(1_700_000_000),
-        open: open
-            .iter()
-            .map(|r| ((*r).to_owned(), 1_700_000_000, "cause".to_owned()))
-            .collect(),
-        maintenance: Vec::new(),
-        failing_channels: Vec::new(),
-        last_event: None,
-        stopped_alerts: 0,
-    }
-}
-
-/// A silent app is up while its probe answers (#1143): the last event is a
-/// figure next to the state.
-#[test]
-fn a_silent_app_reads_up_with_the_time_of_its_last_event() {
-    let b = Board {
-        alerts: Some(openlens_engine::commands::alerts::Status {
-            last_event: Some(1_700_000_000),
-            stopped_alerts: 7,
-            ..status("up", &[])
-        }),
-        ..full()
-    };
-    let html = page(&b);
-    let app = cells(&html).remove(0);
-    assert!(app.starts_with("good") && app.contains(">Up<"), "{app}");
-    assert!(app.contains("no event since 2023-11-14"), "{app}");
-    // The alerts an upgrade stopped are named until they are reviewed,
-    // never on a shared board.
-    let notice = "7 alerts stopped with the upgrade";
-    assert!(html.contains(notice) && html.contains("/p/p1/rules?drafts=1#drafts"));
-    assert!(!shared_page(&b).contains(notice));
-    assert!(!page(&full()).contains("stopped with the upgrade"));
-}
-
-/// The strip's cells, as rendered.
-fn cells(html: &str) -> Vec<String> {
-    let strip = between(html, r#"aria-label="Production right now""#, "</section>");
-    strip
-        .split(r#"class="tone-"#)
-        .skip(1)
-        .map(str::to_owned)
-        .collect()
-}
-
-#[test]
-fn a_failing_alert_channel_is_flagged_but_never_on_a_share() {
-    let b = Board {
-        alerts: Some(openlens_engine::commands::alerts::Status {
-            failing_channels: vec!["#ops Slack".into()],
-            ..status("up", &[])
-        }),
-        ..full()
-    };
-    let html = page(&b);
-    let flagged = cells(&html)
-        .into_iter()
-        .find(|c| c.contains("Alerts failing"));
-    assert!(flagged.is_some_and(|c| !c.starts_with("good") && c.contains("#ops Slack")));
-    assert!(!shared_page(&b).contains("#ops Slack"));
-}
-
-/// Once the required setup steps are done, the setup is a chip in the
-/// page header, every step counted, linking to the checklist; while one
-/// is left, the strip's Setup cell says so and there is no chip (#1028 B6).
-#[test]
-fn the_setup_folds_into_a_header_chip_once_its_required_steps_are_done() {
-    let done = Board {
-        setup: Some((3, 3)),
-        setup_steps: Some((4, 6)),
-        ..full()
-    };
-    let html = page(&done);
-    let chip = html.find("Setup 4 of 6").unwrap();
-    assert!(html.find("Focus board</h1>").unwrap() < chip);
-    assert!(chip < html.find(r#"id="out-h""#).unwrap());
-    let link = &html[html[..chip].rfind("<a ").unwrap()..chip];
-    assert!(link.contains(r#"href="/p/p1/setup""#), "{link}");
-    // A shared board never shows it.
-    assert!(!shared_page(&done).contains("Setup 4 of 6"));
-    let left = Board {
-        setup: Some((1, 3)),
-        setup_steps: Some((2, 6)),
-        ..full()
-    };
-    assert!(!page(&left).contains("Setup 2 of 6"));
-}
-
-#[test]
-fn the_status_strip_says_each_state_in_a_word_and_drops_setup_once_done() {
-    let fine = Board {
-        alerts: Some(status("up", &[])),
-        latest_release: Some(found(8, "healthy")),
-        setup: Some((3, 3)),
-        map_version: Some(1),
-        ..full()
-    };
-    let html = page(&fine);
-    // Before the outcomes, after the page head.
-    assert!(html.find(r#"class="card now""#) < html.find(r#"id="out-h""#));
-    let all = cells(&html);
-    // Setup done and every role mapped: no Setup cell, it would say the
-    // same every day.
-    assert_eq!(all.len(), 3, "App, Latest release, Incidents: {html}");
-    assert!(all.iter().all(|c| !c.contains("Setup")), "{html}");
-    for c in &all {
-        // Fine is shown too: every cell green, with its dot, a word, a
-        // line and a link.
-        assert!(c.starts_with("good"), "{c}");
-        assert!(c.contains(r#"<span class="state-dot" aria-hidden="true">"#));
-        let word = between(c, r#"<strong class="v">"#, "</strong>");
-        assert!(word.len() > r#"<strong class="v">"#.len(), "a word: {c}");
-        assert!(c.contains(r#"<span class="s">"#) && c.contains(r#"href="/p/p1/"#));
-    }
-    assert!(all[1].contains("Release v2") && all[1].contains("Healthy"));
-    // Trouble: each cell says it in words, not only in red.
-    let bad = Board {
-        alerts: Some(status("down", &["down", "job:backup:failed"])),
-        latest_release: Some(found(80, "regressed")),
-        setup: Some((1, 3)),
-        ..fine.clone()
-    };
-    let all = cells(&page(&bad));
-    let words = ["Down", "Regressed", "2 open", "1 of 3 done"];
-    for (c, w) in all.iter().zip(words) {
-        assert!(!c.starts_with("good"), "{c}");
-        assert!(
-            c.contains(&format!(r#"<strong class="v">{w}</strong>"#)),
-            "{w}: {c}"
-        );
-    }
-    assert!(
-        all[1].contains("hits &lt;an&gt; error") && all[1].contains("by claude"),
-        "the finding's reason and author, escaped: {}",
-        all[1]
-    );
-    // Nobody concluded: said, with the numbers and no colour (#1145).
-    let open = Board {
-        latest_release: Some(compared(80)),
-        ..fine.clone()
-    };
-    let all = cells(&page(&open));
-    assert!(all[1].starts_with("muted"), "{}", all[1]);
-    assert!(all[1].contains("Not analysed yet"), "{}", all[1]);
-    assert!(
-        all[1].contains("Sessions with errors") && all[1].contains("n 500 → 400"),
-        "{}",
-        all[1]
-    );
-    // A share link keeps the state, not Setup nor the links.
-    let shared = shared_page(&bad);
-    let all = cells(&shared);
-    assert_eq!(all.len(), 3, "{shared}");
-    assert!(
-        all.iter()
-            .all(|c| !c.contains("Setup") && !c.contains("href="))
-    );
-    // As many columns as 190 px allow, and two a row on a phone (five
-    // stacked cells were about three phone screens).
-    assert!(
-        crate::CSS
-            .contains("grid-template-columns: repeat(auto-fit, minmax(min(190px, 100%), 1fr))")
-    );
-    assert!(crate::CSS.contains(".now { grid-template-columns: repeat(2, minmax(0, 1fr)); }"));
-}
-
-/// Missing traffic is not an outage (#1151, D-196): the app stays up, and
-/// the open incident is a warning, not an alarm.
-#[test]
-fn an_app_without_traffic_is_up_with_an_open_incident() {
-    let b = Board {
-        alerts: Some(status("up", &["traffic"])),
-        ..full()
-    };
-    let all = cells(&page(&b));
-    let app = all.iter().find(|c| c.contains("Its checks pass"));
-    assert!(app.is_some_and(|c| c.starts_with("good")), "{all:?}");
-    let open = all.iter().find(|c| c.contains("1 open"));
-    assert!(
-        open.is_some_and(|c| c.starts_with("warn") && c.contains("Traffic stopped")),
-        "{all:?}"
-    );
-}
-
 /// Get started's compact line tops the board while it is not done (#777).
 #[test]
 fn the_board_carries_get_started_while_it_is_not_done() {
@@ -790,32 +386,9 @@ fn the_board_carries_get_started_while_it_is_not_done() {
         get_started: Some((2, 4)),
         ..Board::default()
     };
-    let empty = board(&p, &b, &f, "http://x", None, &[]).into_string();
+    let empty = board(&p, &b, &f, "http://x", None).into_string();
     assert!(empty.contains("get-started-line") && empty.contains("2 of 4"));
     b.get_started = Some((4, 4));
-    let done = board(&p, &b, &f, "http://x", None, &[]).into_string();
+    let done = board(&p, &b, &f, "http://x", None).into_string();
     assert!(!done.contains("get-started-line"));
-}
-
-/// The Value tile names what it shows (D-165): task completion with
-/// success events, else the share of sessions with a completed task, and
-/// a share against another kind of share is not compared.
-#[test]
-fn the_value_tile_says_whether_it_is_task_completion() {
-    let html = page(&full());
-    let tiles = between(&html, r#"id="out-h""#, "</section>");
-    assert!(
-        tiles.contains("Task completion") && tiles.contains("started tasks"),
-        "{tiles}"
-    );
-    let mut bare = full();
-    bare.sessions.value = TaskValue::new(600, 300, false);
-    let html = page(&bare);
-    let tiles = between(&html, r#"id="out-h""#, "</section>");
-    assert!(
-        tiles.contains("Sessions with a completed task") && tiles.contains("no success event"),
-        "{tiles}"
-    );
-    let value = between(tiles, "Sessions with a completed task", "</a>");
-    assert!(!value.contains(r#"class="delta "#), "{value}");
 }

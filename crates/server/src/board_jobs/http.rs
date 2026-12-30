@@ -30,6 +30,7 @@ fn said(w: &Window) -> String {
     match w {
         Window::Range { from, to } => format!("From {from} to {to}"),
         Window::Since { release } => format!("While {release} was the newest release"),
+        Window::Whole { days } => format!("The last {days} days"),
         Window::Rolling => "The last 7 days".to_owned(),
         Window::Fixed => "The last 7, 14 and 30 days".to_owned(),
     }
@@ -150,15 +151,17 @@ pub(crate) async fn page(
     };
     if let Some(done) = &job.result {
         let host = crate::public_url(&headers);
-        let revenue = done.revenue.as_ref().ok().and_then(Option::as_ref);
         return crate::web::render_board(
             &state,
             &p,
             &job.filters,
             &host,
-            (v.admin, crate::setup::shown_to(&v), None),
+            (v.admin, crate::setup::shown_to(&v)),
             Ok(done.board.clone()),
-            revenue,
+            job.params
+                .iter()
+                .find(|(k, _)| *k == "m")
+                .map(|(_, v)| v.as_str()),
         );
     }
     let info = openlens_ui::ProjectInfo {

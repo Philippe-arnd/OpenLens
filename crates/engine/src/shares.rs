@@ -2,7 +2,7 @@
 //! ticket and sentence (docs/kpis.md, *Rounding*). One decimal under 10%
 //! and above 99%, none in between, and never "0%" or "100%" for a share
 //! that is neither. API fields keep the unrounded number, and availability
-//! has its own decimals.
+//! has its own decimals ([`availability`], D-372).
 
 /// Two shares closer than this are the same one: what a division leaves.
 const SAME: f64 = 1e-9;
@@ -64,8 +64,26 @@ pub fn beside(r: f64, bar: f64) -> String {
         .map_or(said, |(a, _)| a)
 }
 
+/// The availability `a` (0 to 1) in percent with `digits` decimals, without
+/// its sign (D-372): `100.00` only without any down time and `0.00` only
+/// without any up time, else the nearest figure that is neither.
+#[must_use]
+pub fn availability(a: f64, digits: usize) -> String {
+    let said = |x: f64| format!("{x:.digits$}");
+    let step = (0..digits).fold(1.0, |s, _| s / 10.0);
+    let shown = said(a * 100.0);
+    if a < 1.0 - SAME && shown == said(100.0) {
+        said(100.0 - step)
+    } else if a > SAME && shown == said(0.0) {
+        said(step)
+    } else {
+        shown
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::unwrap_used)]
     use super::*;
 
     #[test]
@@ -95,6 +113,30 @@ mod tests {
             assert_ne!(words(1.0 / n as f64), "0%", "1 of {n}");
             assert_ne!(words((n - 1) as f64 / n as f64), "100%", "all but 1 of {n}");
             assert_eq!(words(n as f64 / n as f64), "100%");
+        }
+    }
+
+    #[test]
+    fn an_availability_is_whole_or_nothing_only_when_it_is_exactly_that() {
+        for digits in [2, 3] {
+            let (all, none) = (availability(1.0, digits), availability(0.0, digits));
+            assert_eq!(all, format!("{:.digits$}", 100.0));
+            assert_eq!(none, format!("{:.digits$}", 0.0));
+            // One second down, or up, in a day, a month and a year.
+            for days in [1_i64, 30, 365] {
+                let window = (days * 86_400) as f64;
+                let down = availability((window - 1.0) / window, digits);
+                let up = availability(1.0 / window, digits);
+                assert_ne!(down, all, "{days} days");
+                assert_ne!(up, none, "{days} days");
+                assert!(down.parse::<f64>().unwrap() > 99.9, "{down}");
+                assert!(up.parse::<f64>().unwrap() < 0.1, "{up}");
+            }
+            // Any other figure is only rounded.
+            assert_eq!(
+                availability(0.98765, digits),
+                format!("{:.digits$}", 98.765)
+            );
         }
     }
 

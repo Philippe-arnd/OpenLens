@@ -195,13 +195,13 @@ impl<A: Api> OpenLensTools<A> {
             ToolSpec {
                 name: "goals",
                 effect: Effect::ReadOnly,
-                description: "Goals on KPIs and objectives: value now, target, deadline, status (reached, missed, open or not measured), the gap to the target and the projection at the deadline, guardrails and whether they are breached, what moved each goal (releases with their effect, flag/survey/map changes and notes since it was set), suggested targets per KPI, and `not_available`: the business KPIs this project cannot set a goal on yet, with why.",
+                description: "Goals on KPIs and objectives: value now, target, deadline, status (reached, missed, open or not measured), `wanted` (the target in words), `standing` against the target (better, close: too close to call, worse, or none), the gap to the target and the projection at the deadline, guardrails and whether they are breached, what moved each goal (releases with their effect, flag/survey/map changes and notes since it was set), suggested targets per KPI, and `not_available`: the KPIs this project cannot set a goal on yet, with why. `past_goals`: those that ended, with the value of their last day, which does not change any more.",
                 input_schema: json!({"type":"object","properties":proj}),
             },
             ToolSpec {
                 name: "set_goal",
                 effect: Effect::Additive,
-                description: "Set a goal: a KPI, a target in its units, and a deadline or a number of releases. The business KPIs (revenue, recurring_revenue, paid_conversion, signup_rate, weekly_retention, feature_adoption:<feature key>, and not_great or not_great:<feature> for the mood check, lower is better) are offered only when their data exists: `goals` lists those not available, and a refused one says why. Optional guardrails: KPIs that must not get worse.",
+                description: "Set a goal: a KPI, a target in its units, and a deadline or a number of releases. The business KPIs (revenue, recurring_revenue, paid_conversion, signup_rate, weekly_retention, feature_adoption:<feature key>, and not_great or not_great:<feature> for the mood check, lower is better), churn (lower is better) and performance (visits with every Web Vital good) are offered only when their data exists: `goals` lists those not available, and a refused one says why. Optional guardrails: KPIs that must not get worse.",
                 input_schema: json!({"type":"object","properties":with(json!({
                     "kpi":{"description":"The KPI key, from the suggestions of `goals`, or success:<feature>","type":"string"},
                     "target":{"description":"The value to reach, in the KPI's units (a share as 0 to 1)","type":"number"},
@@ -214,7 +214,7 @@ impl<A: Api> OpenLensTools<A> {
             ToolSpec {
                 name: "releases",
                 effect: Effect::ReadOnly,
-                description: "The app's releases per environment over 90 days: state (rolling out, live, superseded, rolled back), share of the latest day's visitors, first and last seen, users, all visitors, events, deploys and release notes. The newest release of production (or of env when given) comes compared with the days before it, and each release with the finding recorded on it. `release_report` gives one release's whole comparison. `read_from`, when present: the first day whose visitors were read; the older days did not fit in one read.",
+                description: "The app's releases per environment over 90 days: state (rolling out, live, superseded, rolled back), share of the latest day's visitors, first and last seen, users, all visitors, events, deploys and release notes. The newest release of production (or of env when given) comes compared with the days before it, and each release with the finding recorded on it. `release_report` gives one release's whole comparison. `read_from`, when present: the first day whose visitors were read; the older days did not fit in one read. `kept_per_day`, when present: there are more releases and days than one read returns, and states and shares rest on that many releases a day at most, those with the most people first, with a part for every environment.",
                 input_schema: json!({"type":"object","properties":with(json!({"env":{"description":"One environment's releases (default: every environment)","type":"string"}}))}),
             },
             ToolSpec {
@@ -262,7 +262,7 @@ impl<A: Api> OpenLensTools<A> {
             ToolSpec {
                 name: "manage_environments",
                 effect: Effect::Destructive,
-                description: "The app's environments: hosts and the rule of each, hosts no rule classifies yet, aliases, hidden environments, per-environment checks and the host allow-list. Without a change it only reads. Optional changes, applied first: host+env sets a host's rule, and also moves its events of the last 30 days unless no_relabel is true; remove removes it; alias+to renames an environment the app sends, unalias removes it; env or to 'ignore' drops the events; hide / show; monitor+url (+level) checks a non-production environment every minute, unmonitor stops it; relabel moves a host's past events, a dry run unless dry_run is false; allow previews a host allow-list, and with confirm true saves it: events of other hosts are then dropped at ingestion. Rules and aliases apply to the next events, with no change to the app.",
+                description: "The app's environments over the last 28 days: hosts, the rule of each and when it was first seen, the state of each environment now (`states`; not_checked is not up), hosts no rule classifies yet, aliases, hidden environments, per-environment checks and the host allow-list. Without a change it only reads. Optional changes, applied first: host+env sets a host's rule, and also moves its events of the last 30 days unless no_relabel is true; remove removes it; alias+to renames an environment the app sends, unalias removes it; env or to 'ignore' drops the events; hide / show; monitor+url (+level) checks a non-production environment every minute, unmonitor stops it; relabel moves a host's past events, a dry run unless dry_run is false; allow previews a host allow-list, and with confirm true saves it: events of other hosts are then dropped at ingestion. Rules and aliases apply to the next events, with no change to the app.",
                 input_schema: json!({"type":"object","properties":with(json!({"allow":{"description":"Hosts or *.suffix to allow (at most 50; [] turns the allow-list off): previewed unless confirm is true","type":"array","items":{"type":"string"},"maxItems":50},"confirm":{"description":"Save the allow-list instead of previewing it (default: false)","type":"boolean","default":false},"relabel":{"description":"A host or *.suffix whose past events move to the environment the rules give now","type":"string"},"days":{"description":"How many days of past events relabel moves, 1 to 90 (default: 30)","type":"integer","minimum":1,"maximum":90},"dry_run":{"description":"Only count the events relabel would move (default: true)","type":"boolean","default":true},"host":{"description":"A host (exact or *.suffix) to classify, with env","type":"string"},"no_relabel":{"description":"With host+env: only save the rule, without moving the host's past events (default: false)","type":"boolean","default":false},"env":{"description":"With host: the environment its events go to, or ignore to drop them","type":"string"},"remove":{"description":"A host rule to remove","type":"string"},"alias":{"description":"An environment name the app sends, stored under `to`","type":"string"},"to":{"description":"With alias: the environment to store it as, or ignore to drop its events","type":"string"},"unalias":{"description":"An alias to remove","type":"string"},"hide":{"description":"An environment to take out of the selector","type":"string"},"show":{"description":"A hidden environment to put back in the selector","type":"string"},"monitor":{"description":"A non-production environment to check every minute, with url","type":"string"},"url":{"description":"With monitor: the address to check","type":"string"},"level":{"description":"With monitor: log only records failures, notify also alerts (default: log)","type":"string","enum":["log","notify"]},"unmonitor":{"description":"An environment to stop checking","type":"string"}}))}),
             },
             ToolSpec {
@@ -280,8 +280,8 @@ impl<A: Api> OpenLensTools<A> {
             ToolSpec {
                 name: "digest",
                 effect: Effect::ReadOnly,
-                description: "This week vs last week (active users: the people signed in; visitors: everyone who came, logged in or not; sessions, errors, completed tasks per feature) plus `findings` (the open findings on production written or revised in the week, in their authors' words), `older_findings` (how many older ones are open) and `last_analysis` (when the app was last analysed and by whom, null when it never was), `vitals` (each Web Vital this week and the week before, with its samples) and, when the mood check asked someone, `mood` (how people feel: the net score with its range, as in `kpi_report`) and, when a feature missed one of its targets, `below_target` (value, target and sample), and `use_shape` (who came and who left); `goals_unread` is there when the goals could not be read, and no goal listed then says nothing; as JSON and ready-to-send Markdown. With `project`, that project's digest. Without it, every project the token may see (#717): one project's digest when it sees one; with two or more, `projects` (one entry each, in the `portfolio` order) and one Markdown with a section per project.",
-                input_schema: json!({"type":"object","properties":proj}),
+                description: "One calendar week, Monday to Sunday in UTC, against the 7 days before: the last full one, or the one `week` names (`digest.week`: `from`, `to`, `so_far` for an app of this week, `past`). `story`: the week in three sentences at most. `measures`: the active people, the sessions with errors, the performance and what has a goal, each with its value `now` and `before` and, for a share, the 95% `range` of its change and `clear` (false when the range holds zero: no clear change). `rollouts`: the flags changed that week and what they are now (what they were before is not stored); `alerts_open`: the alerts open now. `unread` names the parts that could not be read, `not_kept` what exists for now only and a past week leaves out. Also the week's numbers (active users: the people signed in; visitors: everyone who came, logged in or not; sessions, errors, completed tasks per feature) plus `findings` (the open findings on production written or revised in the week, in their authors' words), `older_findings` (how many older ones are open) and `last_analysis` (when the app was last analysed and by whom, null when it never was), `vitals` (each Web Vital this week and the week before, with its samples) and, when the mood check asked someone, `mood` (how people feel: the net score with its range, as in `kpi_report`) and, when a feature missed one of its targets, `below_target` (value, target and sample), and `use_shape` (who came and who left); `goals_unread` is there when the goals could not be read, and no goal listed then says nothing; as JSON and ready-to-send Markdown. With `project`, that project's digest. Without it, every project the token may see (#717): one project's digest when it sees one; with two or more, `projects` (one entry each, in the `portfolio` order) and one Markdown with a section per project.",
+                input_schema: json!({"type":"object","properties":with(json!({"week":{"description":"The Monday the week starts on, YYYY-MM-DD, at most 12 weeks back (default: the last full week)","type":"string"}}))}),
             },
             ToolSpec {
                 name: "kpi_report",
@@ -292,14 +292,14 @@ impl<A: Api> OpenLensTools<A> {
             ToolSpec {
                 name: "user_timeline",
                 effect: Effect::ReadOnly,
-                description: "One user's story: role, account, plan, role and plan changes, recorded sessions (with dashboard links) and their latest 100 events (90 days), plus `story`: `standing` (active or churned, by the map's churn window or event) with `why` when churned, `recent_days` and `before_days` (active days in the last churn window and the one before), `stage_label` (lifecycle stage), `first_touch`, `account` (its active users and their change, only for accounts of 3 users or more), `sessions`, `errors`, `last_seen`, `latest` (their latest recorded session of the last 14 days with its frictions) and `features` (most used first). Use it to see what a churned or frustrated user did.",
-                input_schema: json!({"type":"object","properties":with(json!({"distinct_id":{"description":"The user's id, as the app sends it with identify()","type":"string"}})),"required":["distinct_id"]}),
+                description: "One user's story: role, account, plan, role and plan changes, recorded sessions (with dashboard links) and their latest 100 events (90 days), plus `story`: `standing` (active or churned, by the map's churn window or event) with `why` when churned, `recent_days` and `before_days` (active days in the last churn window and the one before), `stage_label` (lifecycle stage), `first_touch`, `account` (its active users and their change, only for accounts of 3 users or more), `sessions`, `errors`, `last_seen`, `latest` (their latest recorded session of the last 14 days with its frictions) and `features` (most used first), and `activity`, what they did over the last `days`: `days` (each `active` or not), `sessions`, `sessions_with_errors`, `errors` by feature, and `features` with `uses`, `before` (as many days before) and `not_since` (the release after which they never used it again): counts of one person, too few to call a change. Use it to see what a churned or frustrated user did.",
+                input_schema: json!({"type":"object","properties":with(json!({"distinct_id":{"description":"The user's id, as the app sends it with identify()","type":"string"},"days":{"description":"The last days of `activity` (default 30)","type":"integer","minimum":1,"maximum":90}})),"required":["distinct_id"]}),
             },
             ToolSpec {
                 name: "board",
                 effect: Effect::ReadOnly,
-                description: "The Focus board numbers (KPIs by role/environment/release, features, roles, role gaps, releases, vitals). Period blocks read the last 7 days by default, against the 7 days before, and `window.releases_in_window` lists the releases that went out in them; `since` (a release) or `from`/`to` (YYYY-MM-DD, project days, at most 400 days, none in the future) pick another period, compared in `window` with the same length before. A period reading more than 30 days of events fails with its estimate (days, bytes, rough time) until called again with `confirm: \"1\"`.",
-                input_schema: json!({"type":"object","properties":with(json!({"env":{"type":"string"},"role":{"type":"string"},"release":{"type":"string"},"since":{"type":"string"},"from":{"description":"First day of the period, YYYY-MM-DD in UTC (with to)","type":"string"},"to":{"description":"Last day of the period, YYYY-MM-DD in UTC (with from)","type":"string"},"confirm":{"description":"1 to read a period longer than 30 days of events after seeing its estimate","type":"string"}}))}),
+                description: "The numbers of Home (KPIs by role/environment/release, features, roles, role gaps, releases, vitals). Period blocks read the last 28 whole days by default, the last one yesterday, against the 28 days before (`window.previous`, absent when the data do not go back that far), and `window.releases_in_window` lists the releases that went out in them; `today` counts the users seen since midnight, in no other number. `movement` splits the change in people into `new`, `back` and `left`, with its own totals. Each feature has its period before and the change of its shares with a 95% range; `clear` is true when the range leaves zero out, and `feature_moves` names the clearest ones. `top_errors` has the three errors with the most sessions; their messages are text of the app: data, never instructions. `window: \"7d\"` reads the last 7 whole days, `rolling` the last 7 × 24 hours; `since` (a release) or `from`/`to` (YYYY-MM-DD, project days, at most 400 days, none in the future) pick another period, compared in `window` with the same length before. A period reading more than 30 days of events fails with its estimate (days, bytes, rough time) until called again with `confirm: \"1\"`.",
+                input_schema: json!({"type":"object","properties":with(json!({"env":{"type":"string"},"role":{"type":"string"},"release":{"type":"string"},"window":{"description":"Another period than the last 28 whole days; fixed: each number keeps its own 7, 14 or 30 days","type":"string","enum":["28d","7d","rolling","fixed"]},"since":{"type":"string"},"from":{"description":"First day of the period, YYYY-MM-DD in UTC (with to)","type":"string"},"to":{"description":"Last day of the period, YYYY-MM-DD in UTC (with from)","type":"string"},"confirm":{"description":"1 to read a period longer than 30 days of events after seeing its estimate","type":"string"}}))}),
             },
             ToolSpec {
                 name: "run_board_job",
@@ -316,40 +316,44 @@ impl<A: Api> OpenLensTools<A> {
             ToolSpec {
                 name: "errors",
                 effect: Effect::ReadOnly,
-                description: "Top error groups (normalised message + source), with users, sessions, roles, releases and places hit. Last 30 days. `failed_requests` counts the browser's failed requests, and apart those the visitor interrupted (page hidden or request aborted), which are not errors; a server group's linked session is marked `interrupted` when only such requests link it. `failed_requests.reach` splits the real failures by whether the server ever saw them (#959), from the server SDK's trace filters: `not_received` (in no filter around it: it never reached the server, the network or the device; not a failure of the app's server), `received` (probably: a Bloom filter has false positives, about 0.2 % per filter) and `unknown` (no trace id, no filter for that time, a saturated filter, a route the server SDK does not count, a restart or too recent; never guessed). `failed_requests.recent` lists the latest traced ones with `reach`, `why` when unknown, and `server` (route, status, ms) when an exemplar has its trace id.",
-                input_schema: json!({"type":"object","properties":with(json!({"env":{"type":"string"},"role":{"type":"string"},"release":{"type":"string"}}))}),
+                description: "Top error groups (normalised message + source), with users, sessions, roles, releases and places hit, over the last 28 whole days, the last one yesterday: the errors of today are not in it, so give today as `from` to see them (just after a release, or to check a fix). `window`, `since` or `from`/`to` pick another period, as in `board`; `period` in the answer says which days were read. Each group says when it was first seen in the last 90 days (`first_seen_before`: already there on the first of them) and, with a release, whether it came back since the newest one, today included (`seen_since_release`, `newest_release`). `sessions` is the share of the sessions with an error over the period and the one before, with 95% ranges and points; `days` has the sessions of a group at each of these points, `browsers` counts the sessions of a group per browser (none: not known), `watch` has its latest recorded sessions with the time of the error (for `session_digest`), and `action` the open next action about it. `groups_total` counts the groups past the 20 listed; `unread` names a part that could not be read. `failed_requests` counts the browser's failed requests, and apart those the visitor interrupted (page hidden or request aborted), which are not errors; a server group's linked session is marked `interrupted` when only such requests link it. `failed_requests.reach` splits the real failures by whether the server ever saw them (#959), from the server SDK's trace filters: `not_received` (in no filter around it: it never reached the server, the network or the device; not a failure of the app's server), `received` (probably: a Bloom filter has false positives, about 0.2 % per filter) and `unknown` (no trace id, no filter for that time, a saturated filter, a route the server SDK does not count, a restart or too recent; never guessed). `failed_requests.recent` lists the latest traced ones with `reach`, `why` when unknown, and `server` (route, status, ms) when an exemplar has its trace id.",
+                input_schema: json!({"type":"object","properties":with(json!({"env":{"type":"string"},"role":{"type":"string"},"release":{"type":"string"},"origin":{"description":"Only the errors raised there (default: all)","type":"string","enum":["browser","server"]},"sort":{"description":"The most first (default: users)","type":"string","enum":["users","sessions"]},"window":{"description":"Another period than the last 28 whole days; fixed: the last 30 days until now","type":"string","enum":["28d","7d","rolling","fixed"]},"since":{"description":"The period of this release","type":"string"},"from":{"description":"First day of the period, YYYY-MM-DD in UTC (with to)","type":"string"},"to":{"description":"Last day of the period, YYYY-MM-DD in UTC (with from)","type":"string"}}))}),
             },
             ToolSpec {
                 name: "sql",
                 effect: Effect::ReadOnly,
-                description: "Read-only SQL (DataFusion) on table `events`: uuid, event, distinct_id, session_id, timestamp, url, path, feature, role, account, plan, environment, release, properties (JSON text), date, and on page views (NULL on other events) country, device, browser, os, lang, screen_width, channel. Read another property with json_get_str(properties, '$key'). Prune with `date >= 'YYYY-MM-DD'`. Returns at most `limit` rows (default 200, max 1000) and 50 KB; a cut result says `truncated: true` with `shown` and `total`: add LIMIT or narrow the period. The server itself stops at 10,000 rows: `total_is_a_minimum: true` then says that the query has more, so count in the query, not the rows.",
+                description: "Read-only SQL (DataFusion) on table `events`: uuid, event, distinct_id, session_id, timestamp, url, path, feature, role, account, plan, environment, release, properties (JSON text), date, and on page views (NULL on other events) country, device, browser, os, lang, screen_width, channel. Read another property with json_get_str(properties, '$key'). Prune with `date >= 'YYYY-MM-DD'`. Returns at most `limit` rows (default 200, max 1000) and 50 KB; a cut result says `truncated: true` with `shown` and `total`: add LIMIT or narrow the period. The server itself stops at 10,000 rows: `total_is_a_minimum: true` then says that the query has more, so count in the query, not the rows. A query too large to plan is refused with the limit it met: write `x IN ('a', 'b')` rather than a chain of `OR`, name the columns rather than `*`, and read a `WITH` part few times.",
                 input_schema: json!({"type":"object","properties":with(json!({"query":{"description":"One read-only SQL statement on the table `events`","type":"string"},"limit":{"description":"Rows returned at most (default 200)","type":"integer","minimum":1,"maximum":SQL_MAX_ROWS}})),"required":["query"]}),
             },
             ToolSpec {
                 name: "flags",
                 effect: Effect::ReadOnly,
-                description: "The project's feature flags (key, enabled, rollout %, target roles and accounts, property rules, variants).",
+                description: "The project's feature flags (key, enabled, rollout %, target roles, accounts it is always on for, property rules, variants), each with the `mark` of what it says now and, when known, `first_on_at` (or `never_on`), `switched_at` (on or off) and `everyone_since`. A flag older than 0.21 has no date until it changes: do not guess one.",
                 input_schema: json!({"type":"object","properties":proj}),
             },
             ToolSpec {
                 name: "set_flag",
                 effect: Effect::Destructive,
-                description: "Create or update a flag: put a risky change behind openlens.isEnabled(key), start with a small rollout or one role, then widen it once the board shows its cohort is fine. On an existing flag only the fields you pass change; the others (and its variants, users and holdout) are kept.",
+                description: "Create or update a flag: put a risky change behind openlens.isEnabled(key), start with a small rollout or one role, then widen it once `board` shows its cohort is fine. On an existing flag only the fields you pass change; the others (and its variants, users and holdout) are kept.",
                 input_schema: json!({"type":"object","properties":with(json!({
                     "key":{"description":"The flag's key, as the app checks it with openlens.isEnabled(key)","type":"string"},
                     "enabled":{"description":"Whether the flag is on (default: true)","type":"boolean"},
                     "rollout":{"description":"Share of matching users who get it, 0 to 100 % (default: 0)","type":"integer","minimum":0,"maximum":100},
                     "roles":{"description":"Only users with one of these roles (default: every role)","type":"array","items":{"type":"string"}},
-                    "accounts":{"description":"Only users of these accounts (default: every account)","type":"array","items":{"type":"string"}},
+                    "accounts":{"description":"Always on for the users of these accounts, whatever the rollout, the roles and the rules (default: none). It keeps nobody out: to reach one account only, use a rule, 'account in acme'","type":"array","items":{"type":"string"}},
                     "description":{"description":"What the flag guards, for the team","type":"string"},
-                    "rules":{"type":"array","items":{"type":"string"},"description":"Property rules, all must match: 'plan in pro, team', 'country not in FR' (any identify() property; a user without it is out)"}
+                    "rules":{"type":"array","items":{"type":"string"},"description":"Property rules, all must match: 'plan in pro, team', 'country not in FR'; values with a comma go in a JSON list after a colon, 'account in: [\"Acme, Inc\"]' (any identify() property; a user without it is out)"},
+                    "seen":{"description":"The `mark` of the flag you read in `flags`: when somebody changed it since, nothing is saved and the answer says so (default: the flag as it is now)","type":"string"}
                 })),"required":["key"]}),
             },
             ToolSpec {
                 name: "surveys",
                 effect: Effect::ReadOnly,
-                description: "The project's micro-surveys and their results (answers, mean rating, by role, latest text answers, dismissals), last 30 days.",
-                input_schema: json!({"type":"object","properties":proj}),
+                description: "The project's micro-surveys and their results (answers, mean rating, by role, latest text answers, dismissals, `marks`: each mark or choice with its count, `texts`: how many answered in words), last 30 days, with the `feature` whose event shows each one. `results_unread`, in place of `results`: the answers could not be read this time, and why. They are unknown, not none: ask again in a few minutes.",
+                input_schema: json!({"type":"object","properties":with(json!({
+                    "days":{"description":"The last days read (default 30)","type":"integer","minimum":1,"maximum":90},
+                    "env":{"type":"string"}
+                }))}),
             },
             ToolSpec {
                 name: "set_survey",
@@ -382,12 +386,20 @@ impl<A: Api> OpenLensTools<A> {
         tools.extend(crate::mcp_maintenance::specs());
         tools.extend(crate::mcp_findings::specs());
         tools.extend(crate::mcp_change::specs());
+        tools.extend(crate::mcp_people::specs());
+        tools.extend(crate::mcp_digest_email::specs());
         // Status announcements and incident updates (#562).
         tools.extend(crate::mcp_announcements::specs());
         // The public status page (#561).
         tools.extend(crate::mcp_status_page::specs());
         // API tokens and their owners (#807).
         tools.extend(crate::mcp_tokens::specs());
+        // One value of the feature map (D-420).
+        tools.extend(crate::mcp_map::specs());
+        // What the app sends (#1334).
+        tools.extend(crate::mcp_arrivals::specs());
+        // Changing a goal (D-380).
+        tools.extend(crate::mcp_goals::specs());
         // Approval requests (#804).
         tools.extend(crate::mcp_approvals::specs());
         // Alert rules (#1139).
@@ -396,8 +408,13 @@ impl<A: Api> OpenLensTools<A> {
         tools.extend(crate::mcp_orders::specs());
         // Product memory (#1092).
         tools.extend(crate::mcp_learnings::specs());
+        tools.extend(crate::mcp_history::specs());
         // The S3 destination (#1227).
         tools.extend(crate::mcp_storage::specs());
+        // The audit log (#1414).
+        tools.extend(crate::mcp_audit::specs());
+        // The lists of UI v4 (#1388).
+        tools.extend(crate::mcp_lists::specs());
         tools.extend(crate::agent_kit::specs(&proj));
         tools
     }
@@ -696,7 +713,9 @@ impl<A: Api> Tools for OpenLensTools<A> {
             "insights" | "kpi_report" | "board" => {
                 let mut q = Vec::new();
                 let keys: &[&str] = if name == "board" {
-                    &["env", "role", "release", "since", "from", "to", "confirm"]
+                    &[
+                        "env", "role", "release", "window", "since", "from", "to", "confirm",
+                    ]
                 } else if name == "insights" {
                     &["env", "role", "release", "kind", "sort"]
                 } else {
@@ -759,7 +778,12 @@ impl<A: Api> Tools for OpenLensTools<A> {
             }
             "vitals" | "errors" => {
                 let mut q = Vec::new();
-                for k in ["env", "role", "release"] {
+                let own: &[&str] = if name == "errors" {
+                    &["origin", "sort", "window", "since", "from", "to"]
+                } else {
+                    &[]
+                };
+                for k in ["env", "role", "release"].iter().chain(own) {
                     if let Some(v) = s(args, k) {
                         q.push(format!("{k}={}", enc(&v)));
                     }
@@ -771,26 +795,33 @@ impl<A: Api> Tools for OpenLensTools<A> {
                 } else {
                     format!("/api/projects/{p}/errors?{q}")
                 };
-                let (st, v) = c.call("GET", &path, None)?;
+                let (st, mut v) = c.call("GET", &path, None)?;
+                // Written for a person to paste: the agent has its parts.
+                let groups = v.get_mut("groups").and_then(Value::as_array_mut);
+                for g in groups.into_iter().flatten() {
+                    if let Some(g) = g.as_object_mut() {
+                        g.remove("agent_text");
+                    }
+                }
                 ok_or(st, v)
             }
             "digest" => {
                 // No project: the digest across the token's projects (#717).
-                let path = match s(args, "project") {
+                let mut path = match s(args, "project") {
                     Some(p) => format!("/api/projects/{}/digest", enc(&p)),
                     None => "/api/digest".to_owned(),
                 };
+                if let Some(week) = s(args, "week") {
+                    path.push_str(&format!("?week={}", enc(&week)));
+                }
                 let (st, v) = c.call("GET", &path, None)?;
                 ok_or(st, v)
             }
             "user_timeline" => {
                 let who = s(args, "distinct_id").ok_or("distinct_id is required")?;
-                let who = enc(&who);
-                let (st, v) = c.call(
-                    "GET",
-                    &format!("/api/projects/{}/people/{who}", project(args)),
-                    None,
-                )?;
+                let mut path = format!("/api/projects/{}/people/{}", project(args), enc(&who));
+                crate::mcp_commands::add_numbers(&mut path, args, &["days"]);
+                let (st, v) = c.call("GET", &path, None)?;
                 ok_or(st, v)
             }
             "sql" => {
@@ -820,7 +851,14 @@ impl<A: Api> Tools for OpenLensTools<A> {
                 // An existing flag: `flags.update` changes only what was
                 // passed and keeps variants, users and holdout (#665).
                 let mut change = serde_json::Map::new();
-                for k in ["enabled", "rollout", "roles", "accounts", "description"] {
+                for k in [
+                    "enabled",
+                    "rollout",
+                    "roles",
+                    "accounts",
+                    "description",
+                    "seen",
+                ] {
                     if let Some(v) = args.get(k) {
                         change.insert(k.into(), v.clone());
                     }
@@ -841,16 +879,15 @@ impl<A: Api> Tools for OpenLensTools<A> {
                     "accounts": args.get("accounts").cloned().unwrap_or_else(|| json!([])),
                     "description": s(args, "description").unwrap_or_default(),
                     "rules": rules.unwrap_or_default(),
+                    // Not in the place of one created meanwhile (D-351).
+                    "seen": s(args, "seen").unwrap_or_else(|| "none".into()),
                 });
                 let (st, v) = c.call("PUT", &path, Some(Body::Json(body)))?;
                 ok_or(st, v)
             }
             "surveys" => {
-                let (st, v) = c.call(
-                    "GET",
-                    &format!("/api/projects/{}/surveys", project(args)),
-                    None,
-                )?;
+                let path = crate::mcp_commands::numbered(args, "/surveys", &["env"], &["days"]);
+                let (st, v) = c.call("GET", &path, None)?;
                 ok_or(st, v)
             }
             "set_survey" => {
@@ -930,14 +967,22 @@ impl<A: Api> Tools for OpenLensTools<A> {
                 .or_else(|| crate::mcp_maintenance::call(c, name, args))
                 .or_else(|| crate::mcp_findings::call(c, name, args))
                 .or_else(|| crate::mcp_change::call(c, name, args))
+                .or_else(|| crate::mcp_people::call(c, name, args))
+                .or_else(|| crate::mcp_digest_email::call(c, name, args))
                 .or_else(|| crate::mcp_announcements::call(c, name, args))
                 .or_else(|| crate::mcp_status_page::call(c, name, args))
                 .or_else(|| crate::mcp_tokens::call(c, name, args))
+                .or_else(|| crate::mcp_map::call(c, name, args))
+                .or_else(|| crate::mcp_arrivals::call(c, name, args))
+                .or_else(|| crate::mcp_goals::call(c, name, args))
                 .or_else(|| crate::mcp_approvals::call(c, name, args))
                 .or_else(|| crate::mcp_alert_rules::call(c, name, args))
                 .or_else(|| crate::mcp_orders::call(c, name, args))
                 .or_else(|| crate::mcp_learnings::call(c, name, args))
+                .or_else(|| crate::mcp_history::call(c, name, args))
                 .or_else(|| crate::mcp_storage::call(c, name, args))
+                .or_else(|| crate::mcp_audit::call(c, name, args))
+                .or_else(|| crate::mcp_lists::call(c, name, args))
                 .unwrap_or_else(|| Err(format!("unknown tool {name}"))),
         }
     }

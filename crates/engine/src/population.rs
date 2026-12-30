@@ -238,7 +238,7 @@ impl Population {
                 "{A_DAY} Numbers that \
                  follow people from one day to another (known, returning and new users, \
                  stickiness, active days, retention, churn, growth, lifecycle, rhythm, accounts, \
-                 cohorts, payers, revenue per user) are based on {who}."
+                 cohorts, adoption ladder, payers, revenue per user) are based on {who}."
             ),
         }
     }
@@ -273,7 +273,7 @@ const A_DAY: &str = "Some users are measured anonymously, with a new id every da
 
 impl Board {
     /// What a share link leaves out when [`Population::few`]. The page then
-    /// shows neither the churn rate nor the signup rates of the channels.
+    /// shows no churn rate.
     pub(crate) fn share_people(&mut self) {
         let Some(p) = self.population.as_mut().filter(|p| p.few()) else {
             return;
@@ -281,16 +281,8 @@ impl Board {
         p.left_out();
         self.users.known = 0;
         self.roles.clear();
-        self.plans = None;
-        self.accounts = None;
         self.churn = None;
-        self.lifecycle = None;
-        self.frictions = None;
-        self.mood = None;
-        for row in self.visitors.iter_mut().flat_map(|v| &mut v.channels) {
-            row.signed_up = 0;
-            row.signup_rate = None;
-        }
+        self.goal_standings.retain(|g| !goals::of_people(&g.label));
         let d = &mut self.in_flight;
         let all = d.goals.len();
         d.goals.retain(|g| !goals::of_people(&g.label));
@@ -311,6 +303,7 @@ impl Digest {
         self.frictions.clear();
         self.mood = None;
         self.goals.retain(|(line, _)| !goals::of_people(line));
+        self.measures.retain(|m| !goals::of_people(&m.name));
     }
 }
 
@@ -480,7 +473,7 @@ mod tests {
             goals: vec![
                 goal("Week-1 retention: 50% now, target 40% by 2027-03-31"),
                 goal("Not great answers on export: 0% now, target 5% by 2027-03-31"),
-                goal("Monthly active users: 90 now, target 100 by 2027-03-31"),
+                goal("Monthly active people: 90 now, target 100 by 2027-03-31"),
             ],
             ..Digest::default()
         };

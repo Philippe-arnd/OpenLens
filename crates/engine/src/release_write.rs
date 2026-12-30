@@ -718,7 +718,7 @@ pub fn shown<H: Host>(host: &H, project: &str, environment: &str, release: &str)
     if host.github(project).is_none() {
         return off(
             WriteState::Off,
-            "Write-back to GitHub is off: no repository and token are linked (an instance admin sets them on the Tickets page).".into(),
+            "Write-back to GitHub is off: no repository and token are linked (an instance admin sets them on the Install page of the project's settings).".into(),
         );
     }
     if environment != ENVIRONMENT {

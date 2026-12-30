@@ -51,12 +51,14 @@ pub mod drift;
 pub mod health;
 mod keys;
 mod labels;
+mod ranges;
 mod stores;
 
 #[cfg(test)]
 use keys::normalize;
 pub use keys::{USES_DAYS, assign, key_actions, rank, ranked_key_actions};
 pub use labels::{LabelStat, MAX_LABELS};
+pub use ranges::P95Range;
 pub use stores::{STORE_KINDS, StoreStat, StoreUse};
 
 /// Upper bounds of the histogram buckets as the SDKs send them: one more
@@ -395,7 +397,7 @@ pub(crate) fn attr_sql(k: &str, pat: &str) -> String {
 }
 
 /// The SQL of integer property `k`, 0 when absent.
-fn int_sql(k: &str) -> String {
+pub(crate) fn int_sql(k: &str) -> String {
     format!(
         "COALESCE(CAST({} AS BIGINT), 0)",
         attr_sql(k, "([0-9]{1,18})")
@@ -429,17 +431,47 @@ pub(crate) fn bucket_sql(i: usize) -> String {
 /// selected as `part`) where `w` holds, `limit` rows at most; each
 /// histogram bucket is its own column.
 pub(crate) fn stats_sql(w: &str, extra: Option<&str>, limit: usize) -> String {
-    build_stats_sql(w, extra, limit, false)
+    build_stats_sql(w, extra, limit, Columns::Times)
+}
+
+/// The start of the last statistics of the route `name` (`METHOD /route`, a
+/// bound value) where `w` holds: one row, `last`.
+pub(crate) fn last_stats_sql(w: &str, name: &str) -> String {
+    let route = attr_sql("http\\.route", "\"((?:[^\"\\\\]|\\\\.){1,300})\"");
+    let method = attr_sql("http\\.request\\.method", "\"([A-Z]{1,10})\"");
+    format!(
+        "SELECT CAST(max(timestamp) AS VARCHAR) AS last FROM raw_events \
+         WHERE event = '{event}' AND {w} AND concat({method}, ' ', {route}) = {name}",
+        event = openlens_event::names::REQUEST_STATS,
+    )
 }
 
 /// [`stats_sql`] with the data-store sums of [`STORE_KINDS`] (#772):
 /// `<kind>_calls`, `<kind>_calls_max`, `<kind>_time_s`, `<kind>_wait_s`.
 /// Only the reads that show them pay for the extra columns.
 pub(crate) fn stats_sql_stores(w: &str, extra: Option<&str>, limit: usize) -> String {
-    build_stats_sql(w, extra, limit, true)
+    build_stats_sql(w, extra, limit, Columns::Stores)
 }
 
-fn build_stats_sql(w: &str, extra: Option<&str>, limit: usize, with_stores: bool) -> String {
+/// [`stats_sql`] with the requests and the errors alone. Each time is read
+/// out of the event's text, the histogram one bucket after the other: a
+/// board that shows none does not pay for them.
+pub(crate) fn counts_sql(w: &str, extra: Option<&str>, limit: usize) -> String {
+    build_stats_sql(w, extra, limit, Columns::Counts)
+}
+
+/// What a read of the stats sums, each with the ones before.
+#[derive(Clone, Copy, PartialEq)]
+enum Columns {
+    /// The requests and the errors.
+    Counts,
+    /// Their times and the histogram.
+    Times,
+    /// The data stores.
+    Stores,
+}
+
+fn build_stats_sql(w: &str, extra: Option<&str>, limit: usize, columns: Columns) -> String {
     // One data point of `http.server.request.duration` (#601): OpenTelemetry
     // semantic-convention attributes, durations in seconds.
     let attr = attr_sql;
@@ -455,20 +487,27 @@ fn build_stats_sql(w: &str, extra: Option<&str>, limit: usize, with_stores: bool
     let (sel, group) = extra.map_or((String::new(), String::new()), |e| {
         (format!("{e} AS part, "), format!("{e}, "))
     });
-    let store_cols = if with_stores {
+    let time_cols = if columns == Columns::Counts {
+        String::new()
+    } else {
+        format!(
+            ", {sum} AS sum_ms, {max} AS max_ms, {buckets}",
+            sum = whole_ms_sql(&format!("sum({})", secs_of("sum"))),
+            max = whole_ms_sql(&format!("max({})", secs_of("max"))),
+            buckets = buckets.join(", "),
+        )
+    };
+    let store_cols = if columns == Columns::Stores {
         stores::sql_columns(int_of, secs_of)
     } else {
         String::new()
     };
     format!(
         "SELECT {sel}{method} AS method, {route} AS route, sum({count}) AS requests, \
-         sum(CASE WHEN {status} >= 500 THEN {count} ELSE 0 END) AS errors, \
-         {sum} AS sum_ms, {max} AS max_ms, {buckets}{store_cols} \
+         sum(CASE WHEN {status} >= 500 THEN {count} ELSE 0 END) AS errors\
+         {time_cols}{store_cols} \
          FROM raw_events WHERE event = '{event}' AND {w} \
          GROUP BY {group}{method}, {route} ORDER BY requests DESC LIMIT {limit}",
-        sum = whole_ms_sql(&format!("sum({})", secs_of("sum"))),
-        max = whole_ms_sql(&format!("max({})", secs_of("max"))),
-        buckets = buckets.join(", "),
         event = openlens_event::names::REQUEST_STATS,
     )
 }
@@ -768,6 +807,12 @@ pub struct Change {
     pub p95_ms: f64,
     /// p95 in the release before, ms.
     pub previous_p95_ms: f64,
+    /// The 95% range of `p95_ms` (#1386).
+    pub p95_range: Option<P95Range>,
+    /// The 95% range of `previous_p95_ms`.
+    pub previous_p95_range: Option<P95Range>,
+    /// The two ranges have no time in common: the p95 really changed.
+    pub p95_clear: bool,
 }
 
 /// The routes named and used on both sides, `(now, before)`.
@@ -792,6 +837,7 @@ fn pairs<'a>(
 pub fn changes(current: &[RouteStat], previous: &[RouteStat]) -> HashMap<String, Change> {
     pairs(current, previous)
         .map(|(c, p)| {
+            let (p95_range, previous_p95_range) = (c.p95_range(), p.p95_range());
             let change = Change {
                 requests: c.requests,
                 previous_requests: p.requests,
@@ -800,6 +846,11 @@ pub fn changes(current: &[RouteStat], previous: &[RouteStat]) -> HashMap<String,
                 interval: difference((c.errors, c.requests), (p.errors, p.requests)).map(|d| d.0),
                 p95_ms: c.p95(),
                 previous_p95_ms: p.p95(),
+                p95_range,
+                previous_p95_range,
+                p95_clear: p95_range
+                    .zip(previous_p95_range)
+                    .is_some_and(|(now, before)| now.apart_from(&before)),
             };
             (c.name(), change)
         })
@@ -838,14 +889,15 @@ pub fn checks(current: &[RouteStat], previous: &[RouteStat]) -> Vec<Check> {
             .iter()
             .find(|p| p.requests > 0 && p.method == c.method && p.route == c.route);
         if let Some(now) = Value::share(c.errors, c.requests) {
-            out.push(Check::of(
+            let errors = Check::of(
                 "route",
                 format!("5xx:{}", c.name()),
                 format!("5xx of {}", label(c)),
                 now,
                 p.and_then(|p| Value::share(p.errors, p.requests)),
                 &crate::shares::words,
-            ));
+            );
+            out.push(errors.toward(false));
         }
         let mut p95 = Check::of(
             "route",
@@ -857,7 +909,7 @@ pub fn checks(current: &[RouteStat], previous: &[RouteStat]) -> Vec<Check> {
         );
         // The request to open (#607).
         p95.exemplar.clone_from(&c.slowest);
-        out.push(p95);
+        out.push(p95.toward(false));
     }
     out
 }

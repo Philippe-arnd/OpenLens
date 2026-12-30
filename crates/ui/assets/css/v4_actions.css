@@ -1,0 +1,69 @@
+/* UI v4: Next actions, one card at a time (#1329) */
+@layer components {
+  .actions-page { display: flex; flex-direction: column; gap: 16px; } .actions-page > * { margin-block: 0; }
+  /* One card shows: the one of the address, else the one the page opens on. */
+  .ncards:not(:has(.ncard:target)) > .ncard:not(.on), .ncards:has(.ncard:target) > .ncard:not(:target) { display: none; }
+  .ncard { width: 100%; max-width: 640px; margin-inline: auto; scroll-margin-top: 72px; touch-action: pan-y; }
+  .ncard:has(.nc-open[open]), .nc-one .ncard { max-width: none; }
+  .nc-nav { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; color: var(--muted); } .nc-nav > .num { white-space: nowrap; }
+  .nc-segs { display: flex; flex: 1; gap: 4px; }
+  .nc-segs a { flex: 1; padding: 15px 0; } .nc-segs a::before { content: ""; display: block; height: 4px; border-radius: 2px; background: var(--line); }
+  .nc-segs a[aria-current]::before { background: var(--ink); }
+  .nc-card { display: flex; flex-direction: column; gap: 14px; padding: 24px; overflow: visible; }
+  /* The next ones, behind. */
+  .ncard:not(:only-child) > .nc-card:has(> .nc-open:not([open])) { box-shadow: 0 22px 0 -14px var(--surface), 0 22px 0 -13px var(--line), 0 44px 0 -28px var(--surface), 0 44px 0 -27px var(--line); margin-bottom: 32px; }
+  .nc-card h2 { margin: 0; font-size: 22px; line-height: 1.3; letter-spacing: -.015em; overflow-wrap: anywhere; }
+  .nc-card h3 { margin: 16px 0 4px; color: var(--ink); } .nc-card h3.nc-measure { margin: 0 0 8px; font-weight: 500; }
+  .nc-card p { margin: 0; } .nc-card > .nc-line { color: var(--muted); } .nc-card > h2 + .nc-line { margin-top: -11px; }
+  .nc-asked { padding: 8px 12px; border-radius: var(--r-s); background: var(--raised); }
+  .nc-cols, .nc-plan { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px 28px; align-items: start; } .nc-cols > *, .nc-plan > * { min-width: 0; overflow-wrap: anywhere; }
+  .nc-facts, .nc-rows { margin: 0; padding: 0; list-style: none; }
+  .nc-facts li { display: flex; align-items: baseline; gap: 12px; padding: 7px 0; border-top: 1px solid var(--line-2); }
+  .nc-facts .num { min-width: 46px; font-size: 16px; text-align: left; } .nc-facts .num + span { flex: 1; min-width: 0; } .nc-by { color: var(--ink-2); font-weight: 600; white-space: nowrap; }
+  .nc-rows li { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 14px; padding: 7px 0; border-top: 1px solid var(--line); }
+  .nc-links { display: flex; flex-wrap: wrap; gap: 8px; }
+  .nc-plan { padding: 14px 18px; border-radius: var(--r); background: var(--raised); } .nc-plan p:not(.muted) { color: var(--ink-2); } .nc-plan .nc-does { color: var(--ink); font-size: 16px; font-weight: 600; line-height: 1.35; }
+  .nc-plan dl { margin: 0; } .nc-plan dl div { display: flex; gap: 10px; margin-top: 6px; } .nc-plan dt { flex: 0 0 58px; color: var(--muted); } .nc-plan dd { margin: 0; min-width: 0; }
+  .nc-ticket { max-height: 320px; margin: 0; padding: 12px 14px; overflow: auto; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); font-family: inherit; white-space: pre-wrap; }
+  .nc-open > summary { width: 100%; box-sizing: border-box; cursor: pointer; list-style: none; }
+  .nc-open > summary::-webkit-details-marker { display: none; } .nc-open[open] > summary > .icon { rotate: 180deg; }
+  .nc-open:not([open]) .when-open, .nc-open[open] .when-shut, .nc-card:has(> .nc-open:not([open])) .nc-extra, .nc-card:has(> .nc-open:not([open])) ~ .nc-foot .nc-ask:not(.on) { display: none; }
+  /* In the flow, so it never covers the last line of the card. */
+  .nc-foot { position: sticky; bottom: 0; z-index: 2; margin-top: 8px; padding: 12px 0; background: var(--bg); }
+  .nc-card:not(:has(> .nc-open:not([open]))) ~ .nc-foot { margin-top: 20px; border-top: 1px solid var(--line); }
+  .nc-acts { display: flex; justify-content: center; gap: 12px; } .nc-acts form { display: flex; }
+  .nc-acts .btn { min-width: 150px; min-height: 52px; gap: 10px; border-radius: var(--r-pill); font-size: 15px; font-weight: 600; } .nc-acts > button { border-color: var(--ink-2); }
+  .nc-send { display: flex; gap: 8px; margin-top: 6px; } .nc-send input { flex: 1; min-width: 0; min-height: 40px; } .nc-ask { max-width: 520px; margin: 10px auto 0; }
+  .nc-why[popover] { width: min(600px, calc(100vw - 32px)); padding: 20px; border: 1px solid var(--line); border-radius: 14px; background: var(--surface); color: var(--ink); box-shadow: 0 24px 60px -20px #0006; text-align: center; }
+  .nc-why::backdrop { background: #0004; } .nc-why :is(h3, p) { margin: 0; }
+  .nc-reasons { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin: 14px 0; } .nc-reasons .btn:not(.ghost) { border-radius: var(--r-pill); }
+  .nc-done { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 10px 10px 18px; border-radius: var(--r); background: var(--ink); color: var(--bg); }
+  .nc-done p { margin: 0; min-width: 0; overflow-wrap: anywhere; } .nc-done .btn { border-color: currentColor; background: none; color: inherit; }
+  .nc-back a { display: inline-flex; align-items: center; gap: 6px; }
+  .nc-form { display: flex; flex-direction: column; align-items: flex-start; gap: 12px; max-width: 480px; margin-top: 12px; } .nc-form > .field { width: 100%; }
+  .srow-act:has(form) { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px; }
+  .nc-past { display: flex; align-items: center; gap: 24px; margin: 8px 0; } .nc-past .h-measure { flex: 1; max-width: 480px; }
+  .nc-after { text-align: center; }
+  .h-right { font-size: 15px; } .h-top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; }
+  .h-legend { display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 0; } .h-legend span { display: inline-flex; align-items: center; gap: 6px; }
+  .h-month { padding: 16px 20px 6px; } .h-month h2 { margin: 0; font-size: 16px; } .h-month ul { margin: 0; padding: 0; list-style: none; }
+  .h-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr) 52px 190px; gap: 4px 24px; align-items: center; padding: 14px 0; } .h-row + .h-row { border-top: 1px solid var(--line-2); }
+  .h-what, .h-measure { display: flex; flex-direction: column; gap: 2px; min-width: 0; overflow-wrap: anywhere; } .h-what > a { color: inherit; } .h-row [rel] { text-decoration: underline; }
+  .h-measure .track { y: 16px; height: 2px; fill: var(--line); } .h-now { font-size: 16px; text-align: left; }
+  .h-state { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; } .h-row:not(:has(> .h-now)) .h-state { grid-column: 3 / -1; }
+  .h-agent { grid-column: 1 / -1; margin: 0; color: var(--ink-2); overflow-wrap: anywhere; }
+  @media (min-width: 1000px) {
+    .nc-card:not(:has(> .nc-open:not([open]))) > .nc-cols { grid-template-columns: minmax(0, 1fr) minmax(0, 1.43fr); }
+    .nc-card:not(:has(> .nc-open:not([open]))) .nc-plan:has(> .nc-extra) { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 32px; } .nc-plan > .nc-extra > h3:first-child { margin-top: 0; }
+  }
+  @media (min-width: 641px) { .nc-measure { padding-right: 140px; } .nc-measure + .mchart > .mlegend { margin-top: -27px; } }
+  @media (max-width: 640px) {
+    .h-month { padding: 12px 14px 4px; } .h-row { display: flex; flex-wrap: wrap; gap: 4px 14px; padding: 12px 0; } :is(.h-what, .h-agent) { flex: 0 0 100%; }
+    /* The value and its state, then the line; or the state, then why. */
+    :is(.h-measure, .h-agent) { order: 1; } .h-row:has(> .h-now) .h-measure { flex: 0 0 100%; } .h-row:not(:has(> .h-now)) .h-measure { flex: 1; }
+    .nc-card { padding: 16px; } .nc-card h2 { font-size: 19px; } .nc-acts { gap: 8px; } .nc-acts > * { flex: 1; } .nc-acts .btn { flex: 1; min-width: 0; padding: 0 6px; gap: 6px; }
+    .nc-segs a { padding: 20px 0; } .nc-nav .btn { min-width: 44px; } :is(.nc-nav, .nc-links, .nc-open, .nc-done, .nc-reasons, .h-state) .btn { min-height: 44px; }
+    .nc-send :is(input, .btn) { min-height: 44px; font-size: 16px; }
+    .nc-why[popover] { inset: auto 0 0; width: 100%; max-width: none; margin: 0; border-radius: 14px 14px 0 0; }
+  }
+}

@@ -1,6 +1,6 @@
 # Alert channels: formats, headers and the signed JSON body
 
-An alert channel (D-128, #800) is a webhook address or an ntfy topic, set for the instance (Settings → Alerts) or for one project (its *Alerts* tab). Each channel sends in its **format**, detected from the address unless you pick one.
+An alert channel (D-128, #800) is a webhook address or an ntfy topic, set for the instance (Administration → Alerts) or for one project (its *Alerts* tab). Each channel sends in its **format**, detected from the address unless you pick one.
 
 ## Formats
 
@@ -89,4 +89,4 @@ A test vector: the key `a-signing-key-of-32-characters!!`, `t` = `1700000000` an
 
 ## Retries
 
-A 5xx or no answer is tried again after 1 then 4 minutes; a 4xx is not. Each channel keeps its last 20 attempts (D-128).
+A 5xx or no answer is tried again after 1 then 4 minutes; a 4xx is not. Each channel keeps its last 20 attempts (D-128), and each project its last 20 alert emails, without any address: `GET /api/projects/{project}/alerts` says in `email_delivery` how the last one went.

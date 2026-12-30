@@ -65,10 +65,13 @@ async fn a_preset_needs_only_the_provider_and_picks_the_models() {
         page.contains("Connected: Ollama (local), model qwen3, fast model qwen3"),
         "{page}"
     );
+    let line = |line: &str| format!("/settings/ai?edit={line}");
+    let page = body_text(get(&h, &line("model"), Some(&owner), false).await).await;
     assert!(
         page.contains("<option value=\"qwen3\">"),
         "the list feeds the model field"
     );
+    let page = body_text(get(&h, &line("server"), Some(&owner), false).await).await;
     assert!(page.contains("value=\"ollama\" selected"), "{page}");
     // A provider that does not answer: saved with the fallback, and said so.
     let (s, page) = post_form_body(
@@ -144,7 +147,7 @@ async fn ask_answers_with_evidence_and_only_proposes_changes() {
         page.contains("Writing held steady")
             && page.contains("Proposed change")
             && page.contains("What about errors?")
-            && page.contains("Focus board")
+            && page.contains("<a href=\"/p/default\">Home</a>")
             && !page.contains("sk-test-secret")
             && !page.contains(" style="),
         "{page}"
@@ -428,13 +431,13 @@ async fn a_recorded_issue_is_followed_and_its_effect_is_reported() {
         !seen.lock().unwrap().iter().any(|c| c.starts_with("issue")),
         "OpenLens opens no issue"
     );
-    let list = body_text(get(&h, "/p/default/tickets", Some(&owner), false).await).await;
+    let list = body_text(get(&h, "/p/default/actions/history", Some(&owner), false).await).await;
     assert!(list.contains("issues/7") && !list.contains("ghp_secret"));
     // The token is shared: another project without a repository says so.
     h.state.meta.create_project("Other", None).unwrap();
-    let other = body_text(get(&h, "/p/other/tickets", Some(&owner), false).await).await;
+    let other = body_text(get(&h, "/p/other/settings/install", Some(&owner), false).await).await;
     assert!(
-        other.contains("token stored") && !other.contains("ghp_secret"),
+        other.contains("A token is stored") && !other.contains("ghp_secret"),
         "{other}"
     );
     // Closed 30 days ago, release v2 seen 20 days ago: followed to it, and

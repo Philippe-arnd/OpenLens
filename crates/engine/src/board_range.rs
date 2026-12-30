@@ -1,6 +1,6 @@
 //! An explicit window on the board (#513, D-060): a date range or a past
 //! release, picked on the board page or asked of the API, instead of the
-//! default last 7 days (D-161).
+//! default last 28 days (D-373).
 //!
 //! - **Range**: from the first day's midnight to the midnight after the
 //!   last day (now, for today), in the reader's zone (D-017), so a day
@@ -81,16 +81,25 @@ impl Window {
     /// The UTC days, first and last, that a date range and its comparison
     /// read, when the range ends before today in the zone `tz` at `now`:
     /// every day it covers is over, so its period blocks change only when
-    /// something is written to one of those days (#516, D-064). None for
-    /// any other window, a range that reaches today, or one the board
-    /// would refuse to start with.
+    /// something is written to one of those days (#516, D-064). The same for
+    /// whole days, which end yesterday (D-373): a project on its first day
+    /// reads today instead, and its board says no end. None for any other
+    /// window, a range that reaches today, or one the board would refuse to
+    /// start with.
     #[must_use]
     pub fn closed_utc_days(&self, tz: &str, now: DateTime<Utc>) -> Option<(NaiveDate, NaiveDate)> {
-        let Self::Range { from, to } = self else {
-            return None;
-        };
         let zone = zone(tz).ok()?;
-        if from > to || *to >= now.with_timezone(&zone).date_naive() {
+        let today = now.with_timezone(&zone).date_naive();
+        let (from, to) = match self {
+            Self::Range { from, to } => (from, to),
+            Self::Whole { days } => {
+                let first = today - Duration::days(2 * i64::from(*days));
+                let end = start_of(zone, today) - Duration::microseconds(1);
+                return Some((start_of(zone, first).date_naive(), end.date_naive()));
+            }
+            _ => return None,
+        };
+        if from > to || *to >= today {
             return None;
         }
         let start = start_of(zone, *from);
@@ -362,6 +371,11 @@ mod tests {
         assert!(range("UTC", "2026-11-25", "2026-11-25").is_some());
         assert!(range("UTC", "2026-11-20", "2026-11-26").is_none());
         assert!(Window::Rolling.closed_utc_days("UTC", now).is_none());
+        // Seven whole days and the seven before them.
+        assert_eq!(
+            Window::Whole { days: 7 }.closed_utc_days("UTC", now),
+            Some((day("2026-11-12"), day("2026-11-25")))
+        );
         // It is already the 27th in Kiritimati (UTC+14): its 26th is over,
         // at 10:00 UTC today, so it reaches today's UTC day.
         assert!(

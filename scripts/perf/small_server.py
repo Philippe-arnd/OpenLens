@@ -8,16 +8,20 @@ The server runs on the generated app in <data-dir> (`xtask bench-gen
 to one processor and 1 GB of memory by a cgroup, and goes through what a day
 asks of it, in this order:
 
-1. **start-up**: the work a server does first, until its default board is
+1. **start-up**: the work a server does first, with the daily tables of the
+   last closed day to make, as every night, until its default board is
    computed, or has failed, and the processor is quiet;
 2. **pages**: the default board, Retention, Releases, a board filtered on a
    role, the default board of a reader in Europe/Paris, then the page of a
-   feature, each asked for once;
+   feature, each asked for once. The counts that Releases asks for are waited
+   for before the next page;
 3. **traffic**: events at the rate of the reference app (#1193), with the
-   board of that reader open and loaded again every 5 s.
+   board of that reader open and loaded again every 5 s. Beside it, a probe
+   syncs one small write a second to the disk of the data, to tell a slow
+   disk from a slow server.
 
-Only the server is in the cgroup: the load generator and the reader run
-beside it, on the machine's other processors.
+Only the server is in the cgroup: the load generator, the reader and the
+probe run beside it, on the machine's other processors.
 
 A server that dies is a result, not an error: the step it died in is kept,
 and it is started again for the next one, as a container is. The script fails
@@ -40,8 +44,10 @@ import math
 import os
 import pathlib
 import re
+import shutil
 import subprocess
 import sys
+import threading
 import time
 import tomllib
 import urllib.parse
@@ -67,10 +73,17 @@ LOAD_EVERY_S = 5
 START_UP_S, QUIET_S = 45 * 60, 10 * 60
 # A buffered event reaches the files within 10 s, checked every 2 s.
 STORED_WITHIN_S = 120
+# How long to wait for the releases to be compared.
+COUNTS_S = 10 * 60
 
 ANSI = re.compile(r"\x1b\[[0-9;]*m")
 FLUSHED = "flushed events to parquet"
 COMPUTED = re.compile(r"board computed .*?\bms=(\d+) key=(.*)")
+# What the server says itself of a disk that made a capture wait (from half a
+# second): crates/storage/src/wal.rs and crates/server/src/capture.rs.
+SLOW_SYNC = re.compile(r"the disk was slow to sync, captures waited ms=(\d+)")
+COMPARED = re.compile(r"releases compared .*?\breleases=(\d+) ms=(\d+)")
+SLOW_WRITE = re.compile(r"event log write slow lock_ms=(\d+) write_ms=(\d+)")
 QUERY = re.compile(r" query ms=(\d+) sql=(.*)")
 
 
@@ -103,9 +116,21 @@ def counters(path):
     return {k: int(v) for k, v in (line.split() for line in path.read_text().splitlines())}
 
 
+def open_last_day(data):
+    """Take away the daily tables of the last closed day, which the generator
+    has made: the server makes them, as it does every night. Returns the
+    day."""
+    days = sorted((data / "rollups").glob("v*/project=default/date=*"), key=lambda d: d.name)
+    if not days:
+        return None
+    shutil.rmtree(days[-1])
+    return days[-1].name.removeprefix("date=")
+
+
 class Server:
     def __init__(self, data, log):
-        self.log, self.process, self.started, self.cookie = log, None, 0, None
+        self.data, self.log = data, log
+        self.process, self.started, self.cookie = None, 0, None
         log.write_bytes(b"")
         self.env = os.environ | {
             "OPENLENS_DATA_DIR": str(data),
@@ -192,6 +217,15 @@ class Server:
     def cpu(self):
         return counters(CGROUP / "cpu.stat")
 
+    def io_wait_us(self):
+        """How long at least one of its tasks waited for the disk, since the
+        cgroup exists; none on a kernel that does not count it."""
+        try:
+            some = (CGROUP / "io.pressure").read_text().splitlines()[0]
+            return int(some.rsplit("total=", 1)[1])
+        except (OSError, IndexError, ValueError):
+            return None
+
     def oom_kills(self):
         return counters(CGROUP / "memory.events").get("oom_kill", 0)
 
@@ -267,6 +301,26 @@ PAGES = [
 ]
 
 
+def release_counts(server):
+    """Wait for the better and worse counts of the newest releases (#1367),
+    which the page before asked for: the server compares them all in one
+    pass, behind the pages. Its own time, and how many it compared."""
+    t = time.monotonic()
+    path = "/api/projects/default/releases?env=production"
+    if not any(r.get("changes", {}).get("with") for r in server.api("GET", path)["releases"]):
+        return None  # Nothing to compare in this app.
+    while time.monotonic() - t < COUNTS_S:
+        for _, text in server.lines(server.started):
+            if m := COMPARED.search(text):
+                return {"s": round(int(m[2]) / 1000, 3), "releases": int(m[1]), "ok": True}
+            if "releases not compared" in text:
+                return {"ok": False}
+        if not server.alive():
+            raise Died
+        time.sleep(1)
+    return {"ok": False}
+
+
 def quantile(values, q):
     """Nearest rank; none without a value."""
     ordered = sorted(values)
@@ -275,6 +329,50 @@ def quantile(values, q):
 
 def spread(values):
     return {"p50": quantile(values, 0.5), "p95": quantile(values, 0.95), "max": max(values, default=None)}
+
+
+class Disk(threading.Thread):
+    """Syncs 4 KB to the disk of `folder` once a second until it is stopped:
+    `ms` holds how long each took."""
+
+    def __init__(self, folder):
+        super().__init__(daemon=True)
+        self.path, self.ms, self.over = folder / ".disk-probe", [], threading.Event()
+
+    def run(self):
+        try:
+            with open(self.path, "wb", buffering=0) as f:
+                while not self.over.wait(1):
+                    t = time.monotonic()
+                    f.write(bytes(4096))
+                    os.fsync(f.fileno())
+                    self.ms.append(round((time.monotonic() - t) * 1000, 1))
+        except OSError as e:
+            print(f"disk probe: {e}", file=sys.stderr)
+
+    def stop(self):
+        self.over.set()
+        self.join(60)
+        self.path.unlink(missing_ok=True)
+        return self.ms
+
+
+def disk_waits(lines, synced, waited_us, elapsed):
+    """What the disk did during the traffic: how long the probe's writes took
+    to sync, the share of the time the server waited for it, and the waits
+    that the server logged."""
+    slow = []
+    for _, text in lines:
+        if m := SLOW_SYNC.search(text):
+            slow.append(int(m[1]))
+        elif m := SLOW_WRITE.search(text):
+            slow.append(int(m[2]))
+    return {
+        "sync_ms": spread(synced) | {"p99": quantile(synced, 0.99), "count": len(synced)},
+        "server_waited_percent": None if waited_us is None else round(waited_us / 1e4 / elapsed, 1),
+        "slow_writes": len(slow),
+        "slow_write_max_ms": max(slow, default=0),
+    }
 
 
 def ages(lines, loads):
@@ -325,7 +423,9 @@ def traffic(server, minutes):
     key = next(p["key"] for p in projects if p["id"] == "default")
     seconds = round(minutes * 60)
     since = datetime.datetime.now(datetime.timezone.utc)
-    cpu, t = server.cpu(), time.monotonic()
+    cpu, waited, t = server.cpu(), server.io_wait_us(), time.monotonic()
+    probe = Disk(server.data.parent)
+    probe.start()
     load = subprocess.Popen(
         [str(BIN / "xtask"), "bench", f"http://{HOST}:{PORT}", key, str(seconds), str(CONNECTIONS), str(BATCH), "--rate", str(RATE)],
         stdout=subprocess.PIPE, text=True,
@@ -339,9 +439,12 @@ def traffic(server, minutes):
                 shown.append(time.time())
             time.sleep(max(0, min(at + LOAD_EVERY_S, t + seconds) - time.monotonic()))
         used, elapsed = server.cpu(), time.monotonic() - t
+        if waited is not None:
+            waited = server.io_wait_us() - waited
         printed, _ = load.communicate(timeout=120)
     finally:
         load.kill()
+        synced = probe.stop()
     if not server.alive():
         raise Died
     # It prints its result, then fails if a request did.
@@ -371,6 +474,7 @@ def traffic(server, minutes):
         "board_age_s": spread(age),
         "boards_computed": len(took),
         "board_compute_ms": spread(took),
+        "disk": disk_waits(server.lines(since.timestamp()), synced, waited, elapsed),
     }
 
 
@@ -415,6 +519,7 @@ def main():
         return text
 
     stamp(data)
+    result["day_to_close"] = open_last_day(data)
     limit()
     server = Server(data, out / "server.log")
     todo = collections.deque([
@@ -422,6 +527,8 @@ def main():
         *((name, lambda s, path=path, zone=zone: s.page(path, zone)) for name, path, zone in PAGES),
         ("traffic", lambda s: traffic(s, minutes)),
     ])
+    # Next to the page that asks for them, so that they run beside no other.
+    todo.insert(2 + [name for name, _, _ in PAGES].index("releases"), ("release counts", release_counts))
     try:
         while todo:
             name, step = todo.popleft()

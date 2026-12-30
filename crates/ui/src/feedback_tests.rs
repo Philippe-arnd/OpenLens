@@ -47,10 +47,34 @@ fn a_failed_channel_test_is_never_a_toast() {
         inherit: None,
         channels: Vec::new(),
     };
-    let page = |n: &str| alert_channels_page(&listing, Some(n), None, None, &[]).into_string();
+    let card = ChannelsCard {
+        listing: &listing,
+        action: "/settings/alerts/channels".into(),
+        project: None,
+        admin: true,
+        pending: None,
+        projects: &[],
+        failed: None,
+        open: None,
+        timezone: "UTC",
+        email: None,
+        edit: None,
+    };
+    let page = |n: &str| alert_channels_page(&card, Some(n)).into_string();
     assert!(page("Alert channel saved.").contains(crate::toast_script::MARK));
     let failed = page(CHANNEL_TEST_FAILED);
     assert!(failed.contains(CHANNEL_TEST_FAILED) && !failed.contains(crate::toast_script::MARK));
+}
+
+/// The Events page with no line and no count.
+fn no_events(query: &openlens_engine::EventQuery) -> EventsView<'_> {
+    EventsView {
+        rows: &[],
+        declared: &[],
+        query,
+        next: None,
+        curve: Curve::Unread,
+    }
 }
 
 #[test]
@@ -63,9 +87,9 @@ fn the_filter_forms_keep_their_apply_button_without_script() {
         limit: 100,
         ..Default::default()
     };
-    let html = events(&demo(), &Board::default(), &[], &[], &f, &eq, None).into_string();
+    let html = events(&demo(), &Board::default(), &f, &no_events(&eq)).into_string();
     let forms = marked_forms(&html);
-    // The chips' forms and the refine form apply themselves with script.
+    // The forms of the filter bar apply themselves with script.
     assert!(forms.len() > 1, "{html}");
     assert!(html.contains(crate::filters_tag()));
     for form in forms {
@@ -101,7 +125,7 @@ fn an_empty_event_list_offers_to_clear_only_an_active_filter() {
             limit: 100,
             ..Default::default()
         };
-        events(&demo(), &Board::default(), &[], &[], &f, &eq, None).into_string()
+        events(&demo(), &Board::default(), &f, &no_events(&eq)).into_string()
     };
     let plain = page(None);
     let filtered = page(Some("error"));

@@ -73,9 +73,60 @@ pub(crate) fn current_signed() -> bool {
 }
 
 tokio::task_local! {
-    /// Whether the reader of this request may see two projects or more
-    /// (#717): the sidebar links the portfolio.
-    static PORTFOLIO: bool;
+    /// The projects the reader of this request may open, for the project
+    /// switch (#1305); a page only.
+    static PROJECTS: Vec<openlens_ui::MenuProject>;
+}
+
+/// For `openlens_ui`: the current request's [`PROJECTS`].
+pub(crate) fn current_projects() -> Vec<openlens_ui::MenuProject> {
+    PROJECTS.try_with(Clone::clone).unwrap_or_default()
+}
+
+/// The server that answers this request.
+struct Here {
+    state: AppState,
+    /// The project whose decisions were counted, and how many wait: the menu
+    /// and the drawer of a page say the same number, read once.
+    waiting: std::cell::RefCell<Option<(String, Option<usize>)>>,
+}
+
+tokio::task_local! {
+    static HERE: Here;
+}
+
+/// For `openlens_ui`: the newest production release of a project, as the last
+/// board computed knew it (#1306).
+pub(crate) fn current_latest_release(project: &str) -> Option<String> {
+    HERE.try_with(|h| h.state.caches.latest_release.get(&project.to_owned()))
+        .ok()
+        .flatten()
+}
+
+/// For `openlens_ui`: how many decisions wait in a project (#1305), counted
+/// from what is stored, without analytics. None when it cannot be read.
+pub(crate) fn current_waiting(project: &str) -> Option<usize> {
+    HERE.try_with(|h| {
+        let mut last = h.waiting.borrow_mut();
+        if let Some((_, n)) = last.as_ref().filter(|(p, _)| p == project) {
+            return *n;
+        }
+        let n = openlens_engine::commands::actions::waiting(&h.state.meta, project).ok();
+        *last = Some((project.to_owned(), n));
+        n
+    })
+    .ok()
+    .flatten()
+}
+
+/// For `openlens_ui`: whether a project ever had a payment in production
+/// (#1357), one row by its key. True when it cannot be read: a tab too many
+/// is better than a page nobody finds.
+pub(crate) fn current_payment(project: &str) -> bool {
+    HERE.try_with(|h| h.state.meta.first_payment(project))
+        .ok()
+        .and_then(Result::ok)
+        .is_none_or(|at| at.is_some())
 }
 
 tokio::task_local! {
@@ -89,9 +140,10 @@ pub(crate) fn current_name() -> Option<String> {
     NAME.try_with(Clone::clone).ok().flatten()
 }
 
-/// For `openlens_ui`: the current request's [`PORTFOLIO`].
+/// For `openlens_ui`: whether the reader may see two projects or more
+/// (#717): the menu then links the portfolio.
 pub(crate) fn current_portfolio() -> bool {
-    PORTFOLIO.try_with(|a| *a).unwrap_or(false)
+    PROJECTS.try_with(|p| p.len() >= 2).unwrap_or(false)
 }
 
 /// Knows who reads (for the sidebar), and when a response starts a
@@ -103,17 +155,23 @@ pub(crate) async fn display_layer(
 ) -> Response {
     let viewer = auth::viewer(&state, req.headers());
     let admin = viewer.as_ref().is_some_and(|v| v.admin);
-    // Pages only (one read of the projects list): the sidebar's portfolio
-    // link, for a reader who may see two projects or more (#717).
+    // Pages only (one read of the projects list): the project switch, with
+    // the projects this reader may open and no other (#717, #1305).
     let page = *req.method() == axum::http::Method::GET && !req.uri().path().starts_with("/api/");
-    let portfolio = page
-        && viewer.as_ref().is_some_and(|v| {
-            state
-                .meta
-                .projects()
-                .map(|ps| ps.iter().filter(|p| v.can_see(&p.id)).count() >= 2)
-                .unwrap_or(false)
-        });
+    let projects: Vec<openlens_ui::MenuProject> = viewer
+        .as_ref()
+        .filter(|_| page)
+        .and_then(|v| Some((v, state.meta.projects().ok()?)))
+        .map(|(v, all)| {
+            all.into_iter()
+                .filter(|p| v.can_see(&p.id))
+                .map(|p| openlens_ui::MenuProject {
+                    id: p.id,
+                    name: p.name,
+                })
+                .collect()
+        })
+        .unwrap_or_default();
     let signed = viewer.is_some();
     // Pages only: the account button shows who is signed in (#897).
     let name = viewer
@@ -125,12 +183,16 @@ pub(crate) async fn display_layer(
                 .filter(|n| !n.trim().is_empty())
                 .unwrap_or_else(|| u.email.split('@').next().unwrap_or_default().to_owned())
         });
+    let here = Here {
+        state: state.clone(),
+        waiting: std::cell::RefCell::default(),
+    };
     let mut r = ADMIN
         .scope(
             admin,
             SIGNED.scope(
                 signed,
-                PORTFOLIO.scope(portfolio, NAME.scope(name, next.run(req))),
+                PROJECTS.scope(projects, HERE.scope(here, NAME.scope(name, next.run(req)))),
             ),
         )
         .await;
@@ -158,8 +220,17 @@ pub(crate) async fn instance_home(_: crate::access::Admin) -> Response {
 }
 
 /// `GET /settings/about`.
-pub(crate) async fn about(_: crate::access::Admin) -> Response {
-    html_page(StatusCode::OK, openlens_ui::about())
+pub(crate) async fn about(
+    _: crate::access::Admin,
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Response {
+    let view = openlens_ui::AboutView {
+        address: &crate::public_url(&headers),
+        since: crate::self_usage::started_at(),
+        tz: &auth::tz_for(&state, &headers),
+    };
+    html_page(StatusCode::OK, openlens_ui::about(&view))
 }
 
 /// `GET /me/appearance`.

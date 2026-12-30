@@ -285,7 +285,7 @@ mod tests {
         assert!(write(root, "p", d, erasures(root, "p"), &tables).unwrap());
         assert_eq!(forget_starts(root, "p", day("2025-01-01")).unwrap(), 1);
         let ids = crate::People::from([("bob".to_owned(), i64::MAX)]);
-        assert_eq!(erase(root, "p", &ids).unwrap(), 1);
+        assert_eq!(erase(root, "p", &ids, now()).unwrap(), 1);
         // They had bob's rows only: nothing but the mark is left to say it.
         let tables = day_dir(root, "p", d).unwrap();
         for name in BY_MAP {

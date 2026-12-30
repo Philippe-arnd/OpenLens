@@ -1,6 +1,5 @@
-//! The newest release on the board (#614, #1145): the status strip's
-//! *Latest release* cell reads it. It is compared as the Releases page
-//! compares it ([`crate::verdict`]), by the server next to the board and
+//! The newest release on the board (#614, #1145), beside the finding on it
+//! in Next actions. It is compared as the Releases page compares it ([`crate::verdict`]), by the server next to the board and
 //! cached with it: numbers, and no verdict.
 
 use serde::Serialize;
@@ -108,7 +107,7 @@ pub(crate) fn server_error(r: &Report, c: &Check) -> bool {
 /// shows (goals and guardrails).
 fn layer(r: &Report, c: &Check) -> Option<&'static str> {
     match c.kind {
-        "kpi" | "mood" | "vital" => Some("Browser"),
+        "kpi" | "mood" | "vital" | "performance" => Some("Browser"),
         "errors" if !server_error(r, c) => Some("Browser"),
         "feature" => Some("Features"),
         _ => None,
@@ -124,6 +123,23 @@ fn shown(c: &Check, v: f64) -> String {
         _ if c.share => crate::shares::words(v),
         _ => format!("{v:.1}"),
     }
+}
+
+/// The measure `c` of the comparison `r` ready to show; a new error with its
+/// message.
+#[must_use]
+pub fn row(r: &Report, c: &Check) -> Row {
+    let mut new = r.current.new_errors.iter();
+    let label = new
+        .find(|e| c.kind == "errors" && e.fingerprint == c.key)
+        .map_or_else(
+            || c.label.clone(),
+            |e| {
+                let sample: String = e.sample.chars().take(60).collect();
+                format!("New error: {sample}")
+            },
+        );
+    Row::of(label, c)
 }
 
 /// A comparison's measures by layer: Browser, Backend (#623) and Features,
@@ -143,25 +159,7 @@ pub fn layers(r: &Report) -> Vec<Layer> {
                 .filter(|c| layer(r, c) == Some(name))
                 .filter(|c| c.kind != "feature" || c.n.is_some())
                 .collect();
-            let rows: Vec<Row> = checks
-                .iter()
-                .take(MAX_ROWS)
-                .map(|c| {
-                    let label = r
-                        .current
-                        .new_errors
-                        .iter()
-                        .find(|e| c.kind == "errors" && e.fingerprint == c.key)
-                        .map_or_else(
-                            || c.label.clone(),
-                            |e| {
-                                let sample: String = e.sample.chars().take(60).collect();
-                                format!("New error: {sample}")
-                            },
-                        );
-                    Row::of(label, c)
-                })
-                .collect();
+            let rows: Vec<Row> = checks.iter().take(MAX_ROWS).map(|c| row(r, c)).collect();
             (!rows.is_empty()).then(|| Layer {
                 name,
                 more: checks.len() - rows.len(),

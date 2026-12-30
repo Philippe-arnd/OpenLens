@@ -60,6 +60,15 @@ fn seed(root: &std::path::Path) {
     identify.received_at = identify.timestamp;
     identify.properties = r#"{"$anon_distinct_id":"anon-1"}"#.into();
     evs.push(identify);
+    // In no session: they are events, and no session.
+    for i in 0..2 {
+        let mut e = crate::ev("a", "admin", 0);
+        e.uuid = format!("no-session-{i}");
+        e.distinct_id = "bob".into();
+        e.timestamp = format!("2026-03-02T2{i}:00:00Z").parse().unwrap();
+        e.received_at = e.timestamp;
+        evs.push(e);
+    }
     w.append(&evs).unwrap();
     w.flush().unwrap();
 }
@@ -155,6 +164,19 @@ async fn assert_matches_events(q: &QueryEngine) {
              FROM person_day ORDER BY 1, 2, 3, 4, 5"
                 .to_owned(),
         ),
+        // The people of each event, counted in the same way.
+        (
+            format!(
+                "SELECT date_part('epoch', date_bin(INTERVAL '{} minutes', timestamp, TIMESTAMP '1970-01-01T00:00:00Z')) \
+                 AS bucket, release, role, event, feature, count(*) AS events, \
+                 count(DISTINCT distinct_id) AS persons \
+                 FROM events GROUP BY 1, 2, 3, 4, 5 ORDER BY 1, 2, 3, 4, 5",
+                rollup::BUCKET_MINUTES
+            ),
+            "SELECT date_part('epoch', bucket) AS bucket, release, role, event, feature, events, persons \
+             FROM metric_q ORDER BY 1, 2, 3, 4, 5"
+                .to_owned(),
+        ),
     ];
     for (raw, rolled) in pairs {
         let expected = rows(q, &raw).await;
@@ -219,7 +241,8 @@ async fn person_day_matches_the_events_and_forgets_the_erased() {
     )
     .unwrap();
     let bob = openlens_storage::People::from([("bob".to_owned(), i64::MAX)]);
-    openlens_storage::erase(root, "a", &bob).unwrap();
+    let at = "2026-03-10T12:00:00Z".parse().unwrap();
+    openlens_storage::erase_at(root, "a", &bob, at).unwrap();
     assert!(rollup::has(root, "a", day(DAYS[0])).unwrap());
     assert!(!rollup::has(root, "a", day(DAYS[1])).unwrap());
     roll_up(&q, root, &DAYS[1..]).await;
@@ -234,7 +257,7 @@ async fn person_day_matches_the_events_and_forgets_the_erased() {
     assert_eq!(rows(&q, all).await, others);
     // Done once: erasing again changes nothing.
     let after = rows(&q, all).await;
-    openlens_storage::erase(root, "a", &bob).unwrap();
+    openlens_storage::erase_at(root, "a", &bob, at).unwrap();
     assert!(rollup::has(root, "a", day(DAYS[1])).unwrap());
     assert_eq!(rows(&q, all).await, after);
 }

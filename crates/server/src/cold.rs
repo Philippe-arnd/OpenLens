@@ -88,11 +88,13 @@ pub(crate) fn offload_checked(
             "cold tier on: event days older than {COLD_AFTER_DAYS} days live only on S3 (D-031, D-032)"
         );
     });
-    let reason = match s3::min_expiration_days(cfg) {
-        Ok(Some(d)) if d < MIN_BUCKET_EXPIRY_DAYS => Some(format!(
+    let too_soon = |days: Option<u32>| days.filter(|d| *d < MIN_BUCKET_EXPIRY_DAYS);
+    let reason = match s3::lifecycle_days(cfg) {
+        Ok(rules) => too_soon(rules.expires).map(|d| format!(
             "the bucket expires objects after {d} days, under the {MIN_BUCKET_EXPIRY_DAYS}-day retention: no day leaves the disk"
-        )),
-        Ok(_) => None,
+        )).or_else(|| too_soon(rules.archives).map(|d| format!(
+            "the bucket archives objects after {d} days (Glacier), under the {MIN_BUCKET_EXPIRY_DAYS}-day retention, and an archived day cannot be read back: no day leaves the disk"
+        ))),
         Err(e) => Some(format!(
             "the bucket's lifecycle rules cannot be read ({e}): no day leaves the disk"
         )),
@@ -113,11 +115,11 @@ const IN_ORDER_PER_PASS: usize = 20;
 const STAGE: &str = ".s3-fetch";
 
 /// The first line of a marker whose objects are each a current part of the
-/// day, with the page addresses that capture stores now (D-302). Without it
-/// (written before 0.20, or rebuilt from S3) an object can be an older
-/// version of another one, or hold query strings: the day is put in order
-/// before it is trusted ([`put_in_order`]).
-const SETTLED: &str = "settled, addresses cleaned";
+/// day, with the addresses that capture stores now, in its errors too
+/// (D-302, D-335, D-365). Without it (written before 0.21, or rebuilt from
+/// S3) an object can be an older version of another one, or hold query
+/// strings: the day is put in order before it is trusted ([`put_in_order`]).
+const SETTLED: &str = "settled, addresses and errors cleaned, every scheme";
 
 struct Marker {
     settled: bool,
@@ -783,7 +785,7 @@ fn bring_back(
 
 /// What a day that came back from S3 must not keep: the events of `ids`,
 /// everyone forgotten in the project, and what capture drops from the address
-/// of a page (D-302). Returns the events erased.
+/// of a page (D-302), in an error too (D-335). Returns the events erased.
 fn tidy(root: &Path, project: &str, day: NaiveDate, ids: &Forgotten) -> Result<usize, String> {
     let n = openlens_storage::erase_day(root, project, day, ids).map_err(|e| e.to_string())?;
     openlens_storage::clean_urls_of(root, project, day).map_err(|e| e.to_string())?;

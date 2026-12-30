@@ -16,8 +16,8 @@ Prints a Markdown report with three parts:
   missed the same level too: one night alone says as much about the machine
   as about the code (#896).
 - **Beside the last release** (D-318): both ran in turn on this machine, so
-  what differs is the code. It only warns, until a week of the same binary on
-  both sides has confirmed the two levels (#1183).
+  what differs is the code. It only warns: on
+  some nights the same binary differs from itself by more (D-318).
 - **The last runs**, as facts: nothing is concluded from one night to another,
   since the machine changes between them.
 
@@ -211,7 +211,7 @@ def beside(run):
         print(f"| {what} | {cells[0]} | {cells[1]} | {percent(change)} | {limit} | {'⚠️' if bad else ''} |")
         if bad:
             warn(f"{what.lower()}: {percent(change)} beside {name}, on the same machine")
-    print("\nIt only warns, until a week of the same binary on both sides has confirmed the levels (#1183).")
+    print("\nIt only warns: on some nights the same binary differs from itself by more than these levels (D-318). Look at it when the next nights say the same.")
     refused = sum(v or 0 for part in ("ingest", "with_board") for v in of("release", part, "failed_requests")(run))
     if refused:
         print(f"\n{refused} requests failed on the side of {name}.")

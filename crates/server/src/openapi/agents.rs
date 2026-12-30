@@ -2,8 +2,8 @@
 //! evidence they read (#1094, #1090, #1095, #1096, #1100), apart from the
 //! main table for the 1000-line limit.
 
-/// `(method, path, scope, summary)`, as [`super::ROUTES`].
-pub(super) const ROUTES: &[(&str, &str, &str, &str)] = &[
+/// `(method, path, scope, summary)`, one line per route.
+pub(super) const ROUTES: &[super::Route] = &[
     (
         "GET",
         "/api/projects/{project}/agent-visitors",
@@ -14,13 +14,13 @@ pub(super) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "GET",
         "/api/projects/{project}/orders",
         "read",
-        "Standing orders (#1090): what an admin allowed OpenLens to switch off by itself when an alert rule fires. Per order: `state` (`on`, `blocked`, `used_up`, `ended`, `stopped`) and `why`, the order in `words`, its `rule`, `reaction` (`flag_off`, `survey_pause`, `mood_pause`) and `target`, `ends_at`, `max_runs`, and its `runs` (`at`, `cause`, `done`, `undone_at`, `can_undo`). Only a signed-in admin of every project switches one on, stops it or undoes a run, on the Next actions page; an agent files `orders.set` as an approval request.",
+        "Standing orders (#1090): what an admin allowed OpenLens to switch off by itself when an alert rule fires. Per order: `state` (`on`, `blocked`, `used_up`, `ended`, `stopped`) and `why`, the order in `words`, its `rule`, `reaction` (`flag_off`, `survey_pause`, `mood_pause`) and `target`, `ends_at`, `max_runs`, and its `runs` (`at`, `cause`, `done`, `undone_at`, `can_undo`). Only a signed-in admin of every project switches one on, stops it or undoes a run, on the Alert rules page; an agent files `orders.set` as an approval request.",
     ),
     (
         "GET",
         "/api/projects/{project}/learnings",
         "read",
-        "Product memory (#1092), newest first, 20 of each at most: `tried` (the recorded tickets, each with its `conclusion`, the finding someone recorded on it, and its `predictions` with `happened`, or `late` when made after the change was closed and so not scored), `dismissed` and `decided` (what a person decided on the next actions, with the `reason`), `retired` (the features whose `retire` ticket shipped) and `calibration` per author group (`brier`, with `judged`, how many predictions it rests on; null without one). Optional `feature`, `outcome` (the features serving it) and `search` (100 characters at most).",
+        "Product memory (#1092), newest first, 20 of each at most: `tried` (the recorded tickets, each with its `conclusion`, the finding someone recorded on it, and its `predictions` with `happened`, or `late` when made after the change was closed and so not scored), `dismissed` and `decided` (what a person decided on the next actions, with the `reason`), `retired` (the features whose `retire` ticket shipped) and `calibration` per author group (`brier`, with `judged`, how many predictions it rests on, and `right`, how many of them came true; null without one). Optional `feature`, `outcome` (the features serving it) and `search` (100 characters at most).",
     ),
     (
         "GET",

@@ -88,3 +88,62 @@ async fn without_anonymous_users_the_query_is_the_same() {
     let with = engine(&dir, Some(since));
     assert_ne!(plans(&with, NEW).await, old);
 }
+
+/// The limit of 5 people of the aggregate-only SQL over several days
+/// (D-369): somebody with a daily id is one person, not one per day.
+#[tokio::test]
+async fn aggregate_sql_counts_a_daily_id_once_over_the_days() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut w, _) = Writer::open(dir.path(), FlushPolicy::default()).unwrap();
+    let mut rows = Vec::new();
+    let mut add = |feature: &str, id: String, day: i64| {
+        rows.push(Event {
+            uuid: format!("{feature}-{id}-{day}"),
+            distinct_id: id,
+            feature: Some(feature.into()),
+            ..ev("a", "member", day)
+        });
+    };
+    for day in 0..6_i64 {
+        add("one", format!("ck_{day:020x}"), day);
+        for n in 0..5_i64 {
+            add("five", format!("ck_{:020x}", 100 + day * 10 + n), day);
+        }
+        // Two people a day, with three who are the same every day.
+        for n in 0..2_i64 {
+            add("mixed", format!("cku_{:020x}", 1_000 + day * 10 + n), day);
+        }
+        for n in 0..3 {
+            add("mixed", format!("person-{n}"), day);
+        }
+    }
+    // One day: three visitors, who then sign in, are three people.
+    for n in 0..3_i64 {
+        add("signed", format!("ck_{:020x}", 5_000 + n), 0);
+        add("signed", format!("cku_{:020x}", 5_000 + n), 0);
+    }
+    w.append(&rows).unwrap();
+    w.flush().unwrap();
+    let q = QueryEngine::new(dir.path(), Limits::default());
+    let ask = async |sql: &str| {
+        let r = q.sql_aggregate("a", "events", b"project key", sql).await;
+        serde_json::to_value(r.unwrap().rows).unwrap()
+    };
+
+    assert_eq!(
+        ask("SELECT feature, count(DISTINCT user_key) AS n FROM events GROUP BY 1 ORDER BY 1")
+            .await,
+        serde_json::json!([{"feature": "five", "n": 30}, {"feature": "mixed", "n": 15}])
+    );
+    // What a `FILTER` keeps follows the same rule, and nobody is shown.
+    assert_eq!(
+        ask("SELECT count(*) FILTER (WHERE feature = 'one') AS n FROM events").await,
+        serde_json::json!([])
+    );
+    assert_eq!(
+        ask("SELECT count(*) FILTER (WHERE feature = 'five') AS n, \
+             count(*) FILTER (WHERE feature = 'none') AS none FROM events")
+        .await,
+        serde_json::json!([{"n": 30, "none": 0}])
+    );
+}

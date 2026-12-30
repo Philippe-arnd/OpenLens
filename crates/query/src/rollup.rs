@@ -1,7 +1,7 @@
 //! Computing one closed day's rollups (#322) from its events. Where they
 //! are written, and when they go away, is `openlens_storage::rollup`.
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use arrow::array::RecordBatch;
 use arrow::datatypes::SchemaRef;
@@ -60,19 +60,31 @@ impl Default for DayFeatures {
 /// role and feature, from the `events` view (people already merged).
 fn person_day_sql(day: &str, f: &DayFeatures) -> Result<String, QueryError> {
     let (task, version) = (task_sql(f)?, version_sql(f));
+    // First per session, then counted: `count(DISTINCT session_id)` holds a
+    // set for each row of the table, which took 700 MB for a day of 750,000
+    // events (#1277).
     Ok(format!(
-        "SELECT person, environment, release, role, feature, count(*) AS events, \
-         count(DISTINCT session_id) AS sessions, \
-         sum(err) AS errors, \
-         sum(CASE WHEN {task} THEN 1 ELSE 0 END) AS successes, \
-         min(timestamp) AS first_ts, max(timestamp) AS last_ts, \
+        "SELECT person, environment, release, role, feature, sum(events) AS events, \
+         count(session_id) AS sessions, \
+         sum(errors) AS errors, \
+         sum(successes) AS successes, \
+         min(first_ts) AS first_ts, max(last_ts) AS last_ts, \
          CAST({version} AS BIGINT) AS map_version, \
-         sum(CASE WHEN {INTERACTION} THEN 1 ELSE 0 END) AS interactions, \
-         min(CASE WHEN {INTERACTION} THEN timestamp END) AS first_interaction_ts, \
-         max(CASE WHEN {INTERACTION} THEN timestamp END) AS last_interaction_ts \
-         FROM (SELECT distinct_id AS person, environment, release, role, \
-               {feature} AS feature, event, session_id, timestamp, {ERROR_COUNT} AS err \
-               FROM events WHERE date = '{day}') e \
+         sum(interactions) AS interactions, \
+         min(first_interaction_ts) AS first_interaction_ts, \
+         max(last_interaction_ts) AS last_interaction_ts \
+         FROM (SELECT person, environment, release, role, feature, session_id, \
+               count(*) AS events, \
+               sum(err) AS errors, \
+               sum(CASE WHEN {task} THEN 1 ELSE 0 END) AS successes, \
+               min(timestamp) AS first_ts, max(timestamp) AS last_ts, \
+               sum(CASE WHEN {INTERACTION} THEN 1 ELSE 0 END) AS interactions, \
+               min(CASE WHEN {INTERACTION} THEN timestamp END) AS first_interaction_ts, \
+               max(CASE WHEN {INTERACTION} THEN timestamp END) AS last_interaction_ts \
+               FROM (SELECT distinct_id AS person, environment, release, role, \
+                     {feature} AS feature, event, session_id, timestamp, {ERROR_COUNT} AS err \
+                     FROM events WHERE date = '{day}') e \
+               GROUP BY 1, 2, 3, 4, 5, 6) s \
          GROUP BY 1, 2, 3, 4, 5",
         feature = f.feature
     ))
@@ -146,6 +158,53 @@ pub const SAMPLE_WEIGHT: &str = "CASE WHEN strpos(properties, '\"$sample\":') > 
      THEN least(greatest(coalesce(1.0 / nullif(CAST(regexp_match(properties, '\"\\$sample\":(0\\.[0-9]{1,20})[,}]')[1] AS DOUBLE), 0.0), 1.0), 1.0), 100000.0) \
      ELSE 1.0 END";
 
+/// A first paint this long after the first byte is a page that loaded in a
+/// background tab and painted only when shown, not a visitor waiting
+/// (#956). SDKs from before the fix still send it: LCP whose render delay
+/// (else its value, for an SDK without the parts) is longer, and FCP (no
+/// parts) longer than this are left out of every number.
+pub const PAINTED_WHEN_SHOWN_MS: f64 = 60_000.0;
+
+/// The `$vital` rows that count: not an FCP or LCP painted only when a
+/// background tab was shown ([`PAINTED_WHEN_SHOWN_MS`]). A condition on the
+/// typed columns of the events view.
+pub fn waited() -> String {
+    let ms = PAINTED_WHEN_SHOWN_MS;
+    format!(
+        "NOT coalesce((vital_name = 'LCP' AND coalesce(vital_render_delay, vital_value) > {ms}) \
+         OR (vital_name = 'FCP' AND vital_value > {ms}), false)"
+    )
+}
+
+/// The measures of Performance (D-374): each vital's name, and the column of
+/// `session_day` that holds a session's worst value of it.
+pub const VISIT_VITALS: [(&str, &str); 3] = [("LCP", "lcp"), ("INP", "inp"), ("CLS", "cls")];
+
+/// For rows grouped per visit (or per visit and page, or feature), the worst
+/// value of each of [`VISIT_VITALS`] and how many measures they come from,
+/// `vitals`. `session_day` and what is counted from the events both use it,
+/// so they agree. It reads `event` and the typed columns of the events view.
+pub fn visit_vitals_sql() -> String {
+    let counts = |name: &str| {
+        format!(
+            "event = '$vital' AND vital_name = '{name}' AND vital_value IS NOT NULL AND {}",
+            waited()
+        )
+    };
+    let worst = VISIT_VITALS.map(|(name, column)| {
+        format!(
+            "max(CASE WHEN {} THEN vital_value END) AS {column}",
+            counts(name)
+        )
+    });
+    let each = VISIT_VITALS.map(|(name, _)| format!("WHEN {} THEN 1", counts(name)));
+    format!(
+        "{}, sum(CASE {} ELSE 0 END) AS vitals",
+        worst.join(", "),
+        each.join(" ")
+    )
+}
+
 /// The `events` view with the id each event was stored with beside the
 /// merged one, for [`session_day_sql`] only.
 const STORED: &str = "events_with_stored_id";
@@ -164,8 +223,8 @@ async fn register_stored(ctx: &SessionContext) -> Result<(), QueryError> {
 
 /// `session_day` of one UTC day (#493): per session, person, environment,
 /// release and role, from the `events` view (people already merged), with
-/// how the session started that day (#1207, D-268). At the same time, an id
-/// that is no user's comes first (#1164).
+/// how the session started that day (#1207, D-268) and its worst vitals
+/// (D-374). At the same time, an id that is no user's comes first (#1164).
 fn session_day_sql(day: &str, f: &DayFeatures) -> Result<String, QueryError> {
     let (task, version) = (task_sql(f)?, version_sql(f));
     let landing = |column: &str| {
@@ -184,13 +243,15 @@ fn session_day_sql(day: &str, f: &DayFeatures) -> Result<String, QueryError> {
          first_value(stored_id ORDER BY timestamp, \
            CASE WHEN is_user(stored_id) THEN 1 ELSE 0 END, stored_id) AS first_id, \
          min(CASE WHEN event = '$pageview' THEN timestamp END) AS landing_ts, \
-         {path} AS landing_path, {channel} AS landing_channel \
+         {path} AS landing_path, {channel} AS landing_channel, {vitals} \
          FROM (SELECT session_id, distinct_id AS person, stored_id, environment, release, role, \
-               {feature} AS feature, event, timestamp, path, acq_channel, {ERROR_COUNT} AS err \
+               {feature} AS feature, event, timestamp, path, acq_channel, {ERROR_COUNT} AS err, \
+               vital_name, vital_value, vital_render_delay \
                FROM {STORED} WHERE date = '{day}' AND session_id IS NOT NULL) e \
          GROUP BY 1, 2, 3, 4, 5",
         path = landing("path"),
         channel = landing("acq_channel"),
+        vitals = visit_vitals_sql(),
         feature = f.feature
     ))
 }
@@ -248,12 +309,15 @@ fn day_marker(schema: &SchemaRef, version: Option<i64>) -> Result<RecordBatch, Q
     RecordBatch::try_new(schema.clone(), cols).map_err(|e| QueryError::Storage(e.to_string()))
 }
 
-/// `metric_q` of one UTC day.
+/// `metric_q` of one UTC day, counted as `person_day` is.
 fn metric_sql(day: &str) -> String {
     format!(
-        "SELECT {bucket} AS bucket, environment, release, role, event, feature, \
-         count(*) AS events, count(DISTINCT distinct_id) AS persons \
-         FROM events WHERE date = '{day}' \
+        "SELECT bucket, environment, release, role, event, feature, \
+         sum(events) AS events, count(distinct_id) AS persons \
+         FROM (SELECT {bucket} AS bucket, environment, release, role, event, feature, distinct_id, \
+               count(*) AS events \
+               FROM events WHERE date = '{day}' \
+               GROUP BY 1, 2, 3, 4, 5, 6, 7) p \
          GROUP BY 1, 2, 3, 4, 5, 6",
         bucket = bucket()
     )
@@ -389,11 +453,24 @@ impl QueryEngine {
             let _slot = engine.slot().await;
             // A page's query that runs out of memory beside it runs again.
             let _running = crate::retry::Running::start();
+            let (started, peak_before_mb) = (Instant::now(), crate::host::peak_mib());
             let table = async {
                 let (ctx, _) = self.context(project).await?;
                 compute(&ctx, name, &schema, day, features).await
             };
-            match tokio::time::timeout(limit, table).await {
+            let made = tokio::time::timeout(limit, table).await;
+            // What closing a day costs, for the small-server test: no page
+            // waits for it, so nothing else says it (#1277).
+            tracing::debug!(
+                table = name,
+                day,
+                ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
+                rss_mb = crate::host::resident_mib(),
+                peak_before_mb,
+                peak_mb = crate::host::peak_mib(),
+                "daily table computed"
+            );
+            match made {
                 Ok(batch) => {
                     let table = openlens_storage::rollup::mark(batch?, features.map_version);
                     out.push((name, table));

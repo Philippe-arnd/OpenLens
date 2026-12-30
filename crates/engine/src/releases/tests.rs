@@ -104,6 +104,7 @@ fn deploys_give_the_deploy_time_and_list_failed_deploys_with_no_traffic() {
         first_seen: String::new(),
         last_seen: String::new(),
         users: 3,
+        users_change: None,
         all_visitors: 3,
         events: 3,
         staging_secs: None,
@@ -111,6 +112,7 @@ fn deploys_give_the_deploy_time_and_list_failed_deploys_with_no_traffic() {
         deployed_at: None,
         deploy: None,
         runtime: None,
+        changes: None,
         finding: None,
     };
     let dep = |release: Option<&str>, status: Status, at: i64| Deploy {
@@ -166,6 +168,7 @@ fn with_deploy_records_the_latest_succeeded_deploy_is_the_only_live_release() {
         first_seen: String::new(),
         last_seen: String::new(),
         users: 1,
+        users_change: None,
         all_visitors: 1,
         events: 9,
         staging_secs: None,
@@ -173,6 +176,7 @@ fn with_deploy_records_the_latest_succeeded_deploy_is_the_only_live_release() {
         deployed_at: None,
         deploy: None,
         runtime: None,
+        changes: None,
         finding: None,
     };
     let dep = |release: &str, at: i64| Deploy {

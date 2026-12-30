@@ -4,7 +4,7 @@
 //! that starts the board as a background job (#515, D-063).
 
 use super::*;
-use crate::settings::bytes;
+use crate::admin_storage::bytes;
 use openlens_engine::Estimate;
 
 /// A rough time: "under a second", "about 4 s", "about 3 min".
@@ -62,11 +62,11 @@ pub(crate) fn unavailable_note(gone: &[String]) -> Markup {
 /// job with the board's parameters `run`, and a way back.
 pub fn board_confirm(p: &ProjectInfo<'_>, e: &Estimate, run: &[(&str, String)]) -> Markup {
     layout(
-        "Focus board",
+        "Home",
         Some(p),
         html! {
             div.heading {
-                h1 { "Focus board" }
+                h1 { "Home" }
                 p.muted { (e.label) ", against the same length before." }
             }
             section.card aria-label="Cost of this period" {
@@ -79,7 +79,7 @@ pub fn board_confirm(p: &ProjectInfo<'_>, e: &Estimate, run: &[(&str, String)]) 
                 }
                 p.muted.small {
                     "More than " (openlens_engine::board_cost::CONFIRM_DAYS)
-                    " days of events slows the board down while it runs. The time is the bytes at the read speed measured for the board, so the real one may differ."
+                    " days of events slows OpenLens down while it runs. The time is the bytes at the read speed measured for Home, so the real one may differ."
                 }
                 p.muted.small {
                     "It runs in the background: you can leave the page, and the result stays for you alone for an hour."
@@ -89,8 +89,35 @@ pub fn board_confirm(p: &ProjectInfo<'_>, e: &Estimate, run: &[(&str, String)]) 
                         input type="hidden" name=(k) value=(v);
                     }
                     button type="submit" { "Run it" } " "
-                    a href={ "/p/" (p.id) } { "Back to the last 7 days" }
+                    a href={ "/p/" (p.id) } { "Back to the last 28 days" }
                 }
+            }
+        },
+    )
+}
+
+/// The page shown instead of the page `title` when its period `e` must be
+/// confirmed: the estimate, a link that reads it (`run`), and the page over
+/// its usual days (`back`).
+pub fn period_confirm(
+    title: &str,
+    p: &ProjectInfo<'_>,
+    e: &Estimate,
+    run: &str,
+    back: &str,
+) -> Markup {
+    layout(
+        title,
+        Some(p),
+        html! {
+            (page_header(title, html! { (e.label) }, html! {}))
+            section.card aria-label="Cost of this period" {
+                h2 { "This period reads a lot of events" }
+                p {
+                    (days(e.raw_days)) " of events to read (" (bytes(e.bytes)) "). It takes "
+                    strong { (rough(e.secs)) } ", more or less, and the page waits for it."
+                }
+                p.actions { a.btn.primary href=(run) { "Read it" } " " a.btn href=(back) { "Back to the last 28 days" } }
             }
         },
     )
