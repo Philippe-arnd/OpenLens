@@ -296,18 +296,15 @@ pub fn uptime(p: &ProjectInfo<'_>, v: &UptimeView<'_>) -> Markup {
         "Uptime",
         Some(p),
         html! {
-            div.heading {
-                div {
-                    h1 { "Uptime" }
-                    (crate::live_screens::uptime_status(v.state, v.since.as_deref()))
-                    @if let Some(u) = &v.url {
-                        p.muted.small { span.mono { (u) } " is checked every minute. It is down after two failed checks in a row: no answer, or HTTP 5xx." }
-                    }
-                }
-                @if admin {
-                    div.actions { button.btn type="button" popovertarget="plan-maintenance" { "Plan maintenance" } }
-                }
-            }
+            (crate::page_head(&crate::PageHead {
+                title: "Uptime",
+                about: Some(html! { "The app address is checked every minute. The app is down after two failed checks in a row: no answer, or HTTP 5xx." }),
+                line: html! { @if let Some(u) = &v.url { span.mono { (u) } } },
+                actions: html! {
+                    @if admin { button.btn type="button" popovertarget="plan-maintenance" { "Plan maintenance" } }
+                },
+            }))
+            (crate::live_screens::uptime_status(v.state, v.since.as_deref()))
             @if v.url.is_none() { (crate::live_screens::app_address_step(p.id)) }
             @if checked || v.availability.repair.is_some() { (crate::slo::how_much(&v.availability)) }
             @if checked && !v.days.is_empty() { (day_by_day(v)) }
