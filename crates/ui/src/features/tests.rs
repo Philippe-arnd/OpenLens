@@ -400,7 +400,8 @@ fn the_capacity_card_prints_the_engines_reasons_or_why_the_floors_apply() {
 }
 
 /// 1 person in 40 of a day is shown as 1 of 4 people: the page writes the
-/// engine's share, never one made from the people it shows (D-322).
+/// engine's share, never one made from the people it shows (D-322). The flags
+/// of a feature's page have the same test, in `feature_page`.
 #[test]
 fn a_page_shows_the_share_that_the_engine_made() {
     let h = openlens_engine::MapHealth {
@@ -417,20 +418,6 @@ fn a_page_shows_the_share_that_the_engine_made() {
     let ladder = map_health("d", &h).into_string();
     assert!(ladder.contains("<strong>2.5%</strong>"), "{ladder}");
     assert!(!ladder.contains("25%"), "{ladder}");
-
-    let measures = openlens_engine::feature_health::Measures::default();
-    let h = openlens_engine::feature_health::describe("search", "Search", "production", measures);
-    let ctx = openlens_engine::FeatureContext {
-        flags: vec![openlens_engine::maphealth::FeatureFlag {
-            flag: "beta".into(),
-            users: 1,
-            share: Some(0.025),
-            ..Default::default()
-        }],
-        ..Default::default()
-    };
-    let flag = crate::feature_health::people_and_changes("d", &h, &ctx).into_string();
-    assert!(flag.contains(" on for 2.5% of its users"), "{flag}");
 }
 
 #[test]

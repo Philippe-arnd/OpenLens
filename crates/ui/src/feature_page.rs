@@ -561,6 +561,12 @@ mod tests {
         };
         let missing = "had each flag on could not be read: it took too long.";
         assert!(!render(&ctx, "flags").contains(missing));
+        // 1 person in 40 of a day, shown as 1: the share is the engine's,
+        // never one made from the people it shows (D-322).
+        ctx.flags[0].users = 1;
+        ctx.flags[0].share = Some(0.025);
+        let flags = render(&ctx, "flags");
+        assert!(flags.contains("2.5% of its users"), "{flags}");
         ctx.unread = vec![openlens_engine::maphealth::UnreadPart {
             part: "users",
             reason: openlens_engine::UnreadReason::TimeLimit,
