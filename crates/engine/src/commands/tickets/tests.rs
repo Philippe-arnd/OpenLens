@@ -477,6 +477,7 @@ fn a_finding_gone_falls_back_to_its_ticket_or_its_proposal() {
         approved: None,
         dismissed: None,
         asked: None,
+        last: None,
     };
     let tickets = [followed, measured];
     let props = [proposal];

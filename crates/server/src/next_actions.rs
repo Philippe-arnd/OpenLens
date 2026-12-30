@@ -13,7 +13,7 @@ use axum::extract::{Form, Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Redirect, Response};
 use openlens_engine::commands::actions::{
-    self as cmd, ApproveInput, AskInput, DismissInput, NextInput, Offer, ProposeInput,
+    self as cmd, ApproveInput, AskInput, DismissInput, NextInput, Offer, ProposeInput, UndoInput,
 };
 use openlens_engine::commands::learnings::predictions::Prediction;
 use openlens_engine::commands::{Caller, Command, Error, Host};
@@ -197,6 +197,36 @@ pub(crate) async fn dismiss(
             decided(&id, &a)
         }
         Err(e) => undecided(&id, "Can't dismiss it", &e),
+    }
+}
+
+#[derive(Deserialize)]
+pub(crate) struct UndoForm {
+    /// The decision they saw; empty for one taken before 0.21.
+    #[serde(default)]
+    decision: String,
+}
+
+/// `POST /p/{id}/actions/{action}/undo` (admins): take back the last
+/// approval or dismissal (D-382).
+pub(crate) async fn undo(
+    _: crate::access::ProjectWrite,
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path((id, action)): Path<(String, String)>,
+    Form(f): Form<UndoForm>,
+) -> Response {
+    let input = UndoInput {
+        project: id.clone(),
+        id: action,
+        decision: f.decision,
+    };
+    match cmd::Undo::run(&state, &Caller::default(), input).await {
+        Ok(a) => {
+            crate::privacy::audit(&state, &headers, Some(&id), "action.undo", &a.finding.title);
+            decided(&id, &a)
+        }
+        Err(e) => undecided(&id, "Can't undo it", &e),
     }
 }
 

@@ -27,6 +27,7 @@ fn tracked(id: &str, since: &str) -> Tracked {
         approved: None,
         dismissed: None,
         asked: None,
+        last: None,
     }
 }
 
