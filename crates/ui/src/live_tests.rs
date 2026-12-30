@@ -29,6 +29,7 @@ fn ev(event: &str, path: &str) -> EventRow {
         feature: None,
         release: None,
         session_id: None,
+        browser: None,
     }
 }
 

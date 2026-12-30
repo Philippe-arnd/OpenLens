@@ -16,6 +16,10 @@
 //! other users ([`crate::feedback_behaviour`], #1128, D-185): only the
 //! callers who may read the texts see them.
 //!
+//! The free answers to the micro-surveys (#1398) are read with them, under
+//! the same rule, when the caller of this module gives the surveys: counted
+//! apart, in no rating, and in no theme.
+//!
 //! What agents recorded (`$feedback_recorded`, #1130, D-183) is listed
 //! with its source. It is second-hand: counted apart (`recorded`), its
 //! rating in no count or mean, and read from `raw_events`, since the
@@ -26,6 +30,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use openlens_event::feedback::{ABOUT, NO_PERSON, RATING, SOURCE, TEXT, TEXT_DAYS};
 use openlens_event::names::{FEEDBACK, FEEDBACK_RECORDED, MOOD};
 use openlens_featuremap::FeatureMap;
+use openlens_flags::survey::Survey;
 use openlens_query::QueryEngine;
 use serde::Serialize;
 use serde_json::{Map, Value};
@@ -44,6 +49,9 @@ pub const GROUP_LATEST: usize = 5;
 /// rare, and a period with more says so ([`FeedbackReport::capped`]).
 pub const MAX_ROWS: usize = crate::whole::ROWS;
 
+/// The event a micro-survey's answer is.
+const SURVEY: &str = "$survey";
+
 /// How a text's feature was found (#1126).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -55,6 +63,8 @@ pub enum Found {
     /// It uses the users' words for the feature (`says`), and no other
     /// feature's.
     Words,
+    /// The survey it answers is shown after one of the feature's events.
+    Survey,
 }
 
 /// Where a feedback comes from (#1126).
@@ -72,6 +82,8 @@ pub enum Source {
     Email,
     /// Read in a support thread and recorded by an agent (#1130).
     Support,
+    /// The free answer to a micro-survey (#1398).
+    Survey,
 }
 
 impl Source {
@@ -97,6 +109,9 @@ pub struct FeedbackItem {
     pub found: Option<Found>,
     /// Where it comes from.
     pub source: Source,
+    /// The key of the survey it answers.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub survey: Option<String>,
     /// Its rating, 1 to 5, when it gave one (never for the mood check).
     pub rating: Option<i64>,
     /// What the user wrote; empty for a rating alone.
@@ -120,6 +135,8 @@ pub struct FeedbackGroup {
     pub not_great: i64,
     /// What agents recorded (#1130).
     pub recorded: i64,
+    /// The free answers to surveys (#1398).
+    pub surveys: i64,
     /// Of all of these, those since [`FeedbackReport::release`] came
     /// (#1400); absent without one.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -131,6 +148,14 @@ pub struct FeedbackGroup {
     /// most first; only for a caller who may read the texts.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub themes: Vec<crate::feedback_themes::ThemeView>,
+}
+
+impl FeedbackGroup {
+    /// Everything in it, whatever its source.
+    #[must_use]
+    pub fn all(&self) -> i64 {
+        self.total + self.not_great + self.recorded + self.surveys
+    }
 }
 
 /// Feedback over a period.
@@ -168,6 +193,11 @@ pub struct FeedbackReport {
     pub not_great: i64,
     /// What agents recorded in the period (#1130): in no other count.
     pub recorded: i64,
+    /// The free answers to surveys in the period (#1398): in no other count.
+    pub surveys: i64,
+    /// The surveys could not be read: their free answers are not counted.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub surveys_unread: bool,
     /// Every feedback and mood check text grouped by feature, the most
     /// first, the group without a feature last (#1126).
     pub groups: Vec<FeedbackGroup>,
@@ -190,6 +220,14 @@ pub struct FeedbackReport {
     /// The `cursor` for the texts after these; absent at the end.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub next: Option<String>,
+}
+
+impl FeedbackReport {
+    /// Everything in it, whatever its source.
+    #[must_use]
+    pub fn all(&self) -> i64 {
+        self.total + self.not_great + self.recorded + self.surveys
+    }
 }
 
 /// Where the texts of a page start: after the one sent at this time, with
@@ -255,6 +293,8 @@ pub struct Ask<'a> {
     pub themes: Option<&'a crate::feedback_themes::Store>,
     /// Only the texts of this theme of the feature, with the texts only.
     pub theme: Option<&'a crate::feedback_themes::Theme>,
+    /// The project's surveys, whose free answers are read too (#1398).
+    pub surveys: Option<&'a [Survey]>,
     /// The latest release of the period, to count what came since.
     pub release: Option<&'a crate::latest_release::LatestRelease>,
 }
@@ -286,8 +326,8 @@ fn base(f: &Filters, days: i64) -> Result<String> {
 /// `src`, an event source) and what agents recorded (in `raw_events`) of
 /// `f`'s environment over `days`, newest first, one more than
 /// [`MAX_ROWS`] at most: with the feature they name, their page's and
-/// their rating.
-fn rows_sql(src: &str, f: &Filters, days: i64) -> Result<String> {
+/// their rating. `also`: the condition of what else is read in `src`.
+fn rows_sql(src: &str, f: &Filters, days: i64, also: &str) -> Result<String> {
     let w = f.clause(days)?;
     let cols = |page: &str| {
         format!(
@@ -299,7 +339,7 @@ fn rows_sql(src: &str, f: &Filters, days: i64) -> Result<String> {
     };
     Ok(format!(
         "SELECT {said} FROM {src} WHERE {w} AND (event = '{FEEDBACK}' \
-           OR (event = '{MOOD}' AND {level} = 1 AND strpos(properties, '\"{TEXT}\":') > 0)) \
+           OR (event = '{MOOD}' AND {level} = 1 AND strpos(properties, '\"{TEXT}\":') > 0){also}) \
          UNION ALL SELECT {heard} FROM raw_events WHERE {w} AND event = '{FEEDBACK_RECORDED}' \
          ORDER BY t DESC, uuid DESC LIMIT {limit}",
         said = cols("feature"),
@@ -351,7 +391,7 @@ fn uses(text: &str, word: &str) -> bool {
 }
 
 /// One row of [`rows_sql`] as a feedback, its feature placed with `map`.
-fn item(map: Option<&FeatureMap>, r: &Map<String, Value>) -> FeedbackItem {
+fn item(map: Option<&FeatureMap>, surveys: &[Survey], r: &Map<String, Value>) -> FeedbackItem {
     let props = text(r, "properties").and_then(|p| serde_json::from_str::<Value>(&p).ok());
     let field = |k: &str| {
         props
@@ -360,6 +400,7 @@ fn item(map: Option<&FeatureMap>, r: &Map<String, Value>) -> FeedbackItem {
     };
     let source = match text(r, "event").as_deref() {
         Some(MOOD) => Source::MoodCheck,
+        Some(SURVEY) => Source::Survey,
         Some(FEEDBACK_RECORDED) => match field(SOURCE).as_deref() {
             Some("email") => Source::Email,
             Some("support") => Source::Support,
@@ -367,13 +408,31 @@ fn item(map: Option<&FeatureMap>, r: &Map<String, Value>) -> FeedbackItem {
         },
         _ => Source::Feedback,
     };
-    let said = field(TEXT).unwrap_or_default();
-    let placed = place(
-        map,
-        text(r, "about").as_deref(),
-        text(r, "page").as_deref(),
-        &said,
-    );
+    let survey = (source == Source::Survey)
+        .then(|| field("$survey"))
+        .flatten();
+    let said = match source {
+        // A number typed in a text may be stored as one.
+        Source::Survey => props.as_ref().and_then(|v| v.get("$answer")).map(|v| {
+            let s = v.as_str().map(str::to_owned);
+            s.unwrap_or_else(|| v.to_string())
+        }),
+        _ => field(TEXT),
+    }
+    .unwrap_or_default();
+    let shown_after = survey
+        .as_ref()
+        .and_then(|k| surveys.iter().find(|s| s.key == *k))
+        .and_then(|s| crate::surveys::feature_of(map, &s.trigger));
+    let placed = match shown_after {
+        Some(k) => Some((k, Found::Survey)),
+        None => place(
+            map,
+            text(r, "about").as_deref(),
+            text(r, "page").as_deref(),
+            &said,
+        ),
+    };
     FeedbackItem {
         uuid: text(r, "uuid").unwrap_or_default(),
         at: text(r, "ts")
@@ -382,8 +441,9 @@ fn item(map: Option<&FeatureMap>, r: &Map<String, Value>) -> FeedbackItem {
         feature: placed.as_ref().map(|(k, _)| k.clone()),
         found: placed.map(|(_, how)| how),
         source,
+        survey,
         rating: match source {
-            Source::MoodCheck => None,
+            Source::MoodCheck | Source::Survey => None,
             _ => r.get("rating").and_then(Value::as_i64),
         },
         text: said,
@@ -404,24 +464,35 @@ fn count(by_rating: &mut [(i64, i64)], unrated: &mut i64, rating: Option<i64>) {
 /// Every feedback, text after *Not great* and recorded text of the last
 /// `days`, newest first, each placed with `map`, at most [`MAX_ROWS`]; and
 /// whether the period held more. A mood check answer without a text is
-/// left out.
+/// left out. The free answers to the surveys are read when `surveys` gives
+/// them (#1398).
 pub async fn read_items(
     q: &QueryEngine,
     project: &str,
     map: Option<&FeatureMap>,
     f: &Filters,
     days: i64,
+    surveys: Option<&[Survey]>,
 ) -> Result<(Vec<FeedbackItem>, bool)> {
-    let q = &q.with_params(&f.params()?);
+    let mut params = f.params()?;
     let src = crate::source(map);
-    let r = q.sql(project, &rows_sql(&src, f, days)?).await?;
+    let also = match surveys {
+        None => String::new(),
+        Some(all) => {
+            let free = crate::surveys::free_sql(all, &mut params)?;
+            format!(" OR (event = '{SURVEY}' AND {free})")
+        }
+    };
+    let surveys = surveys.unwrap_or_default();
+    let q = &q.with_params(&params);
+    let r = q.sql(project, &rows_sql(&src, f, days, &also)?).await?;
     // The engine itself returns MAX_ROWS rows at most, and says so.
     let capped = crate::whole::cut(&r);
     let items = r
         .rows
         .iter()
         .take(MAX_ROWS)
-        .map(|r| item(map, r))
+        .map(|r| item(map, surveys, r))
         .filter(|i| !(i.source == Source::MoodCheck && i.text.trim().is_empty()))
         .collect();
     Ok((items, capped))
@@ -450,7 +521,7 @@ pub async fn feedback(
     let in_theme: Option<BTreeSet<&str>> =
         theme.map(|t| t.texts.iter().map(|r| r.uuid.as_str()).collect());
     let since = ask.release.map(|r| r.from.as_str());
-    let (items, capped) = read_items(q, project, map, f, days).await?;
+    let (items, capped) = read_items(q, project, map, f, days, ask.surveys).await?;
     let ratings = || (1..=5).map(|r| (r, 0)).collect::<Vec<(i64, i64)>>();
     let mut out = FeedbackReport {
         days,
@@ -486,7 +557,8 @@ pub async fn feedback(
             .flatten();
     }
     for i in items {
-        if texts && themes.is_some() && !i.text.trim().is_empty() {
+        let in_themes = themes.is_some() && i.source != Source::Survey;
+        if texts && in_themes && !i.text.trim().is_empty() {
             held.entry(i.feature.clone()).or_default().push(i.clone());
         }
         let g = groups
@@ -516,6 +588,10 @@ pub async fn feedback(
                 if let Some(k) = &i.feature {
                     *features.entry(k.clone()).or_default() += 1;
                 }
+            }
+            Source::Survey => {
+                out.surveys += 1;
+                g.surveys += 1;
             }
             _ => {
                 out.not_great += 1;
@@ -556,7 +632,7 @@ pub async fn feedback(
         a.feature
             .is_none()
             .cmp(&b.feature.is_none())
-            .then((b.total + b.not_great + b.recorded).cmp(&(a.total + a.not_great + a.recorded)))
+            .then(b.all().cmp(&a.all()))
             .then(a.feature.cmp(&b.feature))
     });
     Ok(out)
@@ -658,7 +734,7 @@ mod tests {
             .collect();
         for (max_rows, read, cut) in [(100, 4, false), (3, 3, true)] {
             let (_dir, q) = engine(&all, max_rows);
-            let (items, capped) = read_items(&q, "p", None, &Filters::default(), 30)
+            let (items, capped) = read_items(&q, "p", None, &Filters::default(), 30, None)
                 .await
                 .unwrap();
             assert_eq!((items.len(), capped), (read, cut));
@@ -689,6 +765,88 @@ mod tests {
         for bad in ["", "x", "2026-12-20_c", "2026-12-20T10:00:00_"] {
             assert_eq!(After::parse(bad), None, "{bad}");
         }
+    }
+
+    /// The free answers of the surveys join the texts, and no rating moves.
+    #[tokio::test]
+    async fn the_free_answers_of_surveys_are_read_beside_the_feedback() {
+        use crate::whole::tests::{engine, event};
+        let e = |user: &str, name: &str, props: serde_json::Value| {
+            let mut e = event(user, user, name);
+            e.properties = props.to_string();
+            e
+        };
+        let answer = |user: &str, key: &str, a: serde_json::Value| {
+            e(
+                user,
+                SURVEY,
+                serde_json::json!({"$survey": key, "$answer": a}),
+            )
+        };
+        let all = [
+            e(
+                "a",
+                FEEDBACK,
+                serde_json::json!({"$rating": 2, "$text": "meh"}),
+            ),
+            answer("b", "why", "too slow".into()),
+            answer("c", "useful", 5.into()),
+            answer("d", "gone", "words".into()),
+            answer("e", "gone", "yes".into()),
+        ];
+        let survey = |key: &str, kind: &str| Survey {
+            key: key.into(),
+            question: "?".into(),
+            kind: kind.into(),
+            choices: Vec::new(),
+            trigger: "exported".into(),
+            enabled: true,
+            sample: 100,
+            roles: Vec::new(),
+            target: None,
+        };
+        let surveys = [survey("why", "text"), survey("useful", "rating")];
+        let map = openlens_featuremap::parse(
+            "features:\n  - key: export\n    name: Export\n    success: exported\n",
+        )
+        .map;
+        let (_dir, q) = engine(&all, 1_000);
+        let f = Filters::default();
+        let ask = Ask {
+            days: 30,
+            texts: true,
+            latest: 20,
+            ..Ask::default()
+        };
+        let read = async |ask: Ask<'_>| feedback(&q, "p", map.as_ref(), &f, &ask).await.unwrap();
+        let without = read(ask).await;
+        let with = Ask {
+            surveys: Some(&surveys),
+            ..ask
+        };
+        let got = read(with).await;
+        assert_eq!((without.surveys, got.surveys), (0, 2));
+        assert_eq!(got.total, without.total);
+        assert_eq!(got.by_rating, without.by_rating);
+        assert_eq!(got.mean_rating, Some(2.0));
+        let why = got.latest.iter().find(|i| i.text == "too slow").unwrap();
+        assert_eq!((why.source, why.rating), (Source::Survey, None));
+        assert_eq!(why.survey.as_deref(), Some("why"));
+        assert_eq!(
+            (why.feature.as_deref(), why.found),
+            (Some("export"), Some(Found::Survey))
+        );
+        let viewer = read(Ask {
+            texts: false,
+            ..with
+        })
+        .await;
+        assert_eq!(viewer.surveys, 2);
+        let json = serde_json::to_string(&viewer).unwrap();
+        assert!(
+            !json.contains("too slow") && !json.contains("words"),
+            "{json}"
+        );
     }
 
     /// Texts since the release, by feature and by theme; the pages of one

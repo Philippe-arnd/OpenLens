@@ -308,7 +308,7 @@ pub fn feature_page(v: &FeaturePage<'_>) -> Markup {
                     },
                     None => section.card.wide { p.muted { "Its health is not available right now. Reload the page in a moment." } },
                 }
-                @if let Some(x) = v.feedback.filter(|x| x.total + x.not_great + x.recorded > 0) { (feedback(v.p.id, &v.filters.tz, x)) }
+                @if let Some(x) = v.feedback.filter(|x| x.all() > 0) { (feedback(v.p.id, &v.filters.tz, x)) }
                 (more(&f.name, &parts))
             }
             nav.prev-next aria-label="Features of this area" {
@@ -349,12 +349,13 @@ fn feedback(pid: &str, tz: &str, x: &openlens_engine::feedback::FeedbackReport) 
     let most = x.by_rating.iter().map(|r| r.1).max().unwrap_or(0).max(1) as f64;
     html! {
         section.card.wide aria-labelledby="said-h" {
-            h2 id="said-h" { (icon("idea")) "What users say" " " span.count { (compact(x.total + x.not_great + x.recorded)) } }
+            h2 id="said-h" { (icon("idea")) "What users say" " " span.count { (compact(x.all())) } }
             p.muted.small {
                 (compact(x.total)) " feedback in the last " (x.days) " days"
                 @if let Some(m) = x.mean_rating { ", rated " (format!("{m:.1}")) " out of 5 on average" }
                 @if x.unrated > 0 { ", " (compact(x.unrated)) " without a rating" }
                 @if x.not_great > 0 { ", " (compact(x.not_great)) " text" @if x.not_great != 1 { "s" } " after Not great" }
+                @if x.surveys > 0 { ", " (compact(x.surveys)) " answer" @if x.surveys != 1 { "s" } " to surveys" }
                 @if x.recorded > 0 { ", " (compact(x.recorded)) " recorded by agents" }
                 ". " a href={ "/p/" (pid) "/feedback" } { "All feedback" }
             }
@@ -366,7 +367,7 @@ fn feedback(pid: &str, tz: &str, x: &openlens_engine::feedback::FeedbackReport) 
             @if x.texts {
                 @if !x.latest.is_empty() {
                     (crate::feedback_page::texts(pid, &x.latest, tz))
-                    p.muted.small { "The latest " (x.latest.len()) ". Texts are removed after 90 days; the rating stays." }
+                    p.muted.small { "The latest " (x.latest.len()) ". Feedback texts are removed after 90 days; the rating stays." }
                 }
             } @else {
                 p.muted.small { "Only admins read what users wrote." }

@@ -1,5 +1,5 @@
 //! Per-page hotspots: views, how far people scroll, what they click and
-//! where they rage-click (last 30 days). A lean heatmap: no screenshots,
+//! where they rage-click (30 days unless asked). A lean heatmap: no screenshots,
 //! computed from events the SDK already sends. Read through the commands
 //! `pages.list` and `pages.click_map` (#961), which the Pages and Heatmap
 //! tabs, the REST API, the CLI and the MCP `pages` tool share.
@@ -13,7 +13,7 @@ pub use elements::{
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
-use crate::{Filters, PagePeriod, Result, float, int, text, unescaped};
+use crate::{Filters, PagePeriod, Result, float, int, text};
 use openlens_event::daily_id;
 use openlens_query::QueryEngine;
 
@@ -133,10 +133,13 @@ pub struct Hotspot {
 }
 
 /// One page.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Default, Serialize)]
 pub struct PageStats {
     /// Path.
     pub path: String,
+    /// The feature of the map whose routes hold it (its current key).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub feature: Option<String>,
     /// Page views.
     pub views: i64,
     /// Everyone who viewed it, users and anonymous visitors (#1168, D-193).
@@ -149,17 +152,76 @@ pub struct PageStats {
     pub reach_end: f64,
     /// Most clicked elements.
     pub hotspots: Vec<Hotspot>,
+    /// The visits that sent a Web Vital on it, and those where none was over
+    /// its good limit there (#1391); absent when none sent one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fast: Option<crate::performance::Visits>,
+    /// Its recorded sessions, and those with a click without effect on it
+    /// (#1391); absent when none was recorded.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub recorded: Option<crate::page_speed::RecordedPage>,
+}
+
+/// The order of the pages listed (#1391).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PageSort {
+    /// The most viewed first.
+    #[default]
+    Views,
+    /// The most people first ([`PageStats::all_visitors`]).
+    People,
+    /// By address.
+    Path,
+}
+
+impl PageSort {
+    /// The order named `s`.
+    #[must_use]
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "views" => Some(Self::Views),
+            "people" => Some(Self::People),
+            "path" => Some(Self::Path),
+            _ => None,
+        }
+    }
+
+    fn sql(self) -> &'static str {
+        match self {
+            Self::Views => "views DESC, path",
+            Self::People => "visitors DESC, views DESC, path",
+            Self::Path => "path",
+        }
+    }
+}
+
+/// Which pages are listed, and over what.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct PagesAsk<'a> {
+    /// The period.
+    pub period: &'a PagePeriod,
+    /// The hotspots count only the clicks of this class.
+    pub viewport: Option<Viewport>,
+    /// Only the addresses that hold this text, whatever its case.
+    pub search: Option<&'a str>,
+    /// Their order.
+    pub sort: PageSort,
+    /// How many.
+    pub limit: usize,
 }
 
 /// Pages [`pages`] lists.
 pub const PAGES: usize = 15;
+/// Pages one answer lists, at most.
+pub const MAX_PAGES: usize = 100;
 /// Hotspots per page in [`pages`].
 pub const PAGE_HOTSPOTS: usize = 5;
 
-/// The 15 most viewed pages with their scroll depth and click hotspots.
-/// With `viewport`, the hotspots count only the clicks of that class;
-/// views, visitors and scroll depth count every device (a scroll and most
-/// page views carry no viewport width).
+/// The 15 most viewed pages of 30 days (or of the period of `f`) with their
+/// scroll depth and click hotspots. With `viewport`, the hotspots count only
+/// the clicks of that class; views, visitors and scroll depth count every
+/// device (a scroll and most page views carry no viewport width).
 pub async fn pages(
     q: &QueryEngine,
     project: &str,
@@ -167,13 +229,69 @@ pub async fn pages(
     f: &Filters,
     viewport: Option<Viewport>,
 ) -> Result<Vec<PageStats>> {
-    let q = &q.with_params(&f.params()?);
-    let w = f.clause(30)?;
+    let period = f.period(q, project, DAYS).await?;
+    let ask = PagesAsk {
+        period: &period,
+        viewport,
+        search: None,
+        sort: PageSort::Views,
+        limit: PAGES,
+    };
+    Ok(listed(q, project, src, f, &ask).await?.0)
+}
+
+/// Days read when nothing else is asked.
+pub(crate) const DAYS: i64 = 30;
+
+/// ` AND path IN (…)` for `paths`, or nothing when one of them is longer than
+/// a query value may be: the read then takes every page.
+fn only_paths(params: &mut openlens_sqlgen::Params, paths: &[String]) -> String {
+    let mut all = params.clone();
+    let bound: Option<Vec<String>> = paths.iter().map(|p| all.bind(p).ok()).collect();
+    match bound {
+        Some(b) if !b.is_empty() => {
+            *params = all;
+            format!(" AND path IN ({})", b.join(", "))
+        }
+        _ => String::new(),
+    }
+}
+
+/// The pages `ask` asks for, and how many there are in all.
+pub(crate) async fn listed(
+    q: &QueryEngine,
+    project: &str,
+    src: &str,
+    f: &Filters,
+    ask: &PagesAsk<'_>,
+) -> Result<(Vec<PageStats>, i64)> {
+    let mut params = f.params()?;
+    let w = ask.period.clause(f)?;
+    let found = match ask.search {
+        None => String::new(),
+        Some(s) => format!(
+            " AND strpos(lower(path), {}) > 0",
+            crate::bind(&mut params, &s.to_lowercase())?
+        ),
+    };
     let views_sql = format!(
-        "SELECT path, count(*) AS views, {visitors} AS visitors FROM {src} \
-         WHERE {w} AND event = '$pageview' AND path IS NOT NULL GROUP BY path ORDER BY views DESC LIMIT {PAGES}",
-        visitors = crate::population::visitors_over("timestamp", crate::Span::days(30)),
+        "SELECT path, views, visitors, count(*) OVER () AS total FROM \
+           (SELECT path, count(*) AS views, {visitors} AS visitors FROM {src} \
+            WHERE {w} AND event = '$pageview' AND path IS NOT NULL{found} GROUP BY path) p \
+         ORDER BY {order} LIMIT {limit}",
+        visitors = crate::population::visitors_over("timestamp", ask.period.span()),
+        order = ask.sort.sql(),
+        limit = ask.limit.clamp(1, MAX_PAGES),
     );
+    let views = q.with_params(&params).sql(project, &views_sql).await?.rows;
+    let total = views.first().map_or(0, |r| int(r, "total"));
+    let paths: Vec<String> = views.iter().filter_map(|r| text(r, "path")).collect();
+    if paths.is_empty() {
+        return Ok((Vec::new(), total));
+    }
+    let mut params = f.params()?;
+    let w = format!("{w}{}", only_paths(&mut params, &paths));
+    let q = &q.with_params(&params);
     let scroll_sql = format!(
         "SELECT path, approx_median(d) AS med, avg(CASE WHEN d >= 50 THEN 1.0 ELSE 0.0 END) AS half, \
          avg(CASE WHEN d >= 90 THEN 1.0 ELSE 0.0 END) AS reach_end FROM ( \
@@ -181,22 +299,25 @@ pub async fn pages(
            FROM {src} WHERE {w} AND event = '$scroll' AND path IS NOT NULL GROUP BY path, session_id) s \
          WHERE d IS NOT NULL GROUP BY path"
     );
-    let vf = only(viewport, "vw");
+    let vf = only(ask.viewport, "vw");
     let label = label(src);
     let clicks_sql = format!(
-        "SELECT path, label, feat, count(*) AS clicks, sum(rage) AS rage FROM ( \
-           SELECT path, {label} AS label, feature AS feat, {RAGE} AS rage, {VW} AS vw \
-           FROM {src} WHERE {w} AND event = '$click' AND path IS NOT NULL) c \
-         WHERE true{vf} GROUP BY path, label, feat ORDER BY clicks DESC LIMIT 400"
+        "SELECT path, label, feat, clicks, rage FROM ( \
+           SELECT path, label, feat, clicks, rage, \
+             row_number() OVER (PARTITION BY path ORDER BY clicks DESC, label) AS rk FROM ( \
+             SELECT path, label, feat, count(*) AS clicks, sum(rage) AS rage FROM ( \
+               SELECT path, {label} AS label, feature AS feat, {RAGE} AS rage, {VW} AS vw \
+               FROM {src} WHERE {w} AND event = '$click' AND path IS NOT NULL) c \
+             WHERE true{vf} GROUP BY path, label, feat) g) r \
+         WHERE rk <= {PAGE_HOTSPOTS} ORDER BY path, rk"
     );
-    let (views, scroll, clicks) = futures::join!(
-        q.sql(project, &views_sql),
+    let (scroll, clicks, fast) = futures::join!(
         q.sql(project, &scroll_sql),
-        q.sql(project, &clicks_sql)
+        q.sql(project, &clicks_sql),
+        crate::page_speed::fast(q, project, src, &w),
     );
-    let (scroll, clicks) = (scroll?.rows, clicks?.rows);
-    Ok(views?
-        .rows
+    let (scroll, clicks, mut fast) = (scroll?.rows, clicks?.rows, fast?);
+    let pages = views
         .iter()
         .map(|r| {
             let path = text(r, "path").unwrap_or_default();
@@ -216,10 +337,13 @@ pub async fn pages(
                 reach_half: s.map_or(0.0, |x| float(x, "half")),
                 reach_end: s.map_or(0.0, |x| float(x, "reach_end")),
                 hotspots,
+                fast: fast.remove(&path),
                 path,
+                ..PageStats::default()
             }
         })
-        .collect())
+        .collect();
+    Ok((pages, total))
 }
 
 /// A hotspot from a row with `label`, `feat`, `clicks` and `rage`.
@@ -378,112 +502,4 @@ pub async fn sessions_on_path(
         .iter()
         .filter_map(|r| text(r, "session_id"))
         .collect())
-}
-
-/// Answers to one micro-survey, last 30 days.
-#[derive(Debug, Clone, Default, Serialize)]
-pub struct SurveyResults {
-    /// Survey key.
-    pub key: String,
-    /// `(answer, count)`, most frequent first.
-    pub answers: Vec<(String, i64)>,
-    /// People who closed it without answering.
-    pub dismissed: i64,
-    /// Mean answer, for ratings (1–5).
-    pub mean: Option<f64>,
-    /// Mean rating per canonical role, for ratings.
-    pub by_role: Vec<(String, f64, i64)>,
-    /// Latest free-text answers (at most 10), newest first.
-    pub latest_text: Vec<String>,
-}
-
-/// Results of every survey seen in the last 30 days.
-pub async fn survey_results(
-    q: &QueryEngine,
-    project: &str,
-    src: &str,
-    f: &Filters,
-) -> Result<Vec<SurveyResults>> {
-    let q = &q.with_params(&f.params()?);
-    let w = f.clause(30)?;
-    let base = format!(
-        "SELECT regexp_match(properties, '\"\\$survey\":\"([a-z0-9_-]+)\"')[1] AS k, \
-                coalesce(regexp_match(properties, '\"\\$answer\":\"((?:[^\"\\\\]|\\\\.){{0,500}})\"')[1], \
-                         regexp_match(properties, '\"\\$answer\":([0-9]+)')[1]) AS a, \
-                CASE WHEN properties LIKE '%\"$dismissed\":true%' THEN 1 ELSE 0 END AS d, \
-                role, timestamp \
-         FROM {src} WHERE {w} AND event = '$survey'"
-    );
-    let counts_sql = format!(
-        "SELECT k, a, d, count(*) AS n FROM ({base}) s WHERE k IS NOT NULL GROUP BY k, a, d ORDER BY n DESC LIMIT 2000"
-    );
-    let roles_sql = format!(
-        "SELECT k, coalesce(role, 'not identified') AS role, avg(TRY_CAST(a AS DOUBLE)) AS m, count(*) AS n \
-         FROM ({base}) s WHERE k IS NOT NULL AND d = 0 AND TRY_CAST(a AS DOUBLE) BETWEEN 1 AND 5 GROUP BY k, role"
-    );
-    let text_sql = format!(
-        "SELECT k, a FROM ({base}) s WHERE k IS NOT NULL AND d = 0 AND a IS NOT NULL \
-         AND TRY_CAST(a AS DOUBLE) IS NULL AND a NOT IN ('yes', 'no') ORDER BY timestamp DESC LIMIT 200"
-    );
-    let (counts, roles, texts) = futures::join!(
-        q.sql(project, &counts_sql),
-        q.sql(project, &roles_sql),
-        q.sql(project, &text_sql)
-    );
-    let (counts, roles, texts) = (counts?.rows, roles?.rows, texts?.rows);
-    let mut out: Vec<SurveyResults> = Vec::new();
-    for r in &counts {
-        let Some(k) = text(r, "k") else { continue };
-        let idx = match out.iter().position(|x| x.key == k) {
-            Some(i) => i,
-            None => {
-                out.push(SurveyResults {
-                    key: k.clone(),
-                    ..Default::default()
-                });
-                out.len() - 1
-            }
-        };
-        let n = int(r, "n");
-        if int(r, "d") == 1 {
-            out[idx].dismissed += n;
-        } else if let Some(a) = text(r, "a") {
-            out[idx].answers.push((unescaped(a), n));
-        }
-    }
-    for s in &mut out {
-        let rated: Vec<(f64, i64)> = s
-            .answers
-            .iter()
-            .filter_map(|(a, n)| {
-                a.parse::<f64>()
-                    .ok()
-                    .filter(|v| (1.0..=5.0).contains(v))
-                    .map(|v| (v, *n))
-            })
-            .collect();
-        let total: i64 = rated.iter().map(|x| x.1).sum();
-        if total > 0 {
-            s.mean = Some(rated.iter().map(|(v, n)| v * *n as f64).sum::<f64>() / total as f64);
-        }
-        s.by_role = roles
-            .iter()
-            .filter(|r| text(r, "k").as_deref() == Some(s.key.as_str()))
-            .map(|r| {
-                (
-                    text(r, "role").unwrap_or_default(),
-                    float(r, "m"),
-                    int(r, "n"),
-                )
-            })
-            .collect();
-        s.latest_text = texts
-            .iter()
-            .filter(|r| text(r, "k").as_deref() == Some(s.key.as_str()))
-            .filter_map(|r| text(r, "a"))
-            .take(10)
-            .map(unescaped)
-            .collect();
-    }
-    Ok(out)
 }
