@@ -268,15 +268,6 @@ pub(crate) fn status(rating: &str) -> Markup {
     html! { span class={ "status " (cls) } { (self::icon(glyph)) (text) } }
 }
 
-/// A horizontal meter filled to `frac` (0..1). Drawn as SVG so the length
-/// is an attribute, not an inline style: the dashboard CSP forbids those.
-pub(crate) fn meter(frac: f64) -> Markup {
-    let w = format!("{:.1}%", (frac.clamp(0.0, 1.0) * 100.0).max(1.5));
-    html! {
-        svg.fill aria-hidden="true" focusable="false" { rect width=(w) height="6" rx="3" {} }
-    }
-}
-
 /// Empty state: no events yet. Shows exactly what the agent (or a human) must add.
 pub(crate) fn empty(p: &ProjectInfo<'_>, host: &str) -> Markup {
     let tag = format!(
