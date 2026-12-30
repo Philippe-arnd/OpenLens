@@ -253,21 +253,23 @@ fn a_board_rests_in_proportion_to_its_compute_time() {
     use std::time::Duration;
     let light = Duration::from_millis(100);
     assert!(super::rest_of(light).is_zero());
-    assert_eq!(super::served_for(light), super::STALE);
+    assert_eq!(super::served_for(light, true), super::STALE);
     // One that a reader would wait for is served until the next one is there,
     // though it does not rest (D-483): data lands, then a page is opened.
     let noticed = Duration::from_secs(1);
     assert!(super::rest_of(noticed).is_zero());
-    assert!(super::served_for(noticed) > super::STALE * 2 + noticed);
+    assert!(super::served_for(noticed, true) > super::STALE * 2 + noticed);
+    // But not one that lacks a block.
+    assert_eq!(super::served_for(noticed, false), super::STALE);
     let mut last = Duration::ZERO;
     for took in [3, 15, 30].map(Duration::from_secs) {
         let rest = super::rest_of(took);
         assert!(rest >= took * 4 && rest > last, "{took:?}: {rest:?}");
-        assert!(super::served_for(took) > rest + took, "{took:?}");
+        assert!(super::served_for(took, true) > rest + took, "{took:?}");
         last = rest;
     }
     let endless = Duration::from_secs(86_400);
-    assert!(super::served_for(endless) <= super::MAX_AGE);
+    assert!(super::served_for(endless, true) <= super::MAX_AGE);
 }
 
 /// D-316: one computation that the work beside it slowed down does not have

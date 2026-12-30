@@ -115,9 +115,14 @@ pub(super) fn rest_of(cost: Duration) -> Duration {
 /// it rests, and as long again, for the computation that follows. One that a
 /// reader would see computing ([`NOTICED`]) is served for as long as its
 /// numbers are live: it does not rest, but new data lands a little less often
-/// than every [`STALE`], and a page opened then waited for it (D-483).
-pub(super) fn served_for(took: Duration) -> Duration {
-    let least = if took < NOTICED { STALE } else { LIVE };
+/// than every [`STALE`], and a page opened then waited for it (D-483). Not
+/// when it lacks a block: a page has it read again as soon as before.
+pub(super) fn served_for(took: Duration, whole: bool) -> Duration {
+    let least = if whole && took >= NOTICED {
+        LIVE
+    } else {
+        STALE
+    };
     rest_of(took).saturating_mul(2).clamp(least, MAX_AGE)
 }
 
@@ -459,5 +464,5 @@ pub(super) fn fresh(e: &Entry, generation: u64) -> bool {
 }
 
 pub(super) fn servable(e: &Entry, generation: u64) -> bool {
-    fresh(e, generation) || e.at.elapsed() < served_for(e.took)
+    fresh(e, generation) || e.at.elapsed() < served_for(e.took, e.board.unread.is_empty())
 }
