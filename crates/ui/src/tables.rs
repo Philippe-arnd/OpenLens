@@ -144,8 +144,8 @@ fn label_cells(body: &str, cols: &[Col<'_>]) -> Markup {
     PreEscaped(out)
 }
 
-/// The pill classes of an event family: the five families the design
-/// colours, and a neutral pill for every other one.
+/// The pill classes of an event family: a colour for each family the page
+/// filters on, and a neutral pill for the events of no family.
 pub(crate) fn ev_class(fam: &str) -> &'static str {
     match fam {
         "page" => "ev ev-view",
@@ -153,6 +153,10 @@ pub(crate) fn ev_class(fam: &str) -> &'static str {
         "error" => "ev ev-error",
         "vital" => "ev ev-vital",
         "identify" => "ev ev-identify",
+        "custom" => "ev ev-custom",
+        "form" => "ev ev-form",
+        "survey" => "ev ev-survey",
+        "feature" => "ev ev-feature",
         _ => "ev ev-other",
     }
 }
@@ -515,7 +519,9 @@ mod tests {
 
     #[test]
     fn every_event_family_maps_to_a_pill_class() {
-        let coloured = ["page", "click", "error", "vital", "identify"];
+        let coloured = [
+            "page", "click", "error", "vital", "identify", "custom", "form", "survey", "feature",
+        ];
         let mut seen = std::collections::BTreeSet::new();
         for (fam, _, names) in openlens_engine::FAMILIES {
             let class = ev_class(fam);
@@ -527,7 +533,7 @@ mod tests {
         }
         // The coloured families each have their own pill; the rest share the neutral one.
         assert_eq!(seen.len(), coloured.len() + 1);
-        assert_eq!(ev_class("not-a-family"), ev_class("custom"));
+        assert_eq!(ev_class("not-a-family"), ev_class("other"));
         assert!(
             ev_pill("order_paid")
                 .into_string()

@@ -75,6 +75,8 @@ fn the_period_menu_offers_two_lengths_a_release_and_two_dates() {
     ] {
         assert!(menu.contains(&link), "{link}: {menu}");
     }
+    // Whole days end yesterday: today is a choice of its own.
+    assert!(menu.contains(r#"">Today</a>"#), "{menu}");
     assert!(menu.contains(r#"name="from""#) && menu.contains(r#"name="to""#));
     assert!(button(&html, "period").contains("Last 28 days"), "{html}");
 }

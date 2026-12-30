@@ -322,7 +322,7 @@ fn the_phone_sheet_sets_every_filter_at_once_and_counts_the_changed_ones() {
     assert!(html.contains(r#"popovertarget="ctx-sheet""#), "{html}");
     assert!(html.contains(r#"id="ctx-sheet" popover"#), "{html}");
     assert!(
-        html.contains(r#"class="env-badge""#) && html.contains("</span>staging</span>"),
+        html.contains(r#"class="env-badge""#) && html.contains("<span>staging</span>"),
         "{html}"
     );
     // Four filters differ from the defaults: env, role, release, team.

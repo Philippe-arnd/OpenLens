@@ -138,7 +138,7 @@ pub fn pages(p: &ProjectInfo<'_>, b: &Board, f: &Filters, v: &PagesView<'_>) -> 
                 about: Some(html! { "The pages people open, with how far they read and where they click for nothing." }),
                 line: html! {
                     @if total > 0 { (shown_of(v.list.len(), total, if total == 1 { "page" } else { "pages" }, "")) ", " }
-                    (days_line(|f| href(p.id, f, v, v.sort, None), f, &v.days))
+                    (days_line(&v.days))
                 },
                 actions: html! {},
             }))

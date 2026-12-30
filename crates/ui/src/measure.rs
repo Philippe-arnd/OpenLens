@@ -10,7 +10,7 @@
 use maud::{Markup, html};
 use openlens_engine::goals::Standing;
 
-use crate::draw::{Tone, n1, percent, ratio};
+use crate::draw::{Tone, n1, percent, ratio, smooth};
 use crate::icon;
 
 /// What a tile says in the place of its number.
@@ -130,17 +130,10 @@ fn runs(points: &[Option<f64>]) -> Vec<Vec<(usize, f64)>> {
     out
 }
 
-/// The points of a line, one unit of width per day. A day alone is written
-/// twice: a line without a length draws the round end of its stroke, a dot.
+/// The path of a line, one unit of width per day.
 fn line(run: &[(usize, f64)], y: impl Fn(f64) -> f64) -> String {
-    let mut at: Vec<String> = run
-        .iter()
-        .map(|(i, v)| format!("{},{}", n1(*i as f64 + 0.5), n1(y(*v))))
-        .collect();
-    if at.len() == 1 {
-        at.extend(at.clone());
-    }
-    at.join(" ")
+    let at: Vec<(f64, f64)> = run.iter().map(|(i, v)| (*i as f64 + 0.5, y(*v))).collect();
+    smooth(&at)
 }
 
 /// The lowest and the highest of the values.
@@ -161,7 +154,7 @@ pub fn small_curve(days: &[Option<f64>]) -> Markup {
     };
     html! {
         svg.mcurve width="100%" height="34" viewBox={ "0 0 " (days.len().max(1)) " 34" } preserveAspectRatio="none" aria-hidden="true" focusable="false" {
-            @for r in runs(days) { polyline points=(line(&r, y)) {} }
+            @for r in runs(days) { path d=(line(&r, y)) {} }
         }
     }
 }
@@ -381,9 +374,9 @@ fn chart(c: &Chart<'_>, line_name: &str) -> Markup {
                     }
                     @for g in groups(c) { (release_lines(&g, x)) }
                     svg width="100%" height=(HEIGHT) viewBox={ "0 0 " (n) " " (HEIGHT) } preserveAspectRatio="none" overflow="visible" {
-                        @for r in now.iter().filter(|r| r.len() > 1) { polygon.area points=(area(r, y, y(0.0))) {} }
-                        @for r in &prev { polyline.prev points=(line(r, y)) {} }
-                        @for r in &now { polyline.now points=(line(r, y)) {} }
+                        @for r in now.iter().filter(|r| r.len() > 1) { path.area d=(area(r, y, y(0.0))) {} }
+                        @for r in &prev { path.prev d=(line(r, y)) {} }
+                        @for r in &now { path.now d=(line(r, y)) {} }
                     }
                     @if let Some((i, v)) = last { circle.now cx=(percent(x(i))) cy=(n1(y(v))) r="4.5" {} }
                     @if let Some((g, at)) = c.goal.and_then(|g| Some((g, y(drawn(Some(g.target))?)))) {
@@ -405,15 +398,13 @@ fn chart(c: &Chart<'_>, line_name: &str) -> Markup {
 
 /// The outline of the area under a run.
 fn area(run: &[(usize, f64)], y: impl Fn(f64) -> f64, floor: f64) -> String {
-    let edge = |p: Option<&(usize, f64)>| {
-        let i = p.map_or(0, |p| p.0);
-        format!("{},{}", n1(i as f64 + 0.5), n1(floor))
-    };
+    let x = |p: Option<&(usize, f64)>| n1(p.map_or(0, |p| p.0) as f64 + 0.5);
+    let floor = n1(floor);
     format!(
-        "{} {} {}",
-        edge(run.first()),
+        "{}L{},{floor}L{},{floor}Z",
         line(run, y),
-        edge(run.last())
+        x(run.last()),
+        x(run.first())
     )
 }
 
