@@ -445,18 +445,6 @@ impl Span {
     }
 }
 
-/// An SQL interval of `secs` seconds, in days when it is whole days (the
-/// fixed windows' clause is unchanged).
-/// The instant `secs` seconds before `now`, as a SQL timestamp literal
-/// (UTC, to the microsecond).
-fn before(now: chrono::DateTime<Utc>, secs: i64) -> String {
-    let t = now - Duration::seconds(secs);
-    format!(
-        "CAST('{}' AS TIMESTAMP)",
-        t.format("%Y-%m-%dT%H:%M:%S%.6fZ")
-    )
-}
-
 /// Headline user numbers.
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct Users {
@@ -584,6 +572,9 @@ pub struct FeatureUse {
     /// The share of its users who reached its success event, made the same
     /// way; none without a user or a success event.
     pub success_rate: Option<f64>,
+    /// What `success_rate` is out of (with anonymous users, user-days).
+    #[serde(skip)]
+    pub success_of: i64,
     /// Declared in the feature map.
     pub declared: bool,
 }
@@ -712,6 +703,9 @@ pub struct Board {
     /// the card next to the usage chart.
     #[serde(skip)]
     pub in_flight: commands::in_flight::InFlight,
+    /// Set at each serving (D-376): its measures with a goal, against it.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub goal_standings: Vec<goals::GoalStanding>,
     /// Set at each serving (#1148): the open findings and last analysis.
     pub analysed: analysed::Analysed,
     /// Set by the server (#718): feedbacks of the last 7 days per feature.
@@ -832,6 +826,7 @@ fn unescaped(s: String) -> String {
 }
 
 use vitals::rating;
+use weeks::before;
 
 /// The event source: the raw `events` table, or, with a feature map, a
 /// projection where `role` is the canonical role and `feature` includes

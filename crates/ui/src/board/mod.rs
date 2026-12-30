@@ -43,7 +43,7 @@ pub(crate) use tiles::{Kpi, delta, delta_mark, kpi_tile, relative};
 /// panel, sent while a cold board is computed. `wait`: the seconds the
 /// board took to compute last time, when known (D-073). The content
 /// follows the panel in the same `<main>`, and the panel hides itself then
-/// (`.board-waiting:not(:last-child)` in `app.css`; no script).
+/// (`.board-waiting:not(:last-child)` in the stylesheet; no script).
 pub fn board_shell(p: &ProjectInfo<'_>, wait: Option<u64>, f: &Filters) -> Markup {
     let bar = crate::waiting::ShellFilters {
         filters: f,

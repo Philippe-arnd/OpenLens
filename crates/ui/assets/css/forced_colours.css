@@ -1,0 +1,7 @@
+/* Forced colours (#685): mark the current item by a border, not a tint. */
+@media (forced-colors: active) {
+  .side-nav a[aria-current="page"], .me-menu a[aria-current="page"] { border: 2px solid Highlight; font-weight: 700; }
+  .section-tabs a[aria-current="page"] { border-bottom: 3px solid Highlight; text-decoration: underline; }
+  .kpi-info:focus-visible { outline: 2px solid Highlight; }
+  .kpi-def[popover] { border: 1px solid CanvasText; }
+}
