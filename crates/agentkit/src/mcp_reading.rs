@@ -318,6 +318,14 @@ pub(crate) const NOTES: &[(&str, &[&str])] = &[
         ],
     ),
     (
+        "people",
+        &[
+            "The period is `period_days` whole UTC days, `from` to `to` (yesterday). `days` are the days of it on which the person used the app; somebody who `left` has none, and `last_day` can be today. `account` is null with `small_account` true when it has fewer than 3 known users: a search does not find it either, so finding nobody does not say that the account is unknown.",
+            "`totals` counts the people of the whole app with these filters, not those that `q` finds. `uncounted_days` are in no number.",
+            WHO,
+        ],
+    ),
+    (
         "request_approval",
         &[
             "Nothing runs until a person approves. Your user sees a sentence OpenLens writes from the command, and your `why` below it as quoted text. Tell them to approve it at `approve_at` (the project's Setup progress page, where an instance admin approves it). At most 20 wait per project; a new request for the same command and target replaces the older one; a request is gone after 7 days.",

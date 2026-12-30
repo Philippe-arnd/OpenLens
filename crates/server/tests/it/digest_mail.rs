@@ -12,8 +12,8 @@ use super::*;
 /// What the mail server does: whether it takes emails, how many it refused
 /// and how many it took.
 #[derive(Default)]
-struct Mailbox {
-    up: AtomicBool,
+pub(crate) struct Mailbox {
+    pub(crate) up: AtomicBool,
     refused: AtomicUsize,
     taken: AtomicUsize,
 }
@@ -34,9 +34,11 @@ fn talk(c: TcpStream, m: &Mailbox) -> std::io::Result<()> {
     out.write_all(b"220 test\r\n")?;
     while let Some(line) = lines.next() {
         let line = line?.to_ascii_uppercase();
+        // A refusal names the address, as real servers do.
+        let refusal = format!("451 {line} try later\r\n");
         let answer: &[u8] = if line.starts_with("MAIL") && !m.up.load(Ordering::SeqCst) {
             m.refused.fetch_add(1, Ordering::SeqCst);
-            b"451 try later\r\n"
+            refusal.as_bytes()
         } else if line.starts_with("DATA") {
             out.write_all(b"354 go on\r\n")?;
             for text in lines.by_ref() {
@@ -58,7 +60,7 @@ fn talk(c: TcpStream, m: &Mailbox) -> std::io::Result<()> {
 }
 
 /// A mail server on this machine, and its address.
-fn mail_server() -> (Arc<Mailbox>, String) {
+pub(crate) fn mail_server() -> (Arc<Mailbox>, String) {
     let mailbox = Arc::new(Mailbox::default());
     let server = TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("smtp://{}", server.local_addr().unwrap());
