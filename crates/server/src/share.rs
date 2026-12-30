@@ -275,8 +275,7 @@ pub(crate) async fn view(
                     &state.meta,
                     &p.id,
                 ));
-                b.in_flight =
-                    openlens_engine::commands::in_flight::in_flight(&state.meta, &p.id, &b);
+                b.in_flight = openlens_engine::commands::in_flight::in_flight(&state.meta, &p.id);
                 // The cached board carries the week's feedback (#718, #791);
                 // a shared board never linked to it.
                 b.feedback_week.clear();

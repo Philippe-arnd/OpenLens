@@ -44,7 +44,7 @@ pub(crate) async fn audience(
             cmd::GetAudience::run(&state, &caller, filtered(&p, &f)),
             // Account health, shown when the app sends `account` (#719).
             crate::accounts::of_project(&state, &p.id, &f.environment, sort.as_deref()),
-            crate::boards::from_home(&state, &p.id, &f, map.as_ref().map(|(m, v)| (m, *v)))
+            crate::boards::aside_from_home(&state, &p.id, &f, map.as_ref().map(|(m, v)| (m, *v)))
         );
         let info = openlens_ui::ProjectInfo {
             id: &p.id,

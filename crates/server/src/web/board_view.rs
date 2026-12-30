@@ -175,7 +175,7 @@ pub(crate) fn render_board(
     // admins the setup steps; read from the metadata, no query.
     if let Ok(b) = board.as_mut() {
         // Whether a goal is set (#1316): stored rows only, no query.
-        b.in_flight = openlens_engine::commands::in_flight::in_flight(&state.meta, &p.id, b);
+        b.in_flight = openlens_engine::commands::in_flight::in_flight(&state.meta, &p.id);
         if admin {
             b.setup = Some(crate::settings::setup_count(state, &p.id));
         }

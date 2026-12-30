@@ -753,7 +753,7 @@ pub(super) async fn surfaces(host: &Mixed) -> Surfaces {
             ("board, weekly", b.users.wau),
             ("board, role", member(&b.roles)),
             ("board, release", b.detail.releases[0].users),
-            ("board, flag", b.flag_cohorts[0].with.users),
+            ("board, flag", b.aside.flag_cohorts[0].with.users),
             ("filter bar, role", member(&bar.roles)),
             ("who uses what", member(&matrix.roles)),
             ("digest", digest.users.now),

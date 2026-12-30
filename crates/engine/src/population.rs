@@ -273,7 +273,7 @@ const A_DAY: &str = "Some users are measured anonymously, with a new id every da
 
 impl Board {
     /// What a share link leaves out when [`Population::few`]. The page then
-    /// shows neither the churn rate nor the signup rates of the channels.
+    /// shows no churn rate.
     pub(crate) fn share_people(&mut self) {
         let Some(p) = self.population.as_mut().filter(|p| p.few()) else {
             return;
@@ -281,16 +281,7 @@ impl Board {
         p.left_out();
         self.users.known = 0;
         self.roles.clear();
-        self.plans = None;
-        self.accounts = None;
         self.churn = None;
-        self.lifecycle = None;
-        self.frictions = None;
-        self.mood = None;
-        for row in self.visitors.iter_mut().flat_map(|v| &mut v.channels) {
-            row.signed_up = 0;
-            row.signup_rate = None;
-        }
         self.goal_standings.retain(|g| !goals::of_people(&g.label));
         let d = &mut self.in_flight;
         let all = d.goals.len();

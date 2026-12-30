@@ -184,35 +184,3 @@ async fn health<H: Host>(host: &H, project: &str, f: &crate::Filters) -> Result<
         none,
     })
 }
-
-/// The *Active accounts* tile of the board (#1060, D-216) in
-/// `environment`: `accounts.list`'s counts and its largest falls, read
-/// with the board in its background job, without what the tile does not
-/// show (the mood, the invitations and the seats). `Ok(None)` when no
-/// account has enough users to be listed (the tile is left out); an error
-/// when the accounts cannot be read, which is not the same.
-///
-/// # Errors
-/// When the project or its accounts cannot be read.
-pub async fn tile<H: Host>(
-    host: &H,
-    project: &str,
-    environment: &str,
-) -> Result<Option<crate::board_focus::AccountsTile>, Error> {
-    let p = host.project(project).await.ok_or(Error::NotFound)?;
-    let f = filters(Some(environment));
-    let mut h = health(host, &p.id, &f).await?;
-    let (listed, active) = (h.list.len(), h.list.iter().filter(|a| a.active > 0).count());
-    // The whole list: the tile takes the first ones that fell, and an
-    // account that did not can come before them (D-240).
-    accounts::sort(&mut h.list, Sort::Change);
-    let a = Accounts {
-        accounts: h.list,
-        listed,
-        active,
-        truncated: h.truncated,
-        unread: h.unread,
-        ..Accounts::default()
-    };
-    Ok(crate::board_focus::AccountsTile::of(&a))
-}

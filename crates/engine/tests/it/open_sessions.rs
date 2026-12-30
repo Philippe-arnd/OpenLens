@@ -52,7 +52,7 @@ fn events() -> Vec<Event> {
 fn values(b: &FullBoard) -> Vec<(&'static str, i64, i64)> {
     let of = |name, v: TaskValue| (name, v.started, v.completed);
     let days = &b.curves.as_ref().unwrap().series;
-    let agents = b.agent_visitors.as_ref().unwrap();
+    let agents = b.aside.agent_visitors.as_ref().unwrap();
     vec![
         of("board", b.sessions.value),
         (
@@ -61,7 +61,7 @@ fn values(b: &FullBoard) -> Vec<(&'static str, i64, i64)> {
             days.iter().map(|d| d.value.completed).sum(),
         ),
         of("release", b.detail.releases[0].value),
-        of("flag", b.flag_cohorts[0].with.value),
+        of("flag", b.aside.flag_cohorts[0].with.value),
         of("agents", agents.value),
     ]
 }
@@ -70,12 +70,12 @@ fn values(b: &FullBoard) -> Vec<(&'static str, i64, i64)> {
 fn all_sessions(b: &FullBoard) {
     assert_eq!(b.sessions.count, 7);
     assert_eq!(b.detail.releases[0].sessions, 7);
-    assert_eq!(b.flag_cohorts[0].with.sessions, 7);
-    assert_eq!(b.agent_visitors.as_ref().unwrap().sessions, 7);
+    assert_eq!(b.aside.flag_cohorts[0].with.sessions, 7);
+    assert_eq!(b.aside.agent_visitors.as_ref().unwrap().sessions, 7);
     for rate in [
         b.sessions.error_rate,
         b.detail.releases[0].error_rate,
-        b.flag_cohorts[0].with.error_rate,
+        b.aside.flag_cohorts[0].with.error_rate,
     ] {
         assert!((rate - 1.0 / 7.0).abs() < 1e-9, "{rate}");
     }

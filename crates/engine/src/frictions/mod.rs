@@ -15,8 +15,7 @@
 //! recent first; at most [`MAX_LIMIT`] groups, [`MAX_GROUPS`] unless asked.
 //! The caller sets the limits and the order ([`Pick`], #1149, D-218); each
 //! group gives its share now and in the window before, the difference, its
-//! 95% interval and its p-value. The board shows the [`CARDS`] that
-//! touched the most sessions. A moment without a page of its own is on the
+//! 95% interval and its p-value. A moment without a page of its own is on the
 //! last page seen before it; one before the session's first page view is
 //! in a group without a page, labelled [`BEFORE_FIRST_PAGE`].
 
@@ -55,8 +54,6 @@ pub const EXAMPLES: usize = 3;
 /// The most bytes of groups returned (as JSON), under the MCP result
 /// bound (50 KiB) with the rest of the answer.
 pub const MAX_BYTES: usize = 40 * 1024;
-/// The most friction groups the board shows.
-pub const CARDS: usize = 3;
 /// What a group without a page is: its moments came before the
 /// session's first page view (#1009).
 pub const BEFORE_FIRST_PAGE: &str = "before first page view";
@@ -816,18 +813,4 @@ pub fn word(k: Kind) -> &'static str {
         Kind::Help => "Help asked for",
         _ => "Frictions",
     }
-}
-
-/// The groups of an element on a page, one per (page, element), the most
-/// sessions first (#1148): whatever their size, their share says it.
-#[must_use]
-pub fn element_groups(groups: &[Group]) -> Vec<&Group> {
-    let mut ranked: Vec<&Group> = groups.iter().collect();
-    ranked.sort_by_key(|g| std::cmp::Reverse(g.sessions));
-    let mut seen: BTreeSet<(&str, &str)> = BTreeSet::new();
-    ranked.retain(|g| match (&g.page, &g.element) {
-        (Some(page), Some(element)) => seen.insert((page, element)),
-        _ => false,
-    });
-    ranked
 }
