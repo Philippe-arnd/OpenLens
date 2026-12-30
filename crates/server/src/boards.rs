@@ -448,6 +448,12 @@ async fn compute(
     if let openlens_engine::board_verdict::LatestRelease::Unavailable { reason } = &latest {
         tracing::warn!(project, %reason, "latest release not compared");
     }
+    if let Some(r) = latest.report()
+        && f.environment == openlens_engine::releases::PRODUCTION
+    {
+        let name = r.release.clone();
+        state.caches.latest_release.insert(project.to_owned(), name);
+    }
     board.latest_release = Some(latest);
     if let Some(fr) = &frictions
         && fr.underived > 0
