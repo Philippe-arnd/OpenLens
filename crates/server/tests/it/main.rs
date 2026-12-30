@@ -99,6 +99,7 @@ mod status_page;
 mod subtraction;
 mod survey_access;
 mod survey_texts;
+mod surveys_list;
 mod team;
 mod teams;
 mod themes_erasure;

@@ -136,20 +136,29 @@ fn people_who_can_only_look_get_no_form_on_flags_and_surveys() {
         target: None,
     };
     let sizes = std::collections::BTreeMap::new();
+    let listed = openlens_engine::commands::surveys::Listed {
+        survey: survey.clone(),
+        feature: None,
+    };
+    let list = |all: &[openlens_engine::commands::surveys::Listed], may_change: bool| {
+        let view = SurveysView {
+            surveys: all,
+            results: Ok(&[]),
+            days: &Days::default(),
+            texts: false,
+            map: None,
+            sizes: &sizes,
+            admin: false,
+            may_change,
+        };
+        surveys(&p(), &view).into_string()
+    };
     let pages = |may_change: bool| {
         [
             flags(&p(), &[flag("broad", 80)], may_change).into_string(),
             flags(&p(), &[], may_change).into_string(),
-            surveys(
-                &p(),
-                std::slice::from_ref(&survey),
-                Ok(&[]),
-                &sizes,
-                false,
-                may_change,
-            )
-            .into_string(),
-            surveys(&p(), &[], Ok(&[]), &sizes, false, may_change).into_string(),
+            list(std::slice::from_ref(&listed), may_change),
+            list(&[], may_change),
             survey_edit(&p(), Some(&survey), None, None, may_change).into_string(),
         ]
     };
@@ -158,7 +167,7 @@ fn people_who_can_only_look_get_no_form_on_flags_and_surveys() {
         "action=\"/p/d/flags",
         "action=\"/p/d/surveys",
         "New flag",
-        "New survey",
+        "New question",
         ">Edit<",
     ];
     for page in pages(false) {

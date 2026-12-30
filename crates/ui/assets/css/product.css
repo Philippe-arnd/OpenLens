@@ -14,10 +14,6 @@
   .table-card td.rollout form.inline { margin: 6px 0 0; }
   .table-card td.path { font-size: 12.5px; }
 
-  /* Surveys: the state and the answer type as tags over the results. */
-  .card.survey .section-head h2 { margin: 0; }
-  .card.survey .meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin: 8px 0; font-size: 13px; color: var(--muted); }
-
   /* Weekly digest: the board's parts, without links. */
   .digest .kpis .card.kpi { min-height: 112px; }
   .digest .card.pad h2 { display: flex; align-items: center; gap: 8px; margin: 0 0 10px; font-size: var(--step-2); }

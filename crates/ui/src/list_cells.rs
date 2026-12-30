@@ -35,6 +35,36 @@ pub(crate) fn bar_cell(name: &str, number: &str, share: f64, tone: Tone) -> Mark
     )
 }
 
+/// A line with its switch beside it: a line is itself a button, so nothing to
+/// press goes inside. The names above the lines take the same wrap.
+pub(crate) fn switched(line: Markup, switch: Markup) -> Markup {
+    html! { div.ll-switched { (line) div.ll-switch { (switch) } } }
+}
+
+/// A switch that one press sends, with or without a script: it posts `field`
+/// as `on` to turn on, and nothing of it to turn off. `kept` holds the other
+/// fields of the form.
+pub(crate) fn switch_button(
+    action: &str,
+    field: &str,
+    on: bool,
+    name: &str,
+    kept: Markup,
+) -> Markup {
+    html! {
+        form method="post" action=(action) {
+            (kept)
+            @if !on { input type="hidden" name=(field) value="on"; }
+            button.sw-btn type="submit" role="switch" aria-checked=(on) aria-label=(name) { (if on { "On" } else { "Off" }) }
+        }
+    }
+}
+
+/// The same state for who may not change it.
+pub(crate) fn on_off(on: bool) -> Markup {
+    html! { span.muted[!on] { (if on { "On" } else { "Off" }) } }
+}
+
 /// The days a list reads.
 #[derive(Debug, Clone, Default)]
 pub struct Days {
