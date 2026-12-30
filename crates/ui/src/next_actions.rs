@@ -267,6 +267,9 @@ mod tests {
                 finding: t.finding,
                 current: true,
                 proposed: None,
+                proposed_title: None,
+                work: None,
+                expected: None,
                 case: openlens_engine::commands::actions::Case {
                     recommendation: Some("<b>Ship</b> it".into()),
                     ..Default::default()

@@ -46,6 +46,7 @@ mod propose;
 mod route;
 mod seen;
 mod settled;
+mod terms;
 mod undo;
 pub use ask_more::{AskInput, AskMore, Asked};
 use decide::unkept;
@@ -54,6 +55,7 @@ pub use inbox::{Decision, INBOX, Inbox, inbox};
 pub use propose::{Case, MAX_OPTIONS, Offer, Propose, ProposeInput, Touches};
 pub use route::from_drift;
 pub(crate) use settled::Settled;
+pub use terms::Expected;
 pub use undo::{Last, Made, Undo, UndoInput};
 
 /// Actions a list gives at most.
@@ -173,6 +175,15 @@ pub struct Proposal {
     /// What the agent plans, in its words.
     #[serde(default)]
     pub note: String,
+    /// The question a person answers with yes (D-383).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    /// The amount of work, in the agent's words.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub work: Option<String>,
+    /// The value it expects of a measure, by a day.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected: Option<Expected>,
     /// The ticket, drafted then, not filed.
     pub draft: Draft,
     /// Made with a token that only reads: one that writes may replace it
@@ -249,6 +260,15 @@ pub struct Action {
     pub current: bool,
     /// The agent's proposal: day and note.
     pub proposed: Option<(String, String)>,
+    /// The title of the proposal: `title` is the one of the finding.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub proposed_title: Option<String>,
+    /// The amount of work the proposal gives.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub work: Option<String>,
+    /// The value the proposal expects of a measure, by a day.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub expected: Option<Expected>,
     /// The options, the advice and the reach of the proposal (#1091).
     #[serde(flatten)]
     pub case: Case,
@@ -414,6 +434,9 @@ fn action(
         mark: seen::mark(&finding, proposal),
         current,
         proposed: proposal.map(|p| (p.day.clone(), p.note.clone())),
+        proposed_title: proposal.and_then(|p| p.title.clone()),
+        work: proposal.and_then(|p| p.work.clone()),
+        expected: proposal.and_then(|p| p.expected.clone()),
         case: proposal.map(|p| p.case.clone()).unwrap_or_default(),
         asked: t
             .and_then(|t| t.asked.clone())

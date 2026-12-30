@@ -13,7 +13,8 @@ use axum::extract::{Form, Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Redirect, Response};
 use openlens_engine::commands::actions::{
-    self as cmd, ApproveInput, AskInput, DismissInput, NextInput, Offer, ProposeInput, UndoInput,
+    self as cmd, ApproveInput, AskInput, DismissInput, Expected, NextInput, Offer, ProposeInput,
+    UndoInput,
 };
 use openlens_engine::commands::learnings::predictions::Prediction;
 use openlens_engine::commands::{Caller, Command, Error, Host};
@@ -272,6 +273,12 @@ pub(crate) struct ProposeBody {
     #[serde(default)]
     note: Option<String>,
     #[serde(default)]
+    title: Option<String>,
+    #[serde(default)]
+    work: Option<String>,
+    #[serde(default)]
+    expected: Option<Expected>,
+    #[serde(default)]
     prediction: Option<Prediction>,
     #[serde(default)]
     options: Vec<Offer>,
@@ -304,6 +311,9 @@ pub(crate) async fn api_propose(
         project: id.clone(),
         id: action,
         note: body.note,
+        title: body.title,
+        work: body.work,
+        expected: body.expected,
         prediction: body.prediction,
         options: body.options,
         recommendation: body.recommendation,
