@@ -417,7 +417,7 @@ pub fn routes_page(
                 },
                 actions: html! {
                     @if !r.routes.is_empty() {
-                        (crate::components::more_menu("routes-more", "More actions", html! { a href={ "/p/" (p.id) "/map" } { "Declare key actions" } }))
+                        (crate::page_parts::more_menu("routes-more", "More actions", html! { a href={ "/p/" (p.id) "/map" } { "Declare key actions" } }))
                     }
                 },
             }))
