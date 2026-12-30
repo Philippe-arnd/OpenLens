@@ -291,6 +291,7 @@ impl Board {
             row.signed_up = 0;
             row.signup_rate = None;
         }
+        self.goal_standings.retain(|g| !goals::of_people(&g.label));
         let d = &mut self.in_flight;
         let all = d.goals.len();
         d.goals.retain(|g| !goals::of_people(&g.label));
