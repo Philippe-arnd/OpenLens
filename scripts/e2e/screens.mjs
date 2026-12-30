@@ -12,7 +12,7 @@ const axePath = createRequire(import.meta.url).resolve("axe-core/axe.min.js");
 
 const [server, token, out] = process.argv.slice(2);
 mkdirSync(out, { recursive: true });
-const pages = ["", "/events", "/pages", "/errors", "/replays", "/flags", "/surveys", "/digest", "/audience", "/flows", "/features", "/settings", "/breakdown?by=role", "/acquisition", "/churn", "/live", "/uptime", "/rules", "/rules?drafts=1", "/rules/edit", "/goals", "/revenue", "/forms", "/retention", "/actions", "/tickets", "/releases", "/handbook"];
+const pages = ["", "/events", "/pages", "/errors", "/replays", "/flags", "/surveys", "/digest", "/audience", "/flows", "/map", "/settings", "/breakdown?by=role", "/acquisition", "/churn", "/live", "/uptime", "/rules", "/rules?drafts=1", "/rules/edit", "/goals", "/revenue", "/forms", "/retention", "/actions", "/tickets", "/releases", "/handbook"];
 // Pages outside a project (the owner is an admin, so /users is allowed).
 const global = ["/projects", "/users", "/welcome", "/setup", "/setup/agent"];
 
@@ -161,9 +161,9 @@ for (const theme of ["light", "dark"]) {
 const se = await phone.newPage();
 await se.setViewportSize({ width: 375, height: 667 });
 await se.goto(`${server}/theme/light`);
-await se.goto(`${server}/p/default/features`);
+await se.goto(`${server}/p/default/map`);
 const featureHref = await se.evaluate(() => document.querySelector("main a[href*='/features/']")?.getAttribute("href") ?? "");
-const phonePages = ["/p/default", featureHref || "/p/default/features", "/p/default/settings", "/setup"];
+const phonePages = ["/p/default", featureHref || "/p/default/map", "/p/default/settings", "/setup"];
 for (const p of phonePages) {
   await se.goto(`${server}${p}`);
   const head = await se.evaluate(() => {

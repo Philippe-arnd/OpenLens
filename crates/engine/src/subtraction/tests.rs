@@ -125,6 +125,7 @@ fn the_review_sets_cost_against_value_and_concludes_nothing() {
         &releases(),
         &value(),
         "production",
+        EFFORT_DAYS,
     );
     // The fewest users first, then the most changed files.
     assert_eq!(
@@ -189,6 +190,7 @@ fn a_finding_on_a_feature_comes_first_with_its_words() {
         &releases(),
         &v,
         "production",
+        EFFORT_DAYS,
     );
     assert_eq!(keys(&s)[..3], ["reports", "editor", "export"]);
     let reports = &s.features[0];
@@ -203,6 +205,7 @@ fn a_finding_on_a_feature_comes_first_with_its_words() {
         &releases(),
         &v,
         "production",
+        EFFORT_DAYS,
     );
     assert!(s.note.as_deref().unwrap().contains("could not be read"));
 }
@@ -217,7 +220,14 @@ fn revenue_that_could_not_be_read_is_not_a_feature_that_earns_nothing() {
             .unwrap();
     let with = |revenue| {
         let v = Value { revenue, ..value() };
-        review(&m, &health(Audience::Normal), &releases(), &v, "production")
+        review(
+            &m,
+            &health(Audience::Normal),
+            &releases(),
+            &v,
+            "production",
+            EFFORT_DAYS,
+        )
     };
     let said = |s: &Subtraction| {
         let of = one(s, "share").evidence();
@@ -238,7 +248,7 @@ fn effort_is_unknown_without_a_link_a_release_or_a_match() {
     let h = health(Audience::Normal);
     let mut r = releases();
     r.linked = false;
-    let s = review(&m, &h, &r, &value(), "production");
+    let s = review(&m, &h, &r, &value(), "production", EFFORT_DAYS);
     assert!(
         s.effort_unknown
             .as_deref()
@@ -251,7 +261,7 @@ fn effort_is_unknown_without_a_link_a_release_or_a_match() {
         linked: true,
         ..Releases::default()
     };
-    let s = review(&m, &h, &none, &value(), "staging");
+    let s = review(&m, &h, &none, &value(), "staging", EFFORT_DAYS);
     assert!(
         s.effort_unknown
             .as_deref()
@@ -266,7 +276,7 @@ fn effort_is_unknown_without_a_link_a_release_or_a_match() {
         unmatched: Some("no feature map was saved when they came out".into()),
         unread: false,
     };
-    let s = review(&m, &h, &unmatched, &value(), "production");
+    let s = review(&m, &h, &unmatched, &value(), "production", EFFORT_DAYS);
     assert!(
         s.effort_unknown
             .as_deref()
@@ -287,6 +297,7 @@ fn a_solo_audience_is_not_compared_and_a_feature_gives_its_age() {
         &releases(),
         &v,
         "production",
+        EFFORT_DAYS,
     );
     assert!(s.note.as_deref().unwrap().starts_with("A solo audience"));
     assert!(

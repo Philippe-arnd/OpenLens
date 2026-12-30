@@ -126,7 +126,7 @@ async fn searches_that_found_nothing_are_counted_and_only_admins_read_them() {
         serde_json::json!({"email": email, "role": "viewer", "projects": ["default"]}),
     )
     .await;
-    for uri in ["/p/default/pages", "/p/default/features/orders"] {
+    for uri in ["/p/default/pages", "/p/default/features/orders?tab=use"] {
         let page = body_text(get(&h, uri, Some(&owner), false).await).await;
         assert!(page.contains("Searches with no result"), "{uri}");
         assert!(page.to_lowercase().contains(said), "{uri}");
@@ -153,7 +153,7 @@ async fn an_app_that_sends_no_search_sees_nothing_new() {
     assert_eq!(all["searches"], 0, "{all}");
     assert_eq!(all["places"], serde_json::json!([]), "{all}");
     let owner = login_cookie(&h).await;
-    for uri in ["/p/default/pages", "/p/default/features/orders"] {
+    for uri in ["/p/default/pages", "/p/default/features/orders?tab=use"] {
         let page = body_text(get(&h, uri, Some(&owner), false).await).await;
         assert!(!page.contains("Searches with no result"), "{uri}");
     }

@@ -91,7 +91,7 @@ fn the_shed_blocks_are_gone_and_each_page_that_holds_one_is_a_click_away() {
         "/p/p1/retention?",
         "/p/p1/flags",
         "/p/p1/settings",
-        "/p/p1/features?",
+        "/p/p1/map?",
         "/p/p1/revenue?",
         "/p/p1/breakdown?by=role",
     ] {

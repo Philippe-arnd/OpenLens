@@ -80,8 +80,8 @@ pub(crate) fn pop_form(html: &str, label: &str) -> String {
     let at = format!(r#"aria-label="{label}""#);
     html.split("<form ")
         .skip(1)
+        .filter_map(|s| s.split("</form>").next())
         .find(|s| s.contains(&at))
-        .and_then(|s| s.split("</form>").next())
         .unwrap_or_default()
         .to_owned()
 }

@@ -19,7 +19,7 @@ async fn a_section_name_opens_its_page_whatever_its_case() {
     assert_eq!(r.status(), StatusCode::SEE_OTHER);
     assert_eq!(location(&r), "/p/default/errors");
     let r = get(&h, "/p/default/go?q=feature+map", Some(&cookie), false).await;
-    assert_eq!(location(&r), "/p/default/features");
+    assert_eq!(location(&r), "/p/default/map");
 }
 
 #[tokio::test]

@@ -5,7 +5,7 @@ Plain words first. Generic category terms (funnel, retention, heatmap, feature f
 | Name | What it is |
 | --- | --- |
 | Focus board | Home screen: the measures, then the findings recorded by the owner or their agent, by the priority they gave (#1148, D-212) |
-| Feature map | `openlens.features.yaml`, the declared features and roles of an app |
+| Feature map | `openlens.features.yaml`, the declared features and roles of an app. Its page is Product › Feature map, `/p/{id}/map` (D-396) |
 | Value moment | The early behaviour of those who stay: the `retention` comparisons of `insights`, for one use of a feature or several |
 | Retention comparisons | Kind `retention` of `insights`: who stayed among those who used a feature in their first week, against the others. Called *stick drivers* before 0.19 |
 | Visitors | The board's block for anonymous traffic, shown only when there is some: entry pages and channels with bounce and signup rate |
@@ -94,6 +94,7 @@ Plain words first. Generic category terms (funnel, retention, heatmap, feature f
 | Since your visit | The Focus board's line above *Production right now* (#1060, D-168): what changed since the viewer's previous visit of the board (findings written or revised, releases and whether a finding says the newest is worse, goals reached), per dashboard user, project and environment; dismissable |
 | Active accounts | The Focus board's tile under *Is the product getting better?* when the app sends accounts (#1060, D-216): of the accounts with 3 users or more, those with an active user in the last 30 days, and the two largest falls of active users; smaller accounts never named; in place of the churn rate |
 | Quiet users | On the Churn page and in `churn`: the users who have not churned, filtered by the reader's own limits (days without activity, active days lost); the export and the win-back flag use the same list (#1147, D-217) |
+| Feature trend | `features.trend`, `feature_trend` in MCP, `openlens-cli feature-trend` (#1362): one feature day by day over a period and as many days before, its users, their share, who finishes (people, not sessions) and its sessions with an error, each against its goal |
 | Feature health | On a feature's page and in `feature_health`, `features.health`: its numbers, each with its sample: adoption, the errors on its pages, where people struggle on it, the speed of its pages (with where a slow one's time goes), its feedback and how people feel; its targets met, missed or not checked where the map sets them (#1078, D-173). No verdict in words (#1147, D-215) |
 | Sister hosts | The project's other hosts in the same environment (a landing page and its app, from the host rules), between which a link carries the anonymous visitor |
 | App maintainer | The team role between viewer and admin (#844, D-134): wires their projects (app address, host rules, feature map, releases, flags, surveys) with their own write token, which may also create a project for them |

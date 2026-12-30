@@ -14,6 +14,7 @@ mod copies;
 mod deploys;
 mod product_memory;
 mod self_usage;
+mod share_notes;
 mod standing_orders;
 mod tokens;
 mod uptime_history;
