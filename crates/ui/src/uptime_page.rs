@@ -221,7 +221,7 @@ fn answer_time(p: &ProjectInfo<'_>, v: &UptimeView<'_>) -> Markup {
             section.card aria-labelledby="answer-h" {
                 h2 #answer-h { "Answer time" }
                 @if let Some(mid) = v.ms.0 {
-                    p { strong.up-n { (mid) " ms" } " is the middle answer of the last 24 hours."
+                    p { strong { (mid) " ms" } " is the middle answer of the last 24 hours."
                         @if let Some(most) = v.ms.1 { " 95% of the answers come under " strong { (most) " ms" } "." } }
                 }
                 (views::response_times(r, &v.tz, &|k| v.address(p.id, Some(k), v.before, v.more.is_some())))

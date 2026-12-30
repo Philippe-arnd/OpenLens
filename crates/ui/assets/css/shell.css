@@ -8,7 +8,7 @@
     font-size: 12.5px; font-weight: 600; line-height: 1; color: var(--accent); background: color-mix(in oklab, var(--accent) var(--tint), transparent); }
   .side-nav a { display: flex; align-items: center; gap: 11px; width: 100%; box-sizing: border-box; min-height: 36px; padding: 0 10px; border: 0; border-radius: var(--r-s);
     background: none; color: var(--ink-2); font: inherit; font-size: var(--step-0); font-weight: 450; text-align: left; cursor: pointer; }
-  .side-nav a[aria-current="page"] { color: var(--ink); background: var(--surface); box-shadow: 0 0 0 1px var(--line), var(--shadow); font-weight: 550; }
+  .side-nav a[aria-current="page"] { color: var(--ink); background: var(--surface); box-shadow: 0 0 0 1px var(--line), var(--shadow); font-weight: 500; }
   .side-foot { margin-top: auto; padding-top: 10px; border-top: 1px solid var(--line-2); }
   .me { anchor-name: --me; display: flex; align-items: center; gap: 10px; width: 100%; padding: 6px 8px; border: 0; border-radius: var(--r-s);
     background: transparent; color: var(--ink); font-size: var(--step-0); font-weight: 500; text-align: left; }
@@ -56,6 +56,7 @@
     #main { padding-top: 14px; }
     #main:has(> .page-tools) > .heading { grid-column: 1 / -1; margin-bottom: 12px; }
     #main > .page-tools { grid-area: 3 / 1 / auto / -1; display: flex; align-items: center; gap: 8px; margin-bottom: 14px; }
+    #main:has(> .page-tools > .env-only) > .heading { grid-column: 1; } #main > .page-tools:has(> .env-only) { grid-area: 2 / 2; }
   }
 
   /* Top bar of a phone: sticky, translucent. */
@@ -85,7 +86,7 @@
   .short-title, .env-badge { display: block; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
   .env-badge { flex: none; padding: 2px 8px; border-radius: var(--r-pill); background: var(--line-2); font: 12px var(--mono); }
   :is(.drawer, .sheet, .palette)::backdrop { background: #0005; }
-  @media (min-width: 641px) { .topbar, .page-tools > :is(.env-badge, .filters-btn) { display: none; } }
+  @media (min-width: 641px) { .topbar, #main > .page-tools > :is(.env-badge, .filters-btn) { display: none; } }
   @media (max-width: 640px) {
     .side { display: none; }
     .page-tools > .context:not(.env-only) { display: none; }

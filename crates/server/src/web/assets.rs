@@ -21,7 +21,7 @@ pub(super) async fn css() -> Response {
             (header::CONTENT_TYPE, "text/css; charset=utf-8"),
             (header::CACHE_CONTROL, "public, max-age=3600"),
         ],
-        openlens_ui::CSS,
+        openlens_ui::CSS.as_str(),
     )
         .into_response()
 }
@@ -37,7 +37,7 @@ pub(super) async fn css_hashed(Path(file): Path<String>) -> Response {
             (header::CONTENT_TYPE, "text/css; charset=utf-8"),
             (header::CACHE_CONTROL, "public, max-age=31536000, immutable"),
         ],
-        openlens_ui::CSS,
+        openlens_ui::CSS.as_str(),
     )
         .into_response()
 }

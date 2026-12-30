@@ -233,7 +233,7 @@ pub(crate) fn how_much(v: &AvailabilityView) -> Markup {
                     "Time up over time measured, for production. Time without a check counts neither way, and planned maintenance is left out. A number shows once half of its period was checked, with three decimals once all of it was."
                 })) }
                 @if v.admin && v.repair.is_none() {
-                    button.btn.sm type="button" popovertarget="set-target" { (if slo.is_some() { "Change the goal" } else { "Set a goal" }) }
+                    button.btn.sm.ghost type="button" popovertarget="set-target" { (if slo.is_some() { "Change the goal" } else { "Set a goal" }) }
                 }
             }
             @match production {

@@ -114,7 +114,7 @@ pub(crate) fn header(p: &ProjectInfo<'_>, who: &str, v: &ReplayView<'_>, session
                 @if !facts.is_empty() { p { (facts.join(" · ")) } }
             }
             div.actions {
-                a.btn href=(profile) { (icon("users")) (label) }
+                a.btn href=(profile) { (icon("user")) (label) }
                 (crate::page_parts::more_menu("replay-more", "More actions", html! {
                     a href={ "/p/" (p.id) "/replays?u=" (url_enc(who)) } { (icon("play")) "Only their recordings" }
                     @if let Some(r) = rec { span.replay-size { "Size: " (compact((r.bytes / 1024) as i64)) " kB" } }
@@ -128,7 +128,7 @@ pub(crate) fn header(p: &ProjectInfo<'_>, who: &str, v: &ReplayView<'_>, session
 /// happened: the only one in red.
 fn look(m: &Moment) -> (&'static str, bool) {
     match m.kind {
-        Kind::Page => ("route", false),
+        Kind::Page => ("file", false),
         Kind::UTurn => ("back", false),
         Kind::Click => ("mouse-pointer", false),
         Kind::DeadClick => ("ban", false),
@@ -205,12 +205,12 @@ pub(crate) fn same_error(p: &ProjectInfo<'_>, v: &ReplayView<'_>) -> Markup {
     }
     let longest = d.same_error.iter().map(|s| s.secs).max().unwrap_or(0);
     html! {
-        section.same-error aria-labelledby="same-h" {
+        section.card.wide.same-error aria-labelledby="same-h" {
             h2 #same-h { "Other sessions with the same error" }
             @if d.same_error.is_empty() {
                 p.muted { "No other recorded session met it in the last 14 days." }
             } @else {
-                div.card.same-list { @for s in &d.same_error { (same_line(p, v, s, longest)) } }
+                div.same-list { @for s in &d.same_error { (same_line(p, v, s, longest)) } }
             }
         }
     }

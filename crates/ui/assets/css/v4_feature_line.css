@@ -4,6 +4,8 @@
   .fline:first-child { border-top: 0; }
   .fline > summary { display: grid; grid-template-columns: minmax(0, 180px) 56px minmax(0, 1fr) 124px 16px; align-items: center; gap: 0 14px;
     min-height: 46px; cursor: pointer; list-style: none; border-radius: var(--r-s); }
+  .fl-heads { display: grid; grid-template-columns: minmax(0, 180px) 56px minmax(0, 1fr) 124px 16px; gap: 0 14px; margin-top: 4px; white-space: nowrap; }
+  .fl-share { text-align: right; }
   .fline > summary::-webkit-details-marker { display: none; }
   .fline > summary:hover { background: var(--raised); }
   .fl-name { font-size: 15px; font-weight: 500; overflow-wrap: anywhere; }
@@ -35,6 +37,7 @@
   /* A phone: the bar goes under the name. */
   @media (max-width: 640px) {
     .fline > summary { grid-template-columns: minmax(0, 1fr) auto auto 16px; gap: 0 9px; padding: 8px 0; }
+    .fl-heads { display: none; }
     .fl-bar { grid-area: 2 / 1 / 3 / -1; }
     .fl-share { font-size: 16px; } .ring { gap: 6px; } .ring strong { min-width: 0; font-size: 16px; }
     .bd-row { min-height: 44px; }

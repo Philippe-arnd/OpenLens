@@ -56,8 +56,6 @@ const SCREENS = [
   ["Timeline", `${P}/timeline`],
   ["Live", `${P}/live`],
   ["Uptime", `${P}/uptime`],
-  ["AlertRules", `${P}/rules`],
-  ["AlertRuleNew", `${P}/rules/edit`],
   ["Errors", `${P}/errors`],
   ["Routes", `${P}/routes`],
   ["Replays", `${P}/replays`],
@@ -68,13 +66,16 @@ const SCREENS = [
   ["Forms", `${P}/forms`],
   ["Flow", `${P}/flows`],
   ["Audience", `${P}/audience`],
+  // Three pages without a mockup.
+  ["AudienceVisitors", `${P}/audience/visitors`],
+  ["Accounts", `${P}/accounts`],
+  ["AcquisitionLifecycle", `${P}/acquisition?view=lifecycle`],
   ["Person", `${P}/people/u2`],
   ["Retention", `${P}/retention`],
   ["Churn", `${P}/churn`],
   ["Acquisition", `${P}/acquisition`],
   ["Revenue", `${P}/revenue`],
-  // `/map` until the page has its own address.
-  ["Features", [`${P}/features`, `${P}/map`]],
+  ["Features", `${P}/features`],
   ["Feature", `${P}/features/checkout`],
   ["Goals", `${P}/goals`],
   ["GoalsSet", `${P}/goals?set`, undefined, "wide"],
@@ -99,6 +100,9 @@ const SCREENS = [
   ["AdminStorage", "/settings/storage"],
   ["AdminAbout", "/settings/about"],
   ["AdminAudit", "/audit"],
+  // Late: the server reads the rules and the churn in the background first.
+  ["AlertRules", `${P}/rules`],
+  ["AlertRuleNew", `${P}/rules/edit`],
   ["Palette", P, (tab) => tab.keyboard.press("Control+k"), "wide"],
   ["Nav", P, press(".bar-btn[popovertarget=nav-drawer]"), "phone"],
 ];
@@ -126,6 +130,13 @@ export async function firstDays(browser, server, token, out, problems) {
 /** Every other screen. To call once the demo data is there. */
 export async function mockups(browser, server, token, out, problems) {
   mkdirSync(`${out}/mockups`, { recursive: true });
+  // The address of the app, without which Uptime asks for it. The server then
+  // asks this one (reserved for examples) every minute.
+  const first = await signedIn(browser, server, token, "wide");
+  await first.tab.goto(`${server}${P}/settings?edit=address`);
+  await first.tab.fill("main input[name=app_url]", "https://example.com");
+  await Promise.all([first.tab.waitForNavigation(), first.tab.locator("main form:has(input[name=app_url]) button[type=submit]").first().click()]);
+  await first.ctx.close();
   await each(browser, server, token, out, problems, SCREENS);
   const { ctx, tab } = await signedIn(browser, server, token, "wide");
   for (const theme of ["light", "dark"]) {
@@ -159,11 +170,7 @@ async function each(browser, server, token, out, problems, screens) {
       for (const [name, address, act, only] of screens) {
         if (only && only !== size) continue;
         const shown = `${name}${size === "phone" ? "Phone" : ""}`;
-        let status = 0;
-        for (const path of [address].flat()) {
-          status = (await tab.goto(`${server}${path}`))?.status() ?? 0;
-          if (status === 200) break;
-        }
+        const status = (await tab.goto(`${server}${address}`))?.status() ?? 0;
         if (status !== 200) problems.push(`mockups: ${shown}: HTTP ${status}`);
         try {
           await act?.(tab);

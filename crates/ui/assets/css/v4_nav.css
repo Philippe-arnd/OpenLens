@@ -35,7 +35,8 @@
   /* The drawer: 44 px lines, the same marks as the sidebar, its close button beside it. */
   .drawer[popover] { --drawer: min(316px, 100vw - 64px); inset: 0 auto 0 0; margin: 0; width: var(--drawer); max-height: none; height: 100dvh; padding: 12px;
     border-width: 0 1px 0 0; border-radius: 0; background: var(--bg); overflow-y: auto; }
-  .drawer .brand { flex: none; padding: 4px 10px 12px; }
+  .drawer .brand { flex: none; padding: 4px 10px 12px; font-weight: 600; }
+  .drawer button[popovertarget="palette"] { margin: 4px 0 8px; border: 1px solid var(--line); background: var(--surface); color: var(--muted); }
   .drawer :is(a, button, .switch) { flex: none; min-height: 44px; }
   .drawer .label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .drawer a[aria-current="page"] { color: var(--ink); background: var(--surface); box-shadow: 0 0 0 1px var(--line), var(--shadow); font-weight: 550; }

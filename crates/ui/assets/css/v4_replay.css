@@ -18,12 +18,16 @@
   #ol-player .k-idle { --fill: linear-gradient(90deg, var(--k) 35%, transparent 35% 65%, var(--k) 65%); }
   #ol-player .k-error { --k: var(--bad); --shape: inset(0 4px); }
   #ol-player .ol-mark.k-error::before { top: 1px; height: 20px; }
+  /* The list of what happened stands beside the player: its own list goes under it, when it has any line. */
+  .replay-main #ol-player { grid-template-columns: minmax(0, 1fr); } .replay-main #ol-player .ol-log { position: static; max-height: 260px; }
+  .replay-main #ol-player .ol-log:empty { display: none; }
+  .replay-grid + .card { margin-top: 16px; }
   a.moment .ico { color: var(--muted); }
   a.moment .kind { font-size: 12px; color: var(--muted); white-space: nowrap; }
   a.moment.err { background: color-mix(in oklab, var(--bad) var(--tint), transparent); } a.moment.err :is(.ico, .kind) { color: var(--bad); }
   .replay-size { display: block; padding: 8px 12px; color: var(--muted); font-size: 13px; }
   .comments summary { cursor: pointer; font-weight: 600; } .comments details[open] > summary { margin-bottom: 10px; }
-  .same-error { margin-top: 18px; } .same-error h2 { margin-bottom: 10px; } .same-list { padding-block: 4px; }
+  .same-error { margin-top: 18px; } .same-error h2 { margin-bottom: 10px; }
   .same-list a.lline { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) minmax(0, 1.2fr) minmax(0, 1.2fr); } .same-list a > span { min-width: 0; overflow-wrap: anywhere; }
   @media (scripting: none) { .ol-loading { display: none; } }
   @media (max-width: 640px) {

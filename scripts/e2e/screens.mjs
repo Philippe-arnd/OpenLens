@@ -195,7 +195,7 @@ const se = await phone.newPage();
 await se.setViewportSize({ width: 375, height: 667 });
 await se.goto(`${server}/theme/light`);
 await se.goto(`${server}/p/default/map`);
-const featureHref = await se.evaluate(() => document.querySelector("main a[href*='/features/']:not([href*='map.yaml'])")?.getAttribute("href") ?? "");
+const featureHref = await se.evaluate(() => document.querySelector("main a[href*='/features/']:not([href*='/features/map.'])")?.getAttribute("href") ?? "");
 const phonePages = ["/p/default", featureHref || "/p/default/map", "/p/default/settings", "/setup"];
 for (const p of phonePages) {
   await se.goto(`${server}${p}`);

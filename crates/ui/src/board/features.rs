@@ -143,6 +143,7 @@ pub(super) fn features(p: &ProjectInfo<'_>, f: &Filters, b: &Board) -> Markup {
         section.card.home-card aria-labelledby="use-h" {
             div.title-row {
                 h2 id="use-h" { "What people use" } // no_detail: the link beside it and each line open their pages
+                (crate::glossary::bubble("about-use", "What people use", html! { "Share of people who used each one, and share of them who finished." }))
                 @if !shared() && declared > 0 {
                     a.small.mlink href=(detail_url(pid, "/features", f)) {
                         @if declared == 1 { "The feature" } @else { "All " (declared) " features" }
@@ -156,7 +157,6 @@ pub(super) fn features(p: &ProjectInfo<'_>, f: &Filters, b: &Board) -> Markup {
             } @else {
                 @if let Some(said) = moves(b) { p { (said) } }
                 (states::unread(b, BoardBlock::FeatureMoves))
-                p.muted.small { "Share of people who used each one, and share of them who finished." }
                 (feature_lines(&lines))
             }
         }

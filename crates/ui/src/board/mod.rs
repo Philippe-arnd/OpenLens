@@ -78,10 +78,10 @@ pub fn board(
         Some(p),
         context_bar(p.id, b, f, "", true),
         html! {
+            (head(b, f))
             div.board {
                 (crate::get_started::get_started_counts(b.get_started))
-                div {
-                    (head(b, f))
+                div.said {
                     @if let Some(e) = b.window.as_ref().and_then(|w| w.estimate.as_ref()) {
                         (crate::cost::cost_line(e))
                     }

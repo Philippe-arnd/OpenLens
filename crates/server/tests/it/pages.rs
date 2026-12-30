@@ -978,7 +978,7 @@ async fn the_stylesheet_has_an_immutable_hashed_url() {
     assert_eq!(r.status(), StatusCode::OK);
     let cache = r.headers()["cache-control"].to_str().unwrap().to_owned();
     assert!(cache.contains("immutable"), "{cache}");
-    assert_eq!(body_text(r).await, openlens_ui::CSS);
+    assert_eq!(body_text(r).await, *openlens_ui::CSS);
     for stale in ["/assets/app/0000000000000000.css", "/assets/app/x"] {
         assert_eq!(
             get(&h, stale, None, false).await.status(),

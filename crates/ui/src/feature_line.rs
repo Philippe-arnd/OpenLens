@@ -174,6 +174,7 @@ pub(crate) fn longest_of(shares: impl Iterator<Item = (f64, Option<Change>)>) ->
 pub fn feature_lines(lines: &[FeatureLine<'_>]) -> Markup {
     let longest = longest_of(lines.iter().map(|l| (l.share, l.change)));
     html! {
+        div.fl-heads.muted.small aria-hidden="true" { span {} span { "Used by" } span {} span { "Of them, finished" } }
         div.flines {
             @for l in lines { (feature_line(l, longest)) }
         }
