@@ -26,7 +26,10 @@ use crate::AppState;
 
 pub(super) fn routes() -> Router<AppState> {
     Router::new()
-        .route("/api/projects/{project}/goals/{goal}", delete(goal_remove))
+        .route(
+            "/api/projects/{project}/goals/{goal}",
+            delete(goal_remove).patch(crate::goals::api_change),
+        )
         .route("/api/projects/{project}/objectives", post(objective_set))
         .route(
             "/api/projects/{project}/objectives/{objective}",

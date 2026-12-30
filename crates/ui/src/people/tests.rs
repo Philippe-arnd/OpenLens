@@ -27,6 +27,8 @@ fn goal_row(current: f64) -> GoalRow {
             created: "2026-11-01".into(),
             guardrails: Vec::new(),
             releases: None,
+            releases_from: None,
+            ended: None,
         },
         label: "Stickiness".into(),
         share: false,

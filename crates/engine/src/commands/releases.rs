@@ -116,7 +116,7 @@ async fn compare<H: Host>(
     release: Option<(&str, &Against)>,
 ) -> Result<Option<Report>, Error> {
     let map = host.feature_map(project).await;
-    let goals = super::goals::stored(host.meta(), project)?;
+    let goals = super::goals::open(host.meta(), project)?;
     // Keys as the current map names them (a feature renamed since keeps
     // its place).
     let current_key = |k: String| match &map {

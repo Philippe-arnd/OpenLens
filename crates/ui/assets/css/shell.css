@@ -39,9 +39,8 @@
   .me-menu[popover]:popover-open { display: flex; }
   @supports (position-area: block-start) {
     .me-menu[popover] { position-anchor: --me; position-area: block-start span-inline-end; margin: 0 0 6px; }
-    .more-menu[popover] { position-anchor: --more; position-area: block-end span-inline-start; margin: 6px 0 0; }
+    .more-menu[popover] { position-anchor: auto; position-area: block-end span-inline-start; margin: 6px 0 0; }
   }
-  .more-btn { anchor-name: --more; }
   .more-menu .danger { color: var(--bad); }
   .me-menu a, .me-menu button { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 36px; padding: 0 10px; border: 0;
     border-radius: var(--r-s); background: none; color: var(--ink-2); font-size: var(--step-0); font-weight: 450; text-align: left; }

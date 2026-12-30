@@ -69,6 +69,8 @@ fn projects_the_trend_to_the_deadline() {
         created: "2026-03-01".into(),
         guardrails: Vec::new(),
         releases: None,
+        releases_from: None,
+        ended: None,
     };
     // Falling 0.02 a month: near 0.02 by June, past the target.
     let falling = s(&[
