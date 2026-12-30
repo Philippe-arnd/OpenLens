@@ -240,7 +240,7 @@ fn agent_token_form(maintainer: bool) -> Markup {
         form.card.wide.form-card method="post" action="/setup/agent" aria-labelledby="agent-token-h" {
             div.section-head { h2 #agent-token-h { (icon("code")) "Create the agent token" } }
             div.form-grid {
-                label.field { "Label" input type="text" name="label" value="coding agent" maxlength="100" required; small { "Shown in Settings → API tokens, never the token itself." } }
+                label.field { "Label" input type="text" name="label" value="coding agent" maxlength="100" required; small { "Shown in Administration → API tokens, never the token itself." } }
             }
             @if maintainer {
                 (crate::project_settings::form_foot("Create the agent token", html! { "Your own " code { "write" } " token, for your projects (and the ones your agent creates), shown once in the block to paste." }))
@@ -273,7 +273,7 @@ pub fn setup_agent(v: &AgentSetup<'_>) -> Markup {
             @if let Some(t) = v.token {
                 section.card.wide aria-labelledby="agent-paste-h" {
                     h2.mint id="agent-paste-h" { (icon("task")) "Paste this into your coding agent" }
-                    p { "It holds the agent's token: copy it now, it is stored hashed and will not be shown again. The token may create projects and wire them (" code { "write" } "), not manage the team; revoke it in Settings → API tokens." }
+                    p { "It holds the agent's token: copy it now, it is stored hashed and will not be shown again. The token may create projects and wire them (" code { "write" } "), not manage the team; revoke it in Administration → API tokens." }
                     (paste_block(v.url, t, true))
                     div.actions { a.btn.primary href="/setup/agent" { "I pasted it: wait for the agent" } }
                     p.small.muted { "The next page checks every 5 seconds and changes on its own once the agent is connected." }

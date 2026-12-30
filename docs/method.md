@@ -20,7 +20,7 @@ OpenLens does not decide whether a number is good, bad or enough: no limit fits 
 
 **Nothing wakes the agent**: OpenLens starts no analysis. Run your agent on a schedule (its own scheduler, cron or CI) and after each release, from the deploy job. The [analysis guide](agents/analyze.md#rhythm) has the command.
 
-The board says when the app was last analysed and by whom, or *Not analysed yet*.
+Home says when the app was last analysed and by whom, or *Not analysed yet*.
 
 ## The five steps
 
@@ -40,7 +40,7 @@ One script or package captures use, errors and speed, each event with its role, 
 
 ### 3. Analyse: why?
 
-The agent reads what is known (`findings`, `learnings`, `goals`), compares (`insights`, `frictions`, `release_report`) and looks for another explanation. It then calls `record_finding` with a conclusion, a reason, a priority and a next step. OpenLens adds the numbers, the author and the date, and the board shows it in the agent's words. **Not enough evidence is a conclusion too.**
+The agent reads what is known (`findings`, `learnings`, `goals`), compares (`insights`, `frictions`, `release_report`) and looks for another explanation. It then calls `record_finding` with a conclusion, a reason, a priority and a next step. OpenLens adds the numbers, the author and the date, and *Next actions* shows it in the agent's words. **Not enough evidence is a conclusion too.**
 
 > In 72 of 300 recorded sessions, *Send* is clicked and nothing happens. In the three the agent reads, the client has no email address. No release touched the feature. Finding: *painful*, priority high, "Ask for the address in the form".
 
@@ -75,4 +75,4 @@ In between, OpenLens alerts on facts (the app is down, a job failed, a goal's gu
 
 The person sees Home, *Next actions*, and the people, sessions and events behind each number. The rest is for agents: MCP tools, read-only SQL and exports. You ask your agent, and it asks OpenLens.
 
-The dashboard's footer calls the same five steps *map → measure → focus → act → compare*. The plan behind the method is in [vision.md](vision.md).
+The plan behind the method is in [vision.md](vision.md).
