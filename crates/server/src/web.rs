@@ -241,6 +241,10 @@ pub(crate) fn routes() -> Router<AppState> {
         .route("/audit.csv", get(crate::audit_log::csv))
         .route("/p/{project}/breakdown", get(crate::explore::breakdown))
         .route("/p/{project}/audience", get(crate::explore::audience))
+        .route(
+            "/p/{project}/audience/visitors",
+            get(crate::explore::visitors),
+        )
         .route("/p/{project}/forms", get(crate::explore::forms))
         .route("/p/{project}/acquisition", get(crate::explore::acquisition))
         .route("/p/{project}/retention", get(crate::explore::retention))

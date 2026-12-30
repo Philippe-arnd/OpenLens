@@ -27,7 +27,6 @@ pub(crate) async fn audience(
     let sort = serde_urlencoded::from_str::<AccountsSort>(&raw)
         .ok()
         .and_then(|s| s.accounts_sort);
-    crate::audience::init(&state.data_dir);
     let f = q.filters(&auth::tz_for(&state, &headers));
     let shell = waiting(
         &p,
@@ -38,10 +37,8 @@ pub(crate) async fn audience(
     // Streamed when slow (#686, D-073).
     crate::streamed::page(shell, async move {
         let map = crate::load_map(&state, &p.id).await;
-        let caller = Caller::default();
-        let (b, a, accounts) = tokio::join!(
+        let (b, accounts) = tokio::join!(
             filter_bar(&state, &p.id, &f, map.as_ref().map(|(m, _)| m)),
-            cmd::GetAudience::run(&state, &caller, filtered(&p, &f)),
             // Account health, shown when the app sends `account` (#719).
             crate::accounts::of_project(&state, &p.id, &f.environment, sort.as_deref())
         );
@@ -50,20 +47,12 @@ pub(crate) async fn audience(
             name: &p.name,
             key: &p.api_key,
         };
-        match (b, a) {
-            (Ok(b), Ok(a)) => html_page(
+        match b {
+            Ok(b) => html_page(
                 StatusCode::OK,
-                openlens_ui::audience(
-                    &info,
-                    &b,
-                    &f,
-                    &a,
-                    crate::audience::has_geo(),
-                    accounts.as_ref(),
-                ),
+                openlens_ui::audience(&info, &b, &f, accounts.as_ref()),
             ),
-            (Err(e), _) => cant_show(&e.to_string()),
-            (_, Err(e)) => cant_show(&e.to_string()),
+            Err(e) => cant_show(&e.to_string()),
         }
     })
     .await

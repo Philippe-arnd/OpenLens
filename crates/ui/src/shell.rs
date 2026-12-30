@@ -87,7 +87,11 @@ pub(crate) const NAV: &[NavGroup] = &[
         label: "People",
         icon: "people",
         tabs: &[
-            ("/audience", "Audience", &["Audience", "Person"]),
+            (
+                "/audience",
+                "Audience",
+                &["Audience", "Person", "All visitors"],
+            ),
             ("/retention", "Retention", &["Retention"]),
             ("/churn", "Churn", &["Churn"]),
             ("/acquisition", "Acquisition", &["Acquisition"]),
@@ -123,6 +127,9 @@ pub(crate) const NAV: &[NavGroup] = &[
         ],
     },
 ];
+
+/// The pages that a tab's page leads to, by their title.
+const UNDER_A_TAB: &[&str] = &["All visitors"];
 
 /// The section a page title belongs to. Titles only, never the project's
 /// name: a project may be called "Errors" or "Releases".
@@ -432,7 +439,13 @@ impl Crumbs {
             if g.tabs.len() > 1
                 && let Some(t) = g.tabs.iter().find(|t| t.2.contains(&title))
             {
-                c.push((t.1.to_owned(), None));
+                // A page under a tab of its own name: the trail goes on to it.
+                let under = UNDER_A_TAB.contains(&title);
+                let tab = under.then(|| format!("/p/{}{}", p.id, t.0));
+                c.push((t.1.to_owned(), tab));
+                if under {
+                    c.push((title.to_owned(), None));
+                }
             }
         } else {
             c.push((title.to_owned(), None));

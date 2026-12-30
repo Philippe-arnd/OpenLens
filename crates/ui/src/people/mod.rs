@@ -14,8 +14,10 @@ mod recurring;
 mod retention;
 mod teams;
 mod usage;
+mod visitors;
 pub use churn::*;
 pub use retention::*;
+pub use visitors::visitors;
 
 #[cfg(test)]
 mod tests;
@@ -82,113 +84,21 @@ fn card(id: &str, title: &str, aside: Markup, body: Markup) -> Markup {
     }
 }
 
-/// One of the lists of an audience: (value, visitors).
-type Rows = fn(&openlens_engine::Audience) -> &[(String, i64)];
-
-/// Who comes (#225), logged in or not (#1168, D-193): the key numbers and
-/// a world map of the visitors per country, then devices, browsers, systems, languages and screens,
-/// and the accounts' health when the app sends `account` (#719).
+/// The people who use the app (#225), with the accounts' health when the app
+/// sends `account` (#719).
 pub fn audience(
     p: &ProjectInfo<'_>,
     b: &Board,
     f: &Filters,
-    a: &openlens_engine::Audience,
-    geo: bool,
     accounts: Option<&openlens_engine::accounts::Accounts>,
 ) -> Markup {
-    // With anonymous users, the counts are averages rounded to whole people:
-    // the shares are made before that (D-322).
-    let counted = a.counted();
-    let max = counted.countries.iter().map(|c| c.1).max();
-    let max = max.unwrap_or(1).max(1) as f64;
-    let name = |iso: &str| -> String {
-        world::COUNTRIES
-            .iter()
-            .find(|c| c.0 == iso)
-            .map_or_else(|| iso.to_owned(), |c| c.1.to_owned())
-    };
-    let everyone = counted.all_visitors.max(1) as f64;
-    // Each value of a list with its count and its share of the visitors.
-    let shares = |of: Rows| -> Vec<(&String, i64, f64)> {
-        let days = of(counted).iter().map(|(_, n)| *n as f64 / everyone);
-        of(a)
-            .iter()
-            .zip(days)
-            .map(|((v, n), s)| (v, *n, s))
-            .collect()
-    };
-    let (countries, devices) = (shares(|a| &a.countries), shares(|a| &a.devices));
-    // Five steps of one hue, on a square-root scale (a few big countries
-    // would leave everyone else pale on a linear one).
-    let step = |n: i64| -> u8 {
-        if n <= 0 {
-            0
-        } else {
-            1 + ((n as f64 / max).sqrt() * 4.0).min(4.0) as u8
-        }
-    };
-    let (w, h) = world::SIZE;
-    let list = |id: &str, title: &str, rows: Vec<(&String, i64, f64)>, by: Option<&str>| {
-        let aside = html! {
-            @if let Some(by) = by.filter(|_| !rows.is_empty()) {
-                a href=(detail_url(p.id, &format!("/breakdown?by={by}"), f)) { "Break down by " (title.to_lowercase()) " →" }
-            }
-        };
-        let body = html! {
-            @if rows.is_empty() { p.muted.small { "Nothing yet." } }
-            @else { (bar_rows(rows.into_iter().take(8))) }
-        };
-        card(id, title, aside, body)
-    };
-    let tiles = html! {
-        (plain_tile("All visitors", html! { (compact(a.all_visitors)) }, format!("with a page view, last 30 days; {} of them users", compact(a.users))))
-        (plain_tile("Countries", html! { (a.countries.len()) },
-            (if geo { "with at least one visitor" } else { "the country database is not installed" }).to_owned()))
-        @match countries.first() {
-            Some((iso, n, share)) => (plain_tile("Top country", html! { (name(iso)) small { (pct(*share)) } }, format!("{} visitors", compact(*n)))),
-            None => (plain_tile("Top country", html! { "—" }, "no country known yet".to_owned())),
-        }
-        @match devices.first() {
-            Some((d, n, share)) => (plain_tile("Top device", html! { (d) small { (pct(*share)) } },
-                devices.get(1).map_or_else(|| format!("{} visitors", compact(*n)), |(d2, _, share)| format!("then {d2}, {}", pct(*share))))),
-            None => (plain_tile("Top device", html! { "—" }, "no device known yet".to_owned())),
-        }
-    };
     layout_in(
         "Audience",
         Some(p),
         context_bar(p.id, b, f, "/audience", false),
         html! {
             div.board.people {
-                (head("Audience", html! { (compact(a.all_visitors)) " visitors with a page view in the last 30 days, logged in or not, in " strong { (f.environment) } ". " (compact(a.users)) " of them are users: the board's " em { "Active users" } " counts users only, over its own period. IP addresses are used for the country and never stored." }))
-                (key_numbers(tiles))
-                section.card.pad.stack aria-labelledby="map-h" {
-                    div.section-head { h2 id="map-h" { "Where they are" } }
-                    @if !geo { p.small.muted { "The country database is not installed on this server (it ships in the Docker image; see the deploy guide), so countries are unknown." } }
-                    svg.world viewBox={ "0 0 " (w) " " (h) } role="img" aria-label="Visitors per country (the table below has the numbers)" {
-                        @for (iso, cname, d) in world::COUNTRIES {
-                            @let of = |a: &openlens_engine::Audience| a.countries.iter().find(|c| c.0 == *iso).map_or(0, |c| c.1);
-                            @let n = of(a);
-                            path class={ "c" (step(of(counted))) } d=(d) { title { (cname) ": " (compact(n)) (if n == 1 { " visitor" } else { " visitors" }) } }
-                        }
-                    }
-                    div.legend-scale aria-hidden="true" { span { "fewer" } @for i in 1..=5u8 { i class={ "c" (i) } {} } span { "more visitors" } }
-                    @if !a.countries.is_empty() {
-                        details.table-view {
-                            summary { "As a table" }
-                            div.scroll { table { thead { tr { th scope="col" { "Country" } (th_num("All visitors")) (th_num("Share")) } }
-                                tbody { @for (iso, n, share) in &countries { tr { th scope="row" { (name(iso)) " " span.muted.small { (iso) } } td.num { (compact(*n)) } td.num { (pct(*share)) } } } } } }
-                        }
-                    }
-                    p.muted.small { "IP geolocation by " a href="https://db-ip.com" { "DB-IP" } " (CC BY 4.0). Map outlines: Natural Earth." }
-                }
-                div.people-grid {
-                    (list("aud-devices", "Devices", devices.clone(), Some("device")))
-                    (list("aud-browsers", "Browsers", shares(|a| &a.browsers), Some("browser")))
-                    (list("aud-os", "Systems", shares(|a| &a.os), Some("os")))
-                    (list("aud-lang", "Languages", shares(|a| &a.languages), None))
-                    (list("aud-screens", "Screens", shares(|a| &a.screens), None))
-                }
+                (head("Audience", html! { a href=(detail_url(p.id, "/audience/visitors", f)) { "All visitors" } ": countries, devices and languages, logged in or not." }))
                 @if let Some(x) = accounts { (accounts::section(p.id, f, x)) (teams::section(x)) }
             }
         },

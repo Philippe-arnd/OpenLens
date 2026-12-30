@@ -460,7 +460,7 @@ async fn page_views_get_device_browser_and_os_but_never_the_address() {
         .unwrap();
     assert!(!other.contains("$device"), "only page views are enriched");
     let owner = login_cookie(&h).await;
-    let page = body_text(get(&h, "/p/default/audience", Some(&owner), false).await).await;
+    let page = body_text(get(&h, "/p/default/audience/visitors", Some(&owner), false).await).await;
     assert!(page.contains("phone") && page.contains("Safari") && !page.contains(" style="));
 }
 

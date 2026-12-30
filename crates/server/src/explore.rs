@@ -26,6 +26,7 @@ mod quiet;
 mod retention;
 mod revenue;
 pub(crate) mod sql;
+mod visitors;
 
 pub(crate) use acquisition::acquisition;
 pub(crate) use audience::audience;
@@ -39,6 +40,7 @@ pub(crate) use quiet::{api_churn, make_audience, quiet_export};
 pub(crate) use retention::retention;
 pub(crate) use revenue::revenue;
 pub(crate) use sql::{sql_page, sql_run};
+pub(crate) use visitors::visitors;
 
 async fn project(state: &AppState, id: &str) -> Option<openlens_meta::Project> {
     state.project(id).await

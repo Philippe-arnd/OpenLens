@@ -12,7 +12,7 @@ const axePath = createRequire(import.meta.url).resolve("axe-core/axe.min.js");
 
 const [server, token, out] = process.argv.slice(2);
 mkdirSync(out, { recursive: true });
-const pages = ["", "/events", "/pages", "/errors", "/replays", "/flags", "/surveys", "/digest", "/audience", "/flows", "/map", "/settings", "/breakdown?by=role", "/acquisition", "/churn", "/live", "/uptime", "/rules", "/rules?drafts=1", "/rules/edit", "/goals", "/revenue", "/forms", "/retention", "/actions", "/tickets", "/releases", "/handbook"];
+const pages = ["", "/events", "/pages", "/errors", "/replays", "/flags", "/surveys", "/digest", "/audience", "/audience/visitors", "/flows", "/map", "/settings", "/breakdown?by=role", "/acquisition", "/churn", "/live", "/uptime", "/rules", "/rules?drafts=1", "/rules/edit", "/goals", "/revenue", "/forms", "/retention", "/actions", "/tickets", "/releases", "/handbook"];
 // Pages outside a project (the owner is an admin, so /users is allowed).
 const global = ["/projects", "/users", "/welcome", "/setup", "/setup/agent"];
 
