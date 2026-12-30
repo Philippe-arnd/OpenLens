@@ -40,7 +40,7 @@ pub(super) fn sides(pid: &str, waiting: Option<usize>, past: bool) -> Markup {
     crate::components::tabs(
         "Next actions",
         &[
-            (list.clone(), &waits, !past),
+            (list.clone(), waits.as_str(), !past),
             (format!("{list}/history"), "History", past),
         ],
     )
