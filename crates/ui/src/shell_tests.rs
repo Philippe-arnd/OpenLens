@@ -533,6 +533,9 @@ fn pages_carry_no_inline_style_and_no_script() {
         // Only the first-party enhancements: the Ctrl K palette (#1028 B3),
         // the filters and the toasts (B4), D-136.
         let rest = crate::palette_script::without_palette(&html);
+        // And the copy button of the prompt that asks for a feature map
+        // (#1316), our own file too.
+        let rest = rest.replace(crate::copy_tag(), "");
         assert!(!rest.contains("<script"), "script");
     }
 }

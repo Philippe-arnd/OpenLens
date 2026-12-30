@@ -92,6 +92,8 @@ async fn a_board_shows_the_blocks_it_could_read_and_names_the_other() {
 
     // Home has no Web Vitals block; it says the same of one that it shows.
     h.state.query = works.failing_for_tests(&["count(*) AS visits, "]);
+    // Not the board that the API computed: it has every block of Home.
+    h.state.boards.forget("default");
     let why = "more memory than the server gives";
     let note = "Could not be read now";
     let r = get(&h, "/p/default", Some(&owner), false).await;

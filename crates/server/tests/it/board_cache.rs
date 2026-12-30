@@ -347,6 +347,10 @@ async fn a_report_page_computes_no_board_for_its_filter_bar() {
     .await;
     assert_eq!(status, StatusCode::OK, "{v}");
 
+    // Two of them show a block of the board of Home (#1317), which is kept:
+    // the bar computes no other one.
+    let r = get(&h, "/p/default", Some(&owner), false).await;
+    assert!(body_text(r).await.contains("Active people"));
     let before = h.state.boards.computed();
     for page in [
         "breakdown",

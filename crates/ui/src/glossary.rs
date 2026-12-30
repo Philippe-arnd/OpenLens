@@ -576,20 +576,6 @@ mod tests {
         ];
         let mut seen = 0;
         for src in sources {
-            // (kpi_to(&detail_url(.., "/path", f), "Label", "Question", k, curve)): the board (#543, #616)
-            for call in src.split("(kpi_to(").skip(1) {
-                let label = call
-                    .split('"')
-                    .skip(1)
-                    .step_by(2)
-                    .find(|l| !l.starts_with('/'))
-                    .unwrap();
-                seen += 1;
-                assert!(
-                    super::definition(label).is_some(),
-                    "tile {label:?} has no glossary entry"
-                );
-            }
             // detail::kpi("Label", value, foot): the detail pages (#545)
             for call in src.split("detail::kpi(").skip(1) {
                 let label = call.split('"').nth(1).unwrap();
@@ -623,7 +609,28 @@ mod tests {
                 );
             }
         }
-        assert!(seen >= 14, "found {seen} tiles");
+        // The four measures of Home (#1314), then the tiles of the pages that
+        // took a block from it or show a rate (#1317).
+        let home = include_str!("board/measures.rs");
+        let others = [
+            include_str!("board/moved.rs"),
+            include_str!("people/churn.rs"),
+        ]
+        .concat();
+        let named = home
+            .split("name: \"")
+            .skip(1)
+            .chain(others.split("kpi_tile(None, \"").skip(1))
+            .chain(others.split("kpi_tile(Some(\"#quiet\"), \"").skip(1))
+            .chain(others.split("plain_tile(\"").skip(1));
+        for label in named.map(|rest| rest.split('"').next().unwrap()) {
+            seen += 1;
+            assert!(
+                super::definition(label).is_some(),
+                "tile {label:?} has no glossary entry"
+            );
+        }
+        assert!(seen >= 13, "found {seen} tiles");
     }
 
     /// No literal numeric header is left without a definition, and every
