@@ -508,7 +508,11 @@ pub(crate) fn th_def(label: &str) -> Markup {
 /// The definition of a tile label, if there is one.
 pub(crate) fn definition(label: &str) -> Option<&'static str> {
     let key = label.split(" (").next().unwrap_or(label);
-    KPI.iter().find(|(k, _)| *k == key).map(|(_, d)| *d)
+    KPI.iter()
+        .find(|(k, _)| *k == key)
+        .map(|(_, d)| *d)
+        // The number of a column says the same on a tile.
+        .or_else(|| column(key))
 }
 
 /// The ⓘ button that opens a definition on click, Enter or tap.
