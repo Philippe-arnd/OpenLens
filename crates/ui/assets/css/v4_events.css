@@ -6,6 +6,7 @@
   .ev-add form { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); align-items: end; gap: 12px; margin-top: 12px; }
   .ev-add :is(input, select) { width: 100%; min-width: 0; }
   .ev-list .ll-cell strong { font-weight: 600; }
+  .ev-list :is(.ll-title, .ll-names > span:first-child) { flex: 0 0 150px; } .ev-list :is(.ll-names > span + span, .ll-cell) { flex: 1 1 118px; }
   @media (max-width: 640px) {
     .ev-add :is(summary, input, select, button) { min-height: 44px; }
     /* Who, and when beside it; then what, where and with which browser. */

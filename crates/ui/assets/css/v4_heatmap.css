@@ -1,14 +1,14 @@
 /* UI v4: the heatmap, a sketch of the page beside its list (#1439) */
 @layer components {
   .heat-top { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-bottom: 16px; }
-  .heat-pick { display: flex; flex: 0 1 380px; gap: 8px; margin: 0; } .heat-pick input { flex: 1; min-width: 0; min-height: 38px; }
+  .heat-pick { display: flex; flex: 0 1 380px; gap: 8px; margin: 0; } .heat-pick :is(input, select) { flex: 1; min-width: 0; min-height: 38px; text-overflow: ellipsis; }
   .heat-top .segs { flex: 0 1 460px; }
   .heat-view { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 20px; margin-bottom: 16px; }
   .card.heat-sketch { flex: 1 1 560px; min-width: 0; margin: 0; padding: 20px; background: var(--raised); }
   .card.heat-side { flex: 1 1 300px; min-width: 0; margin: 0; } .heat-side h2 { margin: 0; font-size: var(--step-2); } .heat-side > p { margin: 4px 0 8px; } .heat-side p + .ghost { margin-left: -8px; }
   svg.heatmap { display: block; width: 100%; height: auto; }
   .heatmap .page { fill: var(--surface); stroke: var(--line); } .heatmap .box { fill: var(--line-2); stroke: var(--line); }
-  .heatmap .dot { fill: var(--use); } .heatmap .dot.rage { stroke: var(--ink); stroke-width: 2; } .heatmap .dot.dead { fill: var(--ink-2); opacity: .55; }
+  .heatmap .dot { fill: var(--use); } .heatmap .clicks { filter: blur(4px); } .heatmap .dot.rage { fill: none; stroke: var(--worse); stroke-width: 2; } .heatmap .dot.dead { fill: var(--ink-2); opacity: .55; }
   .heatmap .name { font-size: 14px; font-weight: 600; fill: var(--ink); paint-order: stroke; stroke: var(--surface); stroke-width: 4; stroke-linejoin: round; }
   .heatmap .band { fill: var(--use); } .heatmap .edge { stroke: var(--use); stroke-dasharray: 4 4; } .heatmap .share { font-size: 16px; font-weight: 600; fill: var(--ink); }
   .heat-list { list-style: none; margin: 0 0 8px; padding: 0; }
@@ -18,9 +18,8 @@
   .heat-watch > summary { list-style: none; } .heat-watch > summary::-webkit-details-marker { display: none; } .heat-watch ul { margin: 8px 0 0; padding: 0; list-style: none; }
   .heat-watch a { display: flex; align-items: center; min-height: 36px; overflow-wrap: anywhere; }
   .no-replay { display: flex; align-items: center; gap: 6px; margin: 0 0 12px; }
-  /* A phone: names that would be too small to read are left to the list. */
   @media (max-width: 640px) {
-    .heat-pick, .heat-top .segs { flex: 1 1 100%; } .heat-pick :is(input, .btn), .heat-watch :is(a, summary) { min-height: 44px; } .heat-pick input { font-size: 16px; }
-    .card.heat-sketch { padding: 12px; } .heatmap .name { display: none; } .heatmap .share { font-size: 26px; }
+    .heat-pick, .heat-top .segs { flex: 1 1 100%; } .heat-pick :is(input, select, .btn), .heat-watch :is(a, summary) { min-height: 44px; } .heat-pick :is(input, select) { font-size: 16px; }
+    .card.heat-sketch { padding: 12px; } .heatmap .name { font-size: 20px; } .heatmap .share { font-size: 26px; }
   }
 }

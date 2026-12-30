@@ -134,14 +134,14 @@
 
   /* Disclosures (Churn, Feature flow's table). */
   .card.disclose { padding: 0; overflow: visible; }
-  .disclose summary { list-style: none; cursor: pointer; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 18px 22px; }
+  .disclose summary { position: relative; list-style: none; cursor: pointer; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 18px 50px 18px 22px; }
   .disclose summary::-webkit-details-marker { display: none; }
   .disclose summary h2 { display: block; font-size: var(--step-2); font-weight: 600; }
-  .disclose summary > .icon:last-child { margin-left: auto; color: var(--muted); }
+  .disclose summary > .icon:last-child { position: absolute; right: 22px; top: calc(50% - 8px); color: var(--muted); }
   .disclose[open] summary > .icon:last-child { rotate: 180deg; }
   .disclose .body { display: flex; flex-direction: column; gap: 14px; padding: 0 22px 22px; }
   @media (max-width: 640px) {
-    .card.lead { padding: 18px; }
+    .card.lead { padding: 18px; } .disclose summary { padding-inline: 15px 44px; } .disclose summary > .icon:last-child { right: 15px; } .disclose .body { padding: 0 15px 16px; }
     .page-head h1 { font-size: var(--step-3); }
   }
 }

@@ -615,3 +615,15 @@ In the code, not in the mockup, and where it goes:
 - The number of people has a grey arrow and no colour, although the mockup colours it: a count has no range (D-253). A share is coloured only when the 95% range of its change leaves out zero.
 - The story has at most three sentences, all facts.
 - The email has the same content as the page, without the quotes and without what needs a click to open. A plain-text part stays, with the whole Markdown of today.
+
+## After 0.21: the finishing (#1519)
+
+The owner compared 0.21 with the mockups and found it raw. What changed in 0.22, without a new layout:
+
+- Curves are smooth. They pass through every value and never go above or below two neighbours, so a curve shows no value that was not counted.
+- "Show as a table" is out of sight until it has the focus (D-440).
+- *Today* is a line of the period menu, no longer a link in the sentence of each page.
+- On Features, the list of all the features comes first and the cost after it.
+- The events have their badge again: an icon and a colour per kind, with the name in words.
+- A choice between two or three views has the soft look of the forms. The dark pill stays for the filters of a list.
+- The heatmap goes as deep as 98 % of the clicks and says how many are below.

@@ -2,6 +2,7 @@
 @media (forced-colors: active) {
   .side-nav a[aria-current="page"], .me-menu a[aria-current="page"] { border: 2px solid Highlight; font-weight: 700; }
   .section-tabs a[aria-current="page"] { border-bottom: 3px solid Highlight; text-decoration: underline; }
+  .segs a[aria-current], .seg label:has(input:checked) { outline: 2px solid Highlight; outline-offset: -2px; }
   .kpi-info:focus-visible { outline: 2px solid Highlight; }
   .kpi-def[popover] { border: 1px solid CanvasText; }
 }

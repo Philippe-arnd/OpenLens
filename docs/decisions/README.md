@@ -369,6 +369,7 @@ Status is `accepted`, `amended by D-…` (a later decision changes part of it) o
 | [D-434](D-434.md) | 2026-12-30 | The handbook counts the users of Home and the decisions of the inbox | accepted |
 | [D-435](D-435.md) | 2026-12-30 | The digest covers a calendar week, Monday to Sunday in UTC, at most 12 weeks back, and no longer the last 7 days (to confirm by the owner) | accepted |
 | [D-436](D-436.md) | 2026-12-30 | Each person chooses to receive the weekly digest of a project by email, for themselves only (to confirm by the owner) | accepted |
+| [D-440](D-440.md) | 2026-12-30 | "Show as a table" under a chart is out of sight until it has the focus; screen readers and the keyboard keep it (to confirm by the owner) | accepted |
 | [D-333](D-333.md) | 2026-12-29 | A shared board or digest gives a ticket by its number or as *A ticket*, never by its title (owner decision); amends D-212 | accepted |
 | [D-334](D-334.md) | 2026-12-29 | The comments pinned to a recording are deleted with it, those of recordings already expired too; it cannot be undone (owner decision) | accepted |
 | [D-335](D-335.md) | 2026-12-29 | The errors already stored lose what follows `?` or `#` in the web addresses they quote, on the disk and on S3; it cannot be undone (owner decision); amends D-302 | accepted |
