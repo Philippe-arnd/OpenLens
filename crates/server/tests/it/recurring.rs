@@ -255,7 +255,8 @@ async fn the_revenue_tab_comes_with_the_first_payment() {
         let (h, owner) = (&h, &owner);
         async move { body_text(get(h, uri, Some(owner), false).await).await }
     };
-    // The tab is in the bar of its section; the search always has the page.
+    // The tab is in the bar of its section, which Audience shows (Accounts has
+    // the way back to it instead); the search always has the page.
     let tab = |html: &str| {
         let at = html
             .find("class=\"section-tabs\" aria-label=\"People\"")
@@ -263,13 +264,13 @@ async fn the_revenue_tab_comes_with_the_first_payment() {
         let bar = &html[at..at + html[at..].find("</nav>").unwrap()];
         bar.contains("/p/default/revenue")
     };
-    assert!(!tab(&page("/p/default/accounts").await));
+    assert!(!tab(&page("/p/default/audience").await));
     let empty = page("/p/default/revenue").await;
     assert!(empty.contains("No payment recorded yet") && empty.contains("order_paid"));
 
     let sub = json!({"account": "acme", "amount": 49, "currency": "EUR", "status": "active", "at": ago(5)});
     record(&h, sub).await;
-    assert!(tab(&page("/p/default/accounts").await));
+    assert!(tab(&page("/p/default/audience").await));
     let html = page("/p/default/revenue").await;
     assert!(html.contains("New on ") && html.contains("3 of 3 active"));
     let open = page("/p/default/accounts?account=acme&all=1").await;
