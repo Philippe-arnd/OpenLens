@@ -283,8 +283,24 @@ The same test on the last commit of 0.20 (`b2559448`), one run for each size ([r
 
 - **The filtered board is barely slower than before:** the runner of the 68 M job was the slow part. The 27 queries of that board that are word for word the same in both versions took 1.39 times as long as in the run of 0.19.1, and the whole board 1.45 times.
 - **The live numbers** can still be two minutes old at 68 M: a board that takes long to compute rests four times as long (D-264).
-- **Capture at 34 M:** more than one request in twenty took over 100 ms. The same program took 4 ms at 17 M in the same hour, on another machine, so the machine is the likely cause. The test does not say yet how long the server waited for its disk.
+- **Capture at 34 M:** more than one request in twenty took over 100 ms. The same program took 4 ms at 17 M in the same hour, on another machine, so the machine is the likely cause. The test did not say then how long the server waited for its disk; it does since 0.21.
 - **The page of one feature** is measured since 0.20. Before its last fix it took 34.5 s at 17 M, and failed at 68 M.
+
+**With the work of 0.21** (#1277, D-360), before the other changes of that version, one run for each column ([34 M](https://github.com/Philippe-arnd/OpenLens/actions/runs/52632298534), [68 M](https://github.com/Philippe-arnd/OpenLens/actions/runs/52645744995), [68 M across midnight UTC](https://github.com/Philippe-arnd/OpenLens/actions/runs/52638394238)). The first line says how long the queries that are the same in both versions took, against the run of 0.20 at that size: under 1, the machine was faster.
+
+| 90 days, 1 vCPU / 1 GB | Target | 34 M | 68 M | 68 M, across midnight |
+| --- | --- | --- | --- | --- |
+| Same queries, against 0.20 | | 1.19 | 0.91 | 1.21 |
+| Board filtered on a role | ≤ 15 s | 8.8 s | 13.5 s | **18.5 s** |
+| Age of the live numbers | ≤ 60 s | p50 31 s, p95 51 s, oldest 78 s | p50 40 s, **p95 70 s**, oldest 110 s | p50 49 s, **p95 104 s**, oldest 144 s |
+| Peak memory | ≤ 900 MB | 451 MB | 503 MB | **994 MB** |
+| Releases page | ≤ 8 s | 3.6 s | 5.1 s | **16.6 s** |
+| Capture p99, board open | ≤ 50 ms | 4.2 ms | 4.2 ms | 4.1 ms |
+| Processor, board open | ≤ 50 % | 24.7 % | 25.4 % | 27.0 % |
+| Time the server waited for the disk | none | 0 % | 0 % | 0 % |
+
+- **At 68 M, one target is still missed:** the age of the live numbers, by ten seconds. The filtered board meets its own, with little to spare: a machine as slow as that of the third column would miss it.
+- **Midnight UTC costs a large app more than the rest of the day.** The server read some pages from the events again, and one more day was rolled up. The memory peak came during the traffic of that run, and in neither of the others. Which of the jobs of midnight takes it is not known yet.
 
 The same app when 90 % of the people are measured anonymously, each with an id that changes every day ([run 52600477586](https://github.com/Philippe-arnd/OpenLens/actions/runs/52600477586)):
 
