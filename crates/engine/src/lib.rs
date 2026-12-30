@@ -238,9 +238,9 @@ pub use mapdays::feature_relations;
 pub use maphealth::{FeatureContext, MapHealth, feature_context, map_health, map_health_in};
 pub use page_period::PagePeriod;
 pub use pages::{
-    ClickMap, DESKTOP_FROM, Hotspot, MAP_CELLS, MAP_COLUMNS, MAP_ROW, PageStats, SurveyResults,
-    TABLET_FROM, Viewport, ViewportClicks, click_map, page_elements, pages, sessions_on_path,
-    survey_results,
+    ClickMap, DESKTOP_FROM, Element, Hotspot, MAP_CELLS, MAP_COLUMNS, MAP_ROW, PageStats,
+    SurveyResults, TABLET_FROM, Viewport, ViewportClicks, click_map, page_elements, pages,
+    sessions_on_path, survey_results,
 };
 pub use people::*;
 pub use period::{Today, Window};

@@ -102,7 +102,7 @@ pub(super) const ROUTES: &[super::Route] = &[
         "GET",
         "/api/projects/{project}/pages/map",
         "read",
-        "One page's click map (`path`, required) over the last 30 days: cells of 1/50 of the viewport width by 20 page pixels as `[column, row, clicks, rage]`, busiest first (`cells` 1 to 3000, default 3000), the clicks with a position and their median viewport width, clicks per viewport class, and the 20 most clicked elements (label, feature, clicks, rage). `viewport` keeps one class.",
+        "One page's click map (`path`, required) over the last 28 whole days, or another period of at most 30 days with the board's `window`, `since` or `from`/`to` (`period` says which days were read): cells of 1/50 of the viewport width by 20 page pixels as `[column, row, clicks, rage]`, busiest first (`cells` 1 to 3000, default 3000), the clicks with a position and their median viewport width, clicks per viewport class, and the 20 most clicked elements (label, feature, clicks, rage, `people`, `tag`, and `at`: the middle of their clicks, `x` as a share of the width and `y` in page pixels). `scroll` gives the `people` who viewed the page, the `visits` whose scroll was measured and the share of them that reached each tenth of the page; `dead` the clicks that did nothing, per element, from the sessions recorded in the last 14 days: without a recording, `elements` is null and `note` says why. `viewport` keeps one class.",
     ),
     (
         "GET",

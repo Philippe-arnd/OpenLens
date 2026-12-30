@@ -31,6 +31,8 @@ pub(super) async fn click_map_for(
         filters,
         viewport: None,
         cells: None,
+        // Neither the page nor the overlay shows the rest.
+        clicks_only: true,
     };
     pages::GetClickMap::run(state, &Caller::default(), input).await
 }

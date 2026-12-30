@@ -576,7 +576,7 @@ async fn live(
 #[derive(Deserialize)]
 struct PagesQuery {
     #[serde(flatten)]
-    f: FilterQuery,
+    board: crate::board_query::BoardQuery,
     /// The page, for `/pages/map`.
     path: Option<String>,
     /// `mobile`, `tablet` or `desktop`.
@@ -598,15 +598,15 @@ async fn pages_list(
         Err(r) => return *r,
     };
     let input = pages::ListInput {
-        filters: q.f.filters("UTC"),
+        filters: q.board.f.filters("UTC"),
         project: p.id,
         viewport: q.viewport,
     };
     answer(pages::List::run(&state, &Caller::default(), input).await)
 }
 
-/// `GET /api/projects/{id}/pages/map?path=[&viewport=][&cells=]`:
-/// `pages.click_map` (#961).
+/// `GET /api/projects/{id}/pages/map?path=[&viewport=][&cells=]`, with the
+/// board's period: `pages.click_map` (#961, #1438).
 async fn pages_map(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -629,12 +629,17 @@ async fn pages_map(
             }
         },
     };
+    let filters = match q.board.filters("UTC") {
+        Ok(f) => f,
+        Err(e) => return err(StatusCode::UNPROCESSABLE_ENTITY, &e.to_string()),
+    };
     let input = pages::ClickMapInput {
-        filters: q.f.filters("UTC"),
+        filters,
         project: p.id,
         path: q.path.unwrap_or_default(),
         viewport: q.viewport,
         cells,
+        clicks_only: false,
     };
     answer(pages::GetClickMap::run(&state, &Caller::default(), input).await)
 }
