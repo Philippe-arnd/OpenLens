@@ -66,8 +66,6 @@
   .form-grid fieldset.field legend { margin-bottom: 6px; font-weight: 500; color: var(--ink); }
   .form-grid .field :is(input:not([type=checkbox], [type=radio]), select) { width: 100%; min-height: 38px; box-sizing: border-box;
     font-size: 14px; }
-  details.models > summary { cursor: pointer; font-size: 13px; font-weight: 500; color: var(--ink-2); }
-  details.models[open] > summary { margin-bottom: 14px; }
   .form-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding-top: 16px; border-top: 1px solid var(--line-2); }
   .form-foot p { margin: 0; color: var(--muted); font-size: var(--step--1); }
 

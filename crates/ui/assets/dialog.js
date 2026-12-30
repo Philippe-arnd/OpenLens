@@ -70,4 +70,13 @@
   }
   fromHash();
   window.addEventListener("hashchange", fromHash);
+  // A page that follows what happens (Uptime) loads again every so many
+  // seconds, but not over an open dialog or something typed.
+  var again = document.querySelector("[data-reload]"), typed = false;
+  if (again) {
+    document.addEventListener("input", function () { typed = true; });
+    setInterval(function () {
+      if (!typed && !document.querySelector("dialog[open], :popover-open")) location.reload();
+    }, again.dataset.reload * 1000);
+  }
 })();

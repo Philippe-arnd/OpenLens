@@ -177,9 +177,13 @@ fn a_reader_has_no_button() {
     let mut v = view(None);
     let html = uptime(&P, &v).into_string();
     assert!(!html.contains("plan-maintenance") && !html.contains("set-target"));
+    // Their page loads again by its header; one with forms by the script,
+    // which leaves alone what is being typed.
+    assert!(!html.contains("data-reload"));
     v.maintenance.admin = true;
     v.availability.admin = true;
     let html = uptime(&P, &v).into_string();
+    assert!(html.contains("data-reload=\"60\"") && html.contains("/assets/dialog/"));
     for id in ["plan-maintenance", "set-target"] {
         assert!(html.contains(&format!("popovertarget=\"{id}\"")));
         assert!(html.contains(&format!("id=\"{id}\"")));

@@ -288,7 +288,7 @@ pub(crate) fn empty(p: &ProjectInfo<'_>, host: &str) -> Markup {
     html! {
         section.empty {
             div.blob aria-hidden="true" {}
-            h1 { "Your board is warming up" }
+            h1 { "Waiting for the first events" }
             p { "No events yet for " strong { (p.name) } ". Nothing to configure here: your coding agent wires the app, drafts the feature map and backfills history." }
             h2 { "Ask your agent" }
             pre.copy { (ask) }

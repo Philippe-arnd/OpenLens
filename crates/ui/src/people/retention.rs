@@ -218,7 +218,7 @@ fn how_long(s: &openlens_engine::churn::Stay) -> Markup {
                     @if let Some(share) = at(30) { "After 30 days, " strong { (of_100(share)) " of 100" } " are still here. " }
                     @match s.median_days {
                         Some(d) => { "Half are gone by day " (d) "." }
-                        None => { "More than half are still here after 90 days." }
+                        None => { "Fewer than half have left so far." }
                     }
                 }
                 (survival_curve(&s.survival))

@@ -80,7 +80,8 @@
   if (d.open) {
     d.removeAttribute("open");
     d.showPopover();
-    history.replaceState(null, "", location.pathname);
+    // The address of a refused change answers a post alone.
+    history.replaceState(null, "", location.pathname.replace(/\/goals\/.*/, "/goals"));
   }
   document.querySelectorAll("a[data-set]").forEach(function (a) {
     a.addEventListener("click", function (e) {

@@ -220,6 +220,13 @@ pub(crate) fn visits_of(r: &Map<String, Value>) -> Visits {
     Visits::of(int(r, "good"), int(r, "visits"))
 }
 
+/// The UTC days `span` has a part of. A span that ends at midnight has none
+/// of the day that starts then.
+fn days_of(now: DateTime<Utc>, span: Span) -> std::ops::RangeInclusive<NaiveDate> {
+    let day = |secs| (now - Duration::seconds(secs)).date_naive();
+    day(span.start)..=day(span.end + 1)
+}
+
 /// The closed days read from `session_day`, and those that are unknown. The
 /// feature map plays no part in these values: a day rolled up with any
 /// version counts.
@@ -293,10 +300,8 @@ pub(crate) async fn read(
     if now.visits == 0 && before.visits == 0 {
         return Ok(None);
     }
-    let day = |secs| (r.now - Duration::seconds(secs)).date_naive();
-    let covered = !unknown
-        .iter()
-        .any(|d| *d >= day(previous.start) && *d <= day(previous.end));
+    let before_days = days_of(r.now, previous);
+    let covered = !unknown.iter().any(|d| before_days.contains(d));
     let vitals = VISIT_VITALS
         .iter()
         .map(|(name, c)| VitalVisits {
@@ -324,4 +329,27 @@ pub(crate) async fn read(
         vitals,
         daily,
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+    use super::*;
+
+    /// A day that cannot be read just after the period before says nothing
+    /// against that period: a comparison was left out for it.
+    #[test]
+    fn a_span_that_ends_at_midnight_leaves_out_the_day_that_starts_then() {
+        let day = |d: &str| d.parse::<NaiveDate>().unwrap();
+        let at = |t: &str| t.parse::<DateTime<Utc>>().unwrap();
+        let midnight = Span {
+            start: 15 * 86_400,
+            end: 8 * 86_400,
+        };
+        let days = days_of(at("2026-12-30T00:00:00Z"), midnight);
+        assert_eq!(days, day("2026-12-15")..=day("2026-12-21"));
+        // One that ends during a day has a part of it.
+        let days = days_of(at("2026-12-30T10:00:00Z"), midnight);
+        assert_eq!(days, day("2026-12-15")..=day("2026-12-22"));
+    }
 }

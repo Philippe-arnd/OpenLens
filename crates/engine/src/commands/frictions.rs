@@ -18,8 +18,9 @@ use crate::frictions::{self, Filter, Group, Pick, Sample, Session, derive};
 const MAX_FILTER: usize = 2048;
 /// Sessions whose events one query reads.
 const BATCH: usize = 25;
-/// Recorded session ids one query looks up among the events.
-const ID_BATCH: usize = 1000;
+/// Recorded session ids one query looks up among the events: an id has up to
+/// 64 characters, and a query over 20,000 is refused.
+const ID_BATCH: usize = 200;
 
 /// The input of `frictions.list`.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -171,6 +172,25 @@ fn joined<T>(r: Result<T, impl std::fmt::Display>) -> Result<T, Error> {
     r.map_err(|e| Error::Unavailable(format!("the recordings cannot be read: {e}")))
 }
 
+/// The sessions of `ids` with an event that `w` keeps, as the queries that
+/// find them, [`ID_BATCH`] ids at a time.
+fn id_queries(src: &str, w: &str, ids: &BTreeSet<String>) -> Vec<String> {
+    // Recording ids are `[A-Za-z0-9_-]{1,64}` (checked): safe as literals.
+    let ids: Vec<String> = ids
+        .iter()
+        .filter(|s| openlens_replay::valid_id(s))
+        .map(|s| format!("'{s}'"))
+        .collect();
+    ids.chunks(ID_BATCH)
+        .map(|batch| {
+            format!(
+                "SELECT DISTINCT session_id AS s FROM {src} WHERE {w} AND session_id IN ({})",
+                batch.join(", ")
+            )
+        })
+        .collect()
+}
+
 /// The sessions of `ids` with an event in `environment` in `[start, now)`
 /// (#1062); refused when the events cannot be read, so another
 /// environment's frictions never show instead.
@@ -194,18 +214,8 @@ async fn in_environment<H: Host>(
         crate::before(now, secs),
         crate::before(now, 0)
     );
-    // Recording ids are `[A-Za-z0-9_-]{1,64}` (checked): safe as literals.
-    let ids: Vec<String> = ids
-        .iter()
-        .filter(|s| openlens_replay::valid_id(s))
-        .map(|s| format!("'{s}'"))
-        .collect();
     let mut out = BTreeSet::new();
-    for batch in ids.chunks(ID_BATCH) {
-        let sql = format!(
-            "SELECT DISTINCT session_id AS s FROM {src} WHERE {w} AND session_id IN ({})",
-            batch.join(", ")
-        );
+    for sql in id_queries(src, &w, ids) {
         let r = host
             .query()
             .with_params(&params)
@@ -276,23 +286,13 @@ async fn all_sessions<H: Host>(
         .and_then(|r| r.get("n"))
         .and_then(serde_json::Value::as_i64)?;
 
-    // The recorded sessions with an event in the window. Recording ids
-    // are `[A-Za-z0-9_-]{1,64}` (checked): safe as literals; one that is
-    // not stays without events.
-    let ids: Vec<String> = recorded
-        .iter()
-        .filter(|s| openlens_replay::valid_id(s))
-        .map(|s| format!("'{s}'"))
-        .collect();
+    // The recorded sessions with an event in the window. One whose id is not
+    // valid stays without events.
+    if errors {
+        w.push_str(&format!(" AND {troubled}"));
+    }
     let mut matched = BTreeSet::new();
-    for batch in ids.chunks(ID_BATCH) {
-        let mut sql = format!(
-            "SELECT DISTINCT session_id AS s FROM {src} WHERE {w} AND session_id IN ({})",
-            batch.join(", ")
-        );
-        if errors {
-            sql.push_str(&format!(" AND {troubled}"));
-        }
+    for sql in id_queries(src, &w, recorded) {
         let r = host
             .query()
             .with_params(&params)
@@ -602,5 +602,27 @@ impl Command for List {
             r.note.push_str(PAGES_UNREAD);
         }
         Ok(r)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A query over 20,000 characters is refused, and the page then said that
+    /// the sessions could not be read. 600 is what two windows may give.
+    #[test]
+    fn the_queries_by_session_stay_under_the_longest_one_allowed() {
+        let ids: BTreeSet<String> = (0..600).map(|i| format!("{i:064}")).collect();
+        let map = openlens_featuremap::FeatureMap::default();
+        let src = crate::source(Some(&map));
+        let w = "date >= '2026-12-01' AND date <= '2026-12-30' AND environment = $env";
+        let all = id_queries(&src, w, &ids);
+        assert!(all.iter().all(|sql| sql.len() < 20_000));
+        for id in &ids {
+            let one = format!("'{id}'");
+            assert_eq!(all.iter().filter(|sql| sql.contains(&one)).count(), 1);
+        }
+        assert!(id_queries(&src, w, &BTreeSet::new()).is_empty());
     }
 }

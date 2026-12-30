@@ -791,7 +791,7 @@ mod tests {
              <script src=\"/assets/player/aa.js\" defer></script>\
              <script src=\"/assets/dialog/bb.js\" defer>alert(1)</script></head>\
              <body><main id=\"main\"><div class=\"board-waiting\" role=\"status\"><span class=\"spinner\"></span>\
-             <div><strong>Computing the board…</strong></div></div>\
+             <div><strong>Computing Home…</strong></div></div>\
              <div class=\"board\"><a class=\"card get-started-line\" href=\"/setup\"><b>Get started</b></a>\
              <section class=\"card now\"><a class=\"tone-bad\" href=\"/p/default/releases\"><span class=\"k\">\
              <span class=\"state-dot\"></span>Release v2</span></a>\
@@ -810,12 +810,7 @@ mod tests {
             "{out}"
         );
         assert_eq!(out.matches("<script").count(), 1, "{out}");
-        for gone in [
-            "Computing the board",
-            "Get started",
-            "1 of 5 done",
-            "fieldset",
-        ] {
+        for gone in ["Computing Home", "Get started", "1 of 5 done", "fieldset"] {
             assert!(!out.contains(gone), "{gone} left in {out}");
         }
         assert!(out.contains("Release v2"), "{out}");

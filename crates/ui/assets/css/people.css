@@ -10,17 +10,9 @@
 
 
   /* Each ⓘ anchors its own popover (ids: the CSP forbids style=). */
-  #kpi-churn-btn { anchor-name: --kpi-churn; }
-  #kpi-churn { position-anchor: --kpi-churn; }
   #kpi-net-change-btn { anchor-name: --kpi-net-change; }
   #kpi-net-change { position-anchor: --kpi-net-change; }
-  #kpi-at-risk-now-btn { anchor-name: --kpi-at-risk-now; }
-  #kpi-at-risk-now { position-anchor: --kpi-at-risk-now; }
   #kpi-median-lifetime-btn { anchor-name: --kpi-median-lifetime; }
   #kpi-median-lifetime { position-anchor: --kpi-median-lifetime; }
-  #kpi-reached-value-btn { anchor-name: --kpi-reached-value; }
-  #kpi-reached-value { position-anchor: --kpi-reached-value; }
-  #kpi-came-back-btn { anchor-name: --kpi-came-back; }
-  #kpi-came-back { position-anchor: --kpi-came-back; }
 }
 

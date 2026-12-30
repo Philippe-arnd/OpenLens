@@ -20,7 +20,6 @@
     :is(button, .btn):active { scale: .97; }
     tbody td { transition: background-color 120ms; }
     .spark .bar { transition: fill 120ms; }
-    a.stretch .details { transition: opacity 150ms; }
 
     /* The logo morphs slowly; the board's wait indicators move on their own */
     .blob { animation: morph 8s ease-in-out infinite; }
@@ -37,8 +36,8 @@
     @keyframes ol-slide { from { transform: translateX(-100%); } to { transform: translateX(340%); } }
 
     /* Linked cards lift a little */
-    a.card, .card:has(a.stretch) { transition: translate 200ms var(--ease-out), box-shadow 200ms var(--ease-out), border-color 200ms; }
-    a.card:hover, .card:has(a.stretch):hover { translate: 0 -2px; box-shadow: var(--shadow), 0 6px 18px -8px color-mix(in oklab, var(--ink) 18%, transparent); }
+    a.card { transition: translate 200ms var(--ease-out), box-shadow 200ms var(--ease-out), border-color 200ms; }
+    a.card:hover { translate: 0 -2px; box-shadow: var(--shadow), 0 6px 18px -8px color-mix(in oklab, var(--ink) 18%, transparent); }
 
     /* Content arrives in order: the page, the board's parts, the focus grid, the numbers */
     main > :not(.page-tools, .subnav, .page-body), .page-body > *, .board > *, .focus-grid > *, .kpis > * { animation: rise 420ms var(--ease-out) both; }

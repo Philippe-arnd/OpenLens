@@ -74,12 +74,12 @@ pub(crate) fn parts(pid: &str, d: &Digest) -> Markup {
         }
         @if !d.frictions.is_empty() {
             (crate::features::table_card(
-                "Frictions in the recorded sessions",
+                "Struggles in the recorded sessions",
                 html! {
-                    h2 { (icon("alert")) "Frictions in the recorded sessions" }
+                    h2 { (icon("alert")) "Struggles in the recorded sessions" }
                     @if links { a href={ "/p/" (pid) "/replays" } { "Watch the recordings" } }
                 },
-                html! { th scope="col" { "Friction" } @if links { th scope="col" { "Page" } } (th_num("Sessions")) (th_num("Week before")) },
+                html! { th scope="col" { "Struggle" } @if links { th scope="col" { "Page" } } (th_num("Sessions")) (th_num("Week before")) },
                 html! { @for f in &d.frictions {
                     tr {
                         th scope="row" {
@@ -94,8 +94,8 @@ pub(crate) fn parts(pid: &str, d: &Digest) -> Markup {
                 html! {},
             ))
         }
-        @if not_read(d, "the frictions") {
-            section.card.pad { h2 { (icon("alert")) "Frictions in the recorded sessions" } p.muted { "They could not be read now." } }
+        @if not_read(d, "the struggles") {
+            section.card.pad { h2 { (icon("alert")) "Struggles in the recorded sessions" } p.muted { "They could not be read now." } }
         }
         @if !d.vitals.is_empty() {
             (crate::features::table_card(

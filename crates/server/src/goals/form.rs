@@ -222,7 +222,9 @@ async fn read(
     let tz = crate::auth::tz_for(state, headers);
     match cmd::evaluate(state, &p, &tz).await {
         Ok(ev) => Ok((p, ev)),
-        Err(_) => Err(oops("The board is unavailable.")),
+        Err(_) => Err(oops(
+            "The numbers could not be read now, so nothing was saved. Go back and try again in a moment.",
+        )),
     }
 }
 

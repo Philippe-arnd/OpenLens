@@ -15,7 +15,7 @@ fn the_waiting_panel_says_the_wait_and_hides_when_the_board_follows() {
         key: "k",
     };
     let known = board_shell(&p, Some(4), &Filters::default()).into_string();
-    assert!(known.contains("Computing the board…"), "{known}");
+    assert!(known.contains("Computing Home…"), "{known}");
     assert!(known.contains("about 4 s"), "{known}");
     assert!(
         known.contains(r#"class="board-waiting" role="status" aria-live="polite""#),
@@ -142,7 +142,7 @@ fn an_empty_board_behind_a_share_link_shows_no_setup() {
         "/c.js",
         "data-key",
         "agents.md",
-        "warming up",
+        "Waiting for the first events",
         "project key",
     ] {
         assert!(!html.contains(setup), "{setup}: {html}");

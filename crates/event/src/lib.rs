@@ -53,8 +53,6 @@ pub mod names {
     pub const PAGEVIEW: &str = "$pageview";
     /// A click on an interactive element.
     pub const CLICK: &str = "$click";
-    /// A form submission.
-    pub const SUBMIT: &str = "$submit";
     /// The user was identified; `$set` carries role/account/plan.
     pub const IDENTIFY: &str = "$identify";
     /// A feature was used (task start).
