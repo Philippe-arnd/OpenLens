@@ -64,7 +64,7 @@ fn places() -> Vec<Page> {
 /// Other words that find a page, such as the name it had: (path, words).
 const ALIASES: &[(&str, &[&str])] = &[
     ("", &["focus board", "dashboard", "board"]),
-    ("/features", &["feature map"]),
+    ("/map", &["feature map"]),
     ("/breakdown?by=role", &["breakdown"]),
 ];
 
@@ -440,7 +440,7 @@ mod tests {
         assert!(exact[0].href.ends_with("/errors"));
         // By the name it had, too.
         for (old, path) in [
-            ("feature map", "/p/app/features"),
+            ("feature map", "/p/app/map"),
             ("Focus board", "/p/app"),
             ("dashboard", "/p/app"),
             ("tickets", "/p/app/tickets"),

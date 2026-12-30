@@ -218,6 +218,7 @@ pub(crate) fn erased(state: &AppState, project: &str) {
     state.boards.forget(project);
     let c = &state.caches;
     c.board_jobs.forget(project);
+    c.forget_drafts(project);
     c.ask_briefs.remove(&project.to_owned());
     c.ask_last_sent.remove(&project.to_owned());
     // Kept per link and per map: every project's go.
@@ -713,50 +714,4 @@ pub(crate) async fn export(
         r.headers_mut().insert(header::CONTENT_DISPOSITION, v);
     }
     r
-}
-
-/// What the audit log says when it cannot be read: it does not look like a
-/// log where nothing happened (#1277).
-const AUDIT_UNREAD: &str = "The audit log could not be read now";
-
-/// `GET /audit` (admins).
-pub(crate) async fn audit_page(_: crate::access::Admin, State(state): State<AppState>) -> Response {
-    let log = match state.meta.audit_log(500) {
-        Ok(log) => log,
-        Err(e) => {
-            return html_page(
-                StatusCode::SERVICE_UNAVAILABLE,
-                openlens_ui::message(AUDIT_UNREAD, &e.to_string()),
-            );
-        }
-    };
-    let rows: Vec<(String, String, Option<String>, String, String)> = log
-        .into_iter()
-        .map(|(at, a, p, act, d)| {
-            let when = chrono::DateTime::from_timestamp(at, 0).map_or_else(String::new, |t| {
-                t.format("%Y-%m-%d %H:%M:%S UTC").to_string()
-            });
-            (when, a, p, act, d)
-        })
-        .collect();
-    html_page(StatusCode::OK, openlens_ui::audit(&rows))
-}
-
-/// `GET /api/audit` (bearer).
-pub(crate) async fn api_audit(State(state): State<AppState>, headers: HeaderMap) -> Response {
-    if !auth::has_bearer(&state, &headers) {
-        return crate::apierr::json(StatusCode::UNAUTHORIZED, "admin bearer token required");
-    }
-    let log = match state.meta.audit_log(1000) {
-        Ok(log) => log,
-        Err(e) => {
-            let why = format!("{AUDIT_UNREAD}: {e}");
-            return crate::apierr::json(StatusCode::SERVICE_UNAVAILABLE, why);
-        }
-    };
-    let rows: Vec<_> = log
-        .into_iter()
-        .map(|(at, actor, project, action, detail)| json!({ "at": at, "actor": actor, "project": project, "action": action, "detail": detail }))
-        .collect();
-    Json(json!({ "audit": rows })).into_response()
 }

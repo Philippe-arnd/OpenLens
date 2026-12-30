@@ -15,7 +15,7 @@ async fn releases_that_cannot_be_read_are_not_an_app_without_releases() {
         .map
         .unwrap();
     h.meta().lose_table_for_tests("deploys").unwrap();
-    let s = subtraction::read(&h, &p.id, "production", &map, 1)
+    let s = subtraction::read(&h, &p.id, "production", &map, 1, subtraction::EFFORT_DAYS)
         .await
         .unwrap();
     let why = s.effort_unknown.unwrap();
@@ -27,7 +27,7 @@ async fn releases_that_cannot_be_read_are_not_an_app_without_releases() {
 /// its changes: it is not one more.
 #[tokio::test]
 async fn only_the_releases_that_are_out_count() {
-    let (h, p) = TestHost::new();
+    let (mut h, p) = TestHost::new();
     let map = parse("features:\n  - key: checkout\n    name: Checkout\n    entry: { routes: ['/checkout'] }\n    paths: ['src/checkout/**']\n")
         .map
         .unwrap();
@@ -52,8 +52,20 @@ async fn only_the_releases_that_are_out_count() {
         };
         h.meta().record_deploy(&p.id, &d, now).unwrap();
     }
-    let s = subtraction::read(&h, &p.id, "production", &map, 1)
+    let s = subtraction::read(&h, &p.id, "production", &map, 1, subtraction::EFFORT_DAYS)
         .await
         .unwrap();
     assert_eq!(s.releases, 2, "v1 and v3");
+    // The changes alone, for a list: the same count and the same reason,
+    // without a query on anything.
+    let reads = openlens_query::Reads::default();
+    h.note_reads(&reads);
+    let light = subtraction::changes(&h, &p.id, "production", &map, subtraction::EFFORT_DAYS);
+    assert!(reads.take().is_empty(), "the light read runs no query");
+    assert_eq!(light.releases, s.releases);
+    assert_eq!(light.effort_unknown, s.effort_unknown);
+    assert_eq!(
+        light.features[0].effort_unknown,
+        s.features[0].effort_unknown
+    );
 }

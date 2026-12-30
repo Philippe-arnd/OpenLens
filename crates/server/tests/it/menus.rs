@@ -95,7 +95,7 @@ async fn the_main_pages_say_the_new_names_only() {
         "/p/default/audience",
         "/p/default/retention",
         "/p/default/churn",
-        "/p/default/features",
+        "/p/default/map",
         "/p/default/goals",
         "/p/default/digest",
         "/p/default/setup",

@@ -5,7 +5,7 @@ use openlens_engine::commands::{Caller, Command, Error};
 
 use crate::AppState;
 
-async fn status(state: &AppState, project: &str) -> Result<GoalsStatus, Error> {
+pub(super) async fn status(state: &AppState, project: &str) -> Result<GoalsStatus, Error> {
     let input = ProjectInput {
         project: project.to_owned(),
     };
@@ -29,8 +29,8 @@ pub(super) async fn section(state: &AppState, project: &str) -> Result<String, E
 }
 
 /// The result of the `goals` tool.
-pub(super) async fn table(state: &AppState, project: &str) -> Result<String, Error> {
-    let GoalsStatus { missed, goals } = status(state, project).await?;
+pub(super) fn table(s: &GoalsStatus) -> String {
+    let GoalsStatus { missed, goals } = s;
     let mut t = String::from("goal\tstatus");
     for (l, s) in goals {
         t.push_str(&format!("\n{l}\t{s}"));
@@ -38,5 +38,5 @@ pub(super) async fn table(state: &AppState, project: &str) -> Result<String, Err
     for o in missed {
         t.push_str(&format!("\nobjective missed: {o}\t"));
     }
-    Ok(t)
+    t
 }

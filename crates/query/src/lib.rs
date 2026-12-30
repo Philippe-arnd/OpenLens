@@ -56,6 +56,7 @@ mod summary;
 pub use openlens_storage::DaySize;
 pub use openlens_storage::rollup::last_closed;
 pub use rollup::{DayFeatures, ERROR_COUNT, INTERACTION, OCCURRENCES, SAMPLE_WEIGHT};
+pub use rollup::{PAINTED_WHEN_SHOWN_MS, VISIT_VITALS, visit_vitals_sql, waited};
 use summary::FactsCache;
 pub use summary::RawSummary;
 mod typed;

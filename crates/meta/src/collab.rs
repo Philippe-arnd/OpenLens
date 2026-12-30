@@ -2,10 +2,53 @@
 
 use super::*;
 
+/// One entry of the audit log with its id ([`Meta::audit_find`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AuditRow {
+    /// Its id: larger is newer.
+    pub id: i64,
+    /// When (Unix seconds).
+    pub at: i64,
+    /// Who, as stored.
+    pub actor: String,
+    /// The project it is about, if one.
+    pub project: Option<String>,
+    /// The code of what was done, such as `goal.set`.
+    pub action: String,
+    /// What was set.
+    pub detail: String,
+}
+
+/// Which entries [`Meta::audit_find`] reads. An empty text keeps them all.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct AuditFind<'a> {
+    /// In the code, the detail, the project, or who did it.
+    pub text: &'a str,
+    /// Of this project only.
+    pub project: &'a str,
+    /// Who did it: a part of a name, an email or a token's label.
+    pub actor: &'a str,
+    /// Older than this entry.
+    pub before: Option<i64>,
+    /// At most this many, 1 to 1000.
+    pub limit: usize,
+}
+
+/// The columns a store made by an older version does not have.
+pub(super) fn migrate(c: &Connection) -> rusqlite::Result<()> {
+    let has_note: bool = c
+        .prepare("SELECT 1 FROM pragma_table_info('share_links') WHERE name = 'note'")?
+        .exists([])?;
+    if !has_note {
+        c.execute_batch("ALTER TABLE share_links ADD COLUMN note TEXT NOT NULL DEFAULT ''")?;
+    }
+    Ok(())
+}
+
 impl Meta {
-    /// Create a share link; returns `(link, token)`. At most 50 active
-    /// links per project.
-    pub fn create_share_link(&self, new: &NewShareLink<'_>) -> Result<(ShareLink, String)> {
+    /// Create a share link; returns `(link, token)`, or `None` when its form
+    /// (`once`) already made one. At most 50 active links per project.
+    pub fn create_share_link(&self, new: &NewShareLink<'_>) -> Result<Option<(ShareLink, String)>> {
         let NewShareLink {
             project,
             scope,
@@ -14,14 +57,35 @@ impl Meta {
             embed,
             expires_at,
             created_by,
+            note,
+            once,
         } = *new;
         if scope != "board" && scope != "digest" {
             return Err(MetaError::Invalid("scope must be board or digest"));
         }
+        let note = note.trim();
+        if note.chars().count() > SHARE_NOTE_MAX || note.chars().any(char::is_control) {
+            return Err(MetaError::Invalid(
+                "a note is one line of at most 80 characters",
+            ));
+        }
         let now = Utc::now().timestamp();
-        let id = token(10);
+        let id = once.map_or_else(
+            || token(10),
+            |once| {
+                let mut id = sha256_hex(&format!("share:{project}:{once}"));
+                id.truncate(20);
+                id
+            },
+        );
         let secret = format!("sh_{}", token(32));
         self.with(|c| {
+            let made = c
+                .prepare("SELECT 1 FROM share_links WHERE id = ?1")?
+                .exists([&id])?;
+            if made {
+                return Ok(None);
+            }
             let active: i64 = c.query_row(
                 "SELECT count(*) FROM share_links WHERE project = ?1 AND (expires_at IS NULL OR expires_at > ?2)",
                 params![project, now],
@@ -31,16 +95,16 @@ impl Meta {
                 return Err(MetaError::Invalid("at most 50 active share links per project; revoke some"));
             }
             c.execute(
-                "INSERT INTO share_links (hash, id, project, scope, environment, release, embed, expires_at, created_at, created_by) \
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
-                params![sha256_hex(&secret), id, project, scope, environment, release, embed, expires_at, now, created_by],
+                "INSERT INTO share_links (hash, id, project, scope, environment, release, embed, expires_at, created_at, created_by, note) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+                params![sha256_hex(&secret), id, project, scope, environment, release, embed, expires_at, now, created_by, note],
             )?;
             let link = c.query_row(
                 &format!("SELECT {SHARE_COLS} FROM share_links WHERE id = ?1"),
                 [&id],
                 share_from_row,
             )?;
-            Ok((link, secret))
+            Ok(Some((link, secret)))
         })
     }
 
@@ -185,6 +249,56 @@ impl Meta {
                 params![Utc::now().timestamp(), actor, project, action, detail],
             )?;
             Ok(())
+        })
+    }
+
+    /// The entries of the audit log that `find` asks for, newest first. What
+    /// it looks for is bound as a value. Upper and lower case are the same
+    /// for the letters A to Z.
+    pub fn audit_find(&self, find: &AuditFind<'_>) -> Result<Vec<AuditRow>> {
+        let limit = i64::try_from(find.limit.clamp(1, 1000)).unwrap_or(1000);
+        self.read(|c| {
+            // A person is stored by email, alone or as a token's owner: the
+            // name is the account's.
+            let by = |n: u8| {
+                format!(
+                    "(instr(lower(a.actor), ?{n}) > 0 OR EXISTS (SELECT 1 FROM users u \
+                      WHERE instr(lower(u.name), ?{n}) > 0 AND (a.actor = u.email \
+                      OR substr(a.actor, -length(u.email) - 4) = ' of ' || u.email)))"
+                )
+            };
+            let mut st = c.prepare(&format!(
+                "SELECT a.id, a.at, a.actor, a.project, a.action, a.detail FROM audit a \
+                 WHERE (?1 IS NULL OR a.id < ?1) AND (?2 = '' OR a.project = ?2) \
+                 AND (?3 = '' OR {}) \
+                 AND (?4 = '' OR instr(lower(a.action), ?4) > 0 OR instr(lower(a.detail), ?4) > 0 \
+                      OR instr(lower(coalesce(a.project, '')), ?4) > 0 OR {}) \
+                 ORDER BY a.id DESC LIMIT ?5",
+                by(3),
+                by(4)
+            ))?;
+            let rows = st
+                .query_map(
+                    params![
+                        find.before,
+                        find.project,
+                        find.actor.to_ascii_lowercase(),
+                        find.text.to_ascii_lowercase(),
+                        limit
+                    ],
+                    |r| {
+                        Ok(AuditRow {
+                            id: r.get(0)?,
+                            at: r.get(1)?,
+                            actor: r.get(2)?,
+                            project: r.get(3)?,
+                            action: r.get(4)?,
+                            detail: r.get(5)?,
+                        })
+                    },
+                )?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            Ok(rows)
         })
     }
 

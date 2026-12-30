@@ -291,11 +291,11 @@ async fn a_feature_map_that_cannot_be_read_is_an_error() {
     let owner = login_cookie(&h).await;
     let map = "features:\n  - key: docs\n    name: Docs\n    entry: { routes: ['/docs/*'] }\n";
     h.state.meta.save_feature_map("default", map).unwrap();
-    let none = get(&h, "/p/default/features?v=9", Some(&owner), false).await;
+    let none = get(&h, "/p/default/map?v=9", Some(&owner), false).await;
     assert_eq!(none.status(), StatusCode::NOT_FOUND, "no such version");
     let pages = [
-        "/p/default/features",
-        "/p/default/features?v=1",
+        "/p/default/map",
+        "/p/default/map?v=1",
         "/p/default/features/docs",
         "/p/default/features/map.yaml",
     ];
@@ -311,7 +311,7 @@ async fn a_feature_map_that_cannot_be_read_is_an_error() {
         assert!(body_text(r).await.contains("could not be read now"));
     }
     let form = "action=check&yaml=features%3A+%5B%5D";
-    let (s, html) = post_form_body(&h, "/p/default/features", &owner, form).await;
+    let (s, html) = post_form_body(&h, "/p/default/map", &owner, form).await;
     assert_eq!(s, StatusCode::SERVICE_UNAVAILABLE, "{html}");
     for uri in api {
         let (s, v) = crate::team::api_as(&h, "GET", &uri, "adm_test", "").await;

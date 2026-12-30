@@ -296,6 +296,8 @@ impl Board {
     pub fn share_findings(&mut self) {
         self.analysed.for_share();
         self.share_people();
+        // The words of the app, and its pages.
+        self.top_errors = None;
         for t in &mut self.in_flight.tickets {
             t.title.clear();
             if let Stage::Measured { evidence, by, .. } = &mut t.stage {

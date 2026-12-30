@@ -68,6 +68,7 @@ const PAGES: &[&str] = &[
     "goals",
     "handbook",
     "handbook.md",
+    "map",
     "pages",
     "releases",
     "retention",

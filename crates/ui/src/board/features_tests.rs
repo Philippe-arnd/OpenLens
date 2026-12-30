@@ -23,6 +23,8 @@ pub(super) fn used(key: &str, users: i64, completed_users: i64) -> openlens_engi
         success_rate: (users > 0).then(|| (completed_users as f64 / users as f64).min(1.0)),
         success_of: users,
         declared: true,
+        before: None,
+        no_before: None,
     }
 }
 
@@ -71,7 +73,7 @@ fn a_success_every_user_reaches_is_listed_and_its_finding_named() {
     assert!(card.contains("/features/home?"), "{card}");
     assert!(card.contains("every user reached"), "{card}");
     // It links to the Map health finding, which carries that anchor.
-    let prefix = "href=\"/p/p1/features#";
+    let prefix = "href=\"/p/p1/map#";
     let at = card.find(prefix).unwrap() + prefix.len();
     let anchor = &card[at..at + card[at..].find('"').unwrap()];
     let h = openlens_engine::MapHealth {
@@ -94,7 +96,7 @@ fn a_success_every_user_reaches_is_listed_and_its_finding_named() {
     );
     // The shared board, without a login, names it and drops the link.
     let shared = render_shared(|| features::features("p1", &Filters::default(), &b)).into_string();
-    assert!(!shared.contains("/features#"), "{shared}");
+    assert!(!shared.contains("/map#"), "{shared}");
     assert!(tasks(&shared).contains("home"), "{shared}");
 }
 

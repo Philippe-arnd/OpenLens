@@ -18,7 +18,7 @@ const TASKS: usize = 4;
 /// The map health finding for a success event every user reaches.
 fn always_finding(pid: &str, key: &str) -> String {
     format!(
-        "/p/{pid}/features#{}",
+        "/p/{pid}/map#{}",
         crate::features::finding_anchor("success_always", Some(key))
     )
 }
@@ -108,7 +108,7 @@ pub(super) fn features(pid: &str, f: &Filters, b: &Board) -> Markup {
             div.section-head {
                 h2 id="use-h" { "What people use most" } // no_detail: the link beside it and each row open their pages
                 @if !shared() && !b.features.is_empty() {
-                    a.small href=(detail_url(pid, "/features", f)) {
+                    a.small href=(detail_url(pid, "/map", f)) {
                         "All features"
                     }
                 }
@@ -229,7 +229,7 @@ fn tasks(pid: &str, f: &Filters, b: &Board) -> Markup {
             }
             @if !shared() {
                 p.small {
-                    a href=(detail_url(pid, "/features", f)) { "All tasks" }
+                    a href=(detail_url(pid, "/map", f)) { "All tasks" }
                     " · "
                     a href=(detail_url(pid, "/flows?to=success", f)) { "Paths to success" }
                 }

@@ -434,6 +434,18 @@ pub(crate) fn stats_sql(w: &str, extra: Option<&str>, limit: usize) -> String {
     build_stats_sql(w, extra, limit, false)
 }
 
+/// The start of the last statistics of the route `name` (`METHOD /route`, a
+/// bound value) where `w` holds: one row, `last`.
+pub(crate) fn last_stats_sql(w: &str, name: &str) -> String {
+    let route = attr_sql("http\\.route", "\"((?:[^\"\\\\]|\\\\.){1,300})\"");
+    let method = attr_sql("http\\.request\\.method", "\"([A-Z]{1,10})\"");
+    format!(
+        "SELECT CAST(max(timestamp) AS VARCHAR) AS last FROM raw_events \
+         WHERE event = '{event}' AND {w} AND concat({method}, ' ', {route}) = {name}",
+        event = openlens_event::names::REQUEST_STATS,
+    )
+}
+
 /// [`stats_sql`] with the data-store sums of [`STORE_KINDS`] (#772):
 /// `<kind>_calls`, `<kind>_calls_max`, `<kind>_time_s`, `<kind>_wait_s`.
 /// Only the reads that show them pay for the extra columns.

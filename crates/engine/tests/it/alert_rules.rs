@@ -531,6 +531,11 @@ async fn routes_and_hosts_are_read_from_their_statistics() {
             ("pay", Outcome::Firing, Some(90.0)),
         ]
     );
+    // A silence is measured from the last statistics of the route.
+    let alive = view(&h, &p, "alive").await.gauge.unwrap();
+    assert!(alive.value_at < alive.limit_at, "{alive:?}");
+    let gone = view(&h, &p, "gone").await.gauge.unwrap();
+    assert!(gone.value_at > gone.limit_at, "{gone:?}");
     let any = view(&h, &p, "any").await.check.unwrap();
     assert!(any.text.contains("GET /orders"), "{}", any.text);
 }
@@ -654,4 +659,46 @@ async fn a_cut_read_of_the_routes_never_misses_the_worst_one_in_silence() {
     let c = view(&h, &p, "hour").await.check.unwrap();
     assert_eq!(c.outcome, Outcome::NotRead);
     assert!(c.text.contains("too many routes"), "{}", c.text);
+}
+
+/// The gauge of a rule on silence, and of one on new errors, as the pass
+/// leaves them.
+#[tokio::test]
+async fn a_rule_says_how_close_it_is_to_its_limit() {
+    let (h, p) = TestHost::new();
+    let now = Utc::now();
+    set(
+        &h,
+        &p,
+        "silence",
+        json!({"measure": "events", "condition": "nothing"}),
+    )
+    .await
+    .unwrap();
+    set(&h, &p, "new", json!({"measure": "new_error", "value": 2}))
+        .await
+        .unwrap();
+    let before = view(&h, &p, "silence").await;
+    assert!(before.gauge.is_none() && before.no_gauge.is_some());
+
+    let boom = r#"{"$message":"boom","$source":"/app.js:1:2"}"#;
+    store(
+        &h,
+        &[
+            ev(1, "$pageview", "u1", now - Duration::minutes(50), "{}"),
+            ev(2, "$error", "u1", now - Duration::minutes(30), boom),
+        ],
+    );
+    tick(&h, &p, now).await;
+    let silence = view(&h, &p, "silence").await;
+    assert!(silence.no_gauge.is_none());
+    let g = silence.gauge.unwrap();
+    // 30 minutes of 60: since the last event, not the first.
+    assert_eq!((g.value.as_str(), g.limit.as_str()), ("30 min", "1 h"));
+    assert!((g.value_at * 2.0 - g.limit_at).abs() < 0.01, "{g:?}");
+    // One person met it, and the rule asks for more than two.
+    let new = view(&h, &p, "new").await;
+    assert_eq!(new.check.unwrap().outcome, Outcome::Ok);
+    let g = new.gauge.unwrap();
+    assert!(g.value_at > 0.0 && g.value_at < g.limit_at, "{g:?}");
 }
