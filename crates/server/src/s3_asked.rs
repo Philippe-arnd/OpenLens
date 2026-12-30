@@ -264,7 +264,7 @@ async fn page_delete(
     }
     let done = delete_for(&state, &headers, project).await;
     let done = done.map(|l| format!("Deleting {} files on S3, in the background.", l.objects));
-    crate::storage::after(&state, done.map_err(|e| e.to_string())).await
+    crate::storage::after(&state, &headers, done.map_err(|e| e.to_string())).await
 }
 
 /// `POST /settings/storage/bring-back`.
@@ -275,7 +275,7 @@ async fn page_bring_back(
 ) -> Response {
     let done = bring_back_for(&state, &headers).await;
     let done = done.map(|c| format!("Bringing {} days back from S3, in the background.", c.days));
-    crate::storage::after(&state, done.map_err(|e| e.to_string())).await
+    crate::storage::after(&state, &headers, done.map_err(|e| e.to_string())).await
 }
 
 #[cfg(test)]

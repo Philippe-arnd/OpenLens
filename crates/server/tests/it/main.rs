@@ -103,6 +103,7 @@ mod setup;
 mod share_notes;
 mod slo;
 mod status_page;
+mod storage_lines;
 mod subtraction;
 mod survey_access;
 mod survey_texts;

@@ -28,6 +28,9 @@ pub enum Confirm {
     Revoke,
     /// Rotate a secret: the capture key or the deploy hook URL (#681).
     Rotate,
+    /// Move the old days of events to S3, which becomes their only copy
+    /// (Storage, #1429).
+    Move,
 }
 
 impl Confirm {
@@ -41,6 +44,7 @@ impl Confirm {
             "remove" => Some(Self::Remove),
             "revoke" => Some(Self::Revoke),
             "rotate" => Some(Self::Rotate),
+            "move" => Some(Self::Move),
             _ => None,
         }
     }
@@ -55,6 +59,7 @@ impl Confirm {
             Self::Remove => "remove",
             Self::Revoke => "revoke",
             Self::Rotate => "rotate",
+            Self::Move => "move",
         }
     }
 
