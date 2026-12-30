@@ -11,7 +11,7 @@
 //! reload would wipe what they type). Beside the checklist (under it on
 //! a phone, #857), the *Now* line and what the agent did (#805,
 //! `setup_activity`). Once the required steps are done, the page stops
-//! refreshing and leads to the Focus board (#857).
+//! refreshing and leads to Home (#857).
 
 use openlens_engine::commands::setup::{Activity, By, ProjectSetup, ProjectStep};
 
@@ -343,7 +343,7 @@ pub fn setup_progress_page(p: &ProjectInfo<'_>, s: &ProjectSetup, v: &SetupProgr
                     }
                     @if s.complete() {
                         div.actions.setup-done {
-                            a.btn.primary href={ "/p/" (url_enc(p.id)) } { (icon("board")) "Go to the Focus board" }
+                            a.btn.primary href={ "/p/" (url_enc(p.id)) } { (icon("board")) "Go to Home" }
                         }
                     }
                 }
@@ -462,7 +462,7 @@ mod tests {
 
     /// #857: what the agent does comes after the steps in the page (so a
     /// phone shows the steps first), and once the required steps are done
-    /// the page leads to the Focus board and stops refreshing.
+    /// the page leads to Home and stops refreshing.
     #[test]
     fn a_set_up_project_leads_to_the_focus_board_and_holds_still() {
         use openlens_engine::commands::setup::activity::{Now, NowState};
@@ -493,13 +493,13 @@ mod tests {
         let html = setup_progress_page(&p, &s, &v).into_string();
         let steps = html.find("aria-label=\"Setup progress\"");
         assert!(steps.is_some() && steps < html.find("id=\"now-h\""));
-        assert!(!html.contains("Go to the Focus board"));
+        assert!(!html.contains("Go to Home"));
         for st in &mut s.steps {
             st.done = true;
         }
         s.done = s.total;
         let html = setup_progress_page(&p, &s, &v).into_string();
-        assert!(html.contains("href=\"/p/shop\"") && html.contains("Go to the Focus board"));
+        assert!(html.contains("href=\"/p/shop\"") && html.contains("Go to Home"));
         assert!(!html.contains("http-equiv=\"refresh\""));
     }
 }

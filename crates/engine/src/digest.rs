@@ -636,7 +636,7 @@ pub fn digest_markdown(project_name: &str, board_url: &str, d: &Digest) -> Strin
     }
     let a_day = if d.population.is_some() { " a day" } else { "" };
     s.push_str(&format!(
-        "- **Active users{a_day}:** {} {}\n",
+        "- **Active people{a_day}:** {} {}\n",
         d.users.now,
         people_trend(&d.users)
     ));
@@ -726,7 +726,7 @@ pub fn digest_markdown(project_name: &str, board_url: &str, d: &Digest) -> Strin
         ));
         for (name, points) in &a.falls {
             s.push_str(&format!(
-                "- {name}: {points} points of active users against the 30 days before\n"
+                "- {name}: {points} points of active people against the 30 days before\n"
             ));
         }
     }

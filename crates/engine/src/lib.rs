@@ -103,6 +103,7 @@ pub mod feedback_themes;
 mod filters;
 /// Findings: the conclusions the agent and the owner record (#1144, D-209).
 pub mod findings;
+pub mod first_success;
 pub mod flows;
 pub mod forms;
 /// The session digest's friction moments grouped across recorded
@@ -156,6 +157,7 @@ pub mod recurring;
 pub mod relations;
 /// The features each release touched, from its changed files and the map's
 /// code paths (#576).
+pub mod release_changes;
 pub mod release_features;
 /// The git host link, read side: commits, pull requests and notes per
 /// release (#574, D-093).
@@ -204,7 +206,10 @@ pub mod vital_parts;
 pub mod vitals;
 mod weeks;
 mod whole;
-pub use acquisition::{AcquisitionRow, SIGNED_IN_ANONYMOUSLY, Touch, acquisition, never_linked};
+pub use acquisition::{
+    AcquisitionName, AcquisitionReport, AcquisitionRow, AcquisitionSteps, SIGNED_IN_ANONYMOUSLY,
+    Touch, acquisition, acquisition_report, never_linked,
+};
 pub use board::{board, board_reusing};
 pub use board_cost::{Estimate, estimate};
 pub use board_curves::{CurveDay, Curves, FeatureCurve};
@@ -243,9 +248,9 @@ pub use mapdays::feature_relations;
 pub use maphealth::{FeatureContext, MapHealth, feature_context, map_health, map_health_in};
 pub use page_period::PagePeriod;
 pub use pages::{
-    ClickMap, DESKTOP_FROM, Hotspot, MAP_CELLS, MAP_COLUMNS, MAP_ROW, PageStats, SurveyResults,
-    TABLET_FROM, Viewport, ViewportClicks, click_map, page_elements, pages, sessions_on_path,
-    survey_results,
+    ClickMap, DESKTOP_FROM, Element, Hotspot, MAP_CELLS, MAP_COLUMNS, MAP_ROW, PageStats,
+    SurveyResults, TABLET_FROM, Viewport, ViewportClicks, click_map, page_elements, pages,
+    sessions_on_path, survey_results,
 };
 pub use people::*;
 pub use period::{Today, Window};

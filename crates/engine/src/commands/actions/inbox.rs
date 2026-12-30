@@ -38,6 +38,18 @@ pub struct Inbox {
     pub unavailable: Vec<String>,
 }
 
+/// Is the finding of `a` gone, with nothing left to decide? See [`split`].
+fn gone(a: &Action, unread: bool) -> bool {
+    !unread
+        && !a.current
+        && (a.state == State::New || (a.state == State::Proposed && a.finding.kind == noted::KIND))
+}
+
+/// Does `a` wait for a person's decision?
+pub(super) fn waits(a: &Action, unread: bool) -> bool {
+    matches!(a.state, State::New | State::Proposed) && !gone(a, unread)
+}
+
 /// The actions waiting for a decision, the proposed ones first, and the
 /// others but the dismissed ones, the ones an agent was asked about first
 /// (pure). Both keep the order of `all` otherwise.
@@ -47,16 +59,10 @@ pub struct Inbox {
 /// finding: that one was closed, or asks for nothing any more. With
 /// `unread`, a source could not be read, so a missing finding is not gone.
 pub(super) fn split(all: Vec<Action>, unread: bool) -> (Vec<Action>, Vec<Action>) {
-    let gone = |a: &Action| {
-        !unread
-            && !a.current
-            && (a.state == State::New
-                || (a.state == State::Proposed && a.finding.kind == noted::KIND))
-    };
     let (mut waiting, mut decided): (Vec<Action>, Vec<Action>) = all
         .into_iter()
-        .filter(|a| a.state != State::Dismissed && !gone(a))
-        .partition(|a| matches!(a.state, State::New | State::Proposed));
+        .filter(|a| a.state != State::Dismissed && !gone(a, unread))
+        .partition(|a| waits(a, unread));
     waiting.sort_by_key(|a| (!a.current, a.state != State::Proposed));
     decided.sort_by_key(|a| match a.state {
         State::NeedsEvidence => 0,

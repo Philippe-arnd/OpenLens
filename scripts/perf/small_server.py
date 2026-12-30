@@ -13,7 +13,8 @@ asks of it, in this order:
    computed, or has failed, and the processor is quiet;
 2. **pages**: the default board, Retention, Releases, a board filtered on a
    role, the default board of a reader in Europe/Paris, then the page of a
-   feature, each asked for once;
+   feature, each asked for once. The counts that Releases asks for are waited
+   for before the next page;
 3. **traffic**: events at the rate of the reference app (#1193), with the
    board of that reader open and loaded again every 5 s. Beside it, a probe
    syncs one small write a second to the disk of the data, to tell a slow
@@ -72,6 +73,8 @@ LOAD_EVERY_S = 5
 START_UP_S, QUIET_S = 45 * 60, 10 * 60
 # A buffered event reaches the files within 10 s, checked every 2 s.
 STORED_WITHIN_S = 120
+# How long to wait for the releases to be compared.
+COUNTS_S = 10 * 60
 
 ANSI = re.compile(r"\x1b\[[0-9;]*m")
 FLUSHED = "flushed events to parquet"
@@ -79,6 +82,7 @@ COMPUTED = re.compile(r"board computed .*?\bms=(\d+) key=(.*)")
 # What the server says itself of a disk that made a capture wait (from half a
 # second): crates/storage/src/wal.rs and crates/server/src/capture.rs.
 SLOW_SYNC = re.compile(r"the disk was slow to sync, captures waited ms=(\d+)")
+COMPARED = re.compile(r"releases compared .*?\breleases=(\d+) ms=(\d+)")
 SLOW_WRITE = re.compile(r"event log write slow lock_ms=(\d+) write_ms=(\d+)")
 QUERY = re.compile(r" query ms=(\d+) sql=(.*)")
 
@@ -297,6 +301,26 @@ PAGES = [
 ]
 
 
+def release_counts(server):
+    """Wait for the better and worse counts of the newest releases (#1367),
+    which the page before asked for: the server compares them all in one
+    pass, behind the pages. Its own time, and how many it compared."""
+    t = time.monotonic()
+    path = "/api/projects/default/releases?env=production"
+    if not any(r.get("changes", {}).get("with") for r in server.api("GET", path)["releases"]):
+        return None  # Nothing to compare in this app.
+    while time.monotonic() - t < COUNTS_S:
+        for _, text in server.lines(server.started):
+            if m := COMPARED.search(text):
+                return {"s": round(int(m[2]) / 1000, 3), "releases": int(m[1]), "ok": True}
+            if "releases not compared" in text:
+                return {"ok": False}
+        if not server.alive():
+            raise Died
+        time.sleep(1)
+    return {"ok": False}
+
+
 def quantile(values, q):
     """Nearest rank; none without a value."""
     ordered = sorted(values)
@@ -503,6 +527,8 @@ def main():
         *((name, lambda s, path=path, zone=zone: s.page(path, zone)) for name, path, zone in PAGES),
         ("traffic", lambda s: traffic(s, minutes)),
     ])
+    # Next to the page that asks for them, so that they run beside no other.
+    todo.insert(2 + [name for name, _, _ in PAGES].index("releases"), ("release counts", release_counts))
     try:
         while todo:
             name, step = todo.popleft()

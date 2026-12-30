@@ -8,8 +8,11 @@
 //! - **Sessions** (users, bounces, errors, tasks): `session_day` for the
 //!   closed days rolled with the map in force, the events for the others
 //!   (D-047), as the board's releases table reads them.
-//! - **Features with a success event**: `session_feature_day` the same
-//!   way (D-054).
+//! - **Features of the map**: `session_feature_day` the same way (D-054):
+//!   who used each, and who reached its success event; the `$error` events
+//!   for the errors on it (`verdict_read/used.rs`).
+//! - **Performance**: `session_day` the same way (D-374,
+//!   `verdict_read/visits.rs`).
 //! - **New error groups**: a scan of the `$error` events only, grouped by
 //!   the Errors page's fingerprint; a group is new in the release of its
 //!   first occurrence in the 90 days.
@@ -40,11 +43,16 @@ use crate::keylist;
 use crate::population::per_day_between;
 use crate::releases::Release;
 use crate::session_over::still;
-use crate::verdict::{self, BASELINE_DAYS, Baseline, FeatureUse, NewError, Report, Side, VitalP75};
+use crate::verdict::{self, BASELINE_DAYS, Baseline, NewError, Report, Side, VitalP75};
 use crate::whole::among;
 use crate::{Filters, OCCURRENCES, Result, Span, float, int, lookups, source, text};
 
+mod pairs;
 mod period;
+mod used;
+mod visits;
+
+pub(crate) use pairs::counts_of_pairs;
 
 /// Days read (the releases' window).
 const DAYS: i64 = crate::releases::WINDOW_DAYS;
@@ -163,33 +171,28 @@ async fn sides(
          GROUP BY release, vital_name LIMIT {MAX_ROWS}",
         waited = crate::vitals::waited()
     );
-    // Features with a success event: sessions that used each, and those
-    // that reached it, per release.
-    let features_sql = if successes.is_empty() {
-        None
-    } else {
-        let (skip, rolled) = board_people::split(&rolled_features, now, days, &f, &role);
-        let mut rows = format!(
-            "SELECT session_id, release, feature, sum(CASE WHEN {task} THEN 1 ELSE 0 END) AS ok, \
-             {still} AS still FROM {src} WHERE {w}{skip} AND session_id IS NOT NULL \
-             AND feature IS NOT NULL GROUP BY session_id, release, feature, date",
-            still = still("timestamp", now)
-        );
-        if let Some(rw) = rolled {
-            rows.push_str(&format!(
-                " UNION ALL SELECT session_id, release, feature, successes AS ok, 0 AS still \
-                 FROM session_feature_day WHERE {rw}"
-            ));
-        }
-        Some(format!(
-            "SELECT release, feature, count(*) AS sessions, \
-             sum(CASE WHEN ok > 0 THEN 1 ELSE 0 END) AS succeeded \
-             FROM (SELECT release, session_id, feature, sum(ok) AS ok FROM ({rows}) r \
-                   WHERE {used_in} GROUP BY release, session_id, feature \
-                   HAVING max(still) = 0) s \
-             GROUP BY release, feature ORDER BY sessions DESC LIMIT {MAX_ROWS}"
-        ))
-    };
+    // Per release and feature of the map: who used it, the sessions with an
+    // error on it, and those over that reached its success event.
+    let features_sql = map
+        .map(|_| {
+            let rows = used::Rows {
+                src: &src,
+                role: &role,
+                task: &task,
+                rolled: &rolled_features,
+            };
+            Ok::<_, crate::EngineError>(format!(
+                "SELECT release, feature, count(DISTINCT x.uid) AS users, {counts} \
+                 FROM (SELECT release, session_id, feature, on_day({SESSION_USER}, min(t0)) AS uid, \
+                       sum(ok) AS ok, sum(bad) AS bad, max(still) AS still FROM ({rows}) r \
+                       WHERE {used_in} GROUP BY release, session_id, feature) x \
+                 GROUP BY release, feature ORDER BY sessions DESC, used DESC, feature \
+                 LIMIT {MAX_ROWS}",
+                counts = used::COUNTS,
+                rows = rows.sql(&f, days, now)?,
+            ))
+        })
+        .transpose()?;
     let features_fut = async {
         match &features_sql {
             Some(s) => Some(q.sql(project, s).await),
@@ -255,18 +258,11 @@ async fn sides(
             s.mood = crate::mood_score::answers_of(r).levels;
         }
     }
-    if let Some(features) = features {
+    if let (Some(features), Some((m, _))) = (features, map) {
+        let ours = used::Features::of(m, &successes);
         for r in &features?.rows {
-            let feature = text(r, "feature").unwrap_or_default();
-            if !successes.iter().any(|(k, _)| *k == feature) {
-                continue;
-            }
             if let Some(s) = text(r, "release").and_then(|x| out.get_mut(&x)) {
-                s.features.push(FeatureUse {
-                    feature,
-                    sessions: int(r, "sessions"),
-                    succeeded: int(r, "succeeded"),
-                });
+                used::put(s, r, &ours);
             }
         }
     }
@@ -460,7 +456,7 @@ fn latest_key(scope: &Scope<'_>, releases: &[Release], now: DateTime<Utc>) -> Op
 
 /// The releases of `environment` with traffic in `releases`, oldest first
 /// (by first seen, read in `tz`, then by name).
-fn ordered<'a>(
+pub(crate) fn ordered<'a>(
     releases: &'a [Release],
     environment: &str,
     tz: &str,
@@ -472,6 +468,11 @@ fn ordered<'a>(
         .collect();
     ours.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.release.cmp(&b.1.release)));
     ours
+}
+
+/// Whether `side` has anything to compare a release with.
+fn measured(side: &Side) -> bool {
+    side.sessions > 0 || !side.routes.is_empty() || side.runtime.is_some()
 }
 
 /// The release at `at` in `ours` (oldest first) compared with `against`,
@@ -517,7 +518,7 @@ async fn compare_at(
             ..Side::default()
         })
     };
-    let (previous, baseline, from) = match against {
+    let (mut previous, baseline, from) = match against {
         Against::Release(name) => {
             let Some((t, r)) = ours.iter().copied().find(|(_, r)| r.release == *name) else {
                 return Ok(None);
@@ -554,13 +555,38 @@ async fn compare_at(
         }
     };
     let mut current = side_of(&this.release);
+    // Performance of both, read apart: a visit is not a session.
+    let until = |r: &Release| crate::board_window::parse_local(&r.last_seen, tz).unwrap_or(now);
+    let (to, with) = match against {
+        Against::Release(name) => {
+            let r = ours.iter().find(|(_, r)| r.release == *name);
+            (r.map_or(now, |(_, r)| until(r)), Some(name.as_str()))
+        }
+        Against::Days(_) => (start, None),
+    };
+    let parts = [
+        visits::Part {
+            release: Some(&this.release),
+            from: start,
+            to: until(this),
+        },
+        visits::Part {
+            release: with,
+            from,
+            to,
+        },
+    ];
+    let mut read = visits::read(q, project, environment, now, &parts)
+        .await?
+        .into_iter();
+    current.performance = read.next().flatten();
+    previous.performance = read.next().flatten();
     current.touched = touched.get(&this.release).cloned().unwrap_or_default();
     // The map's stages now (#1080, D-172).
     if let Some((m, _)) = map {
         verdict::set_stages(&mut current, m);
     }
-    let compared =
-        previous.sessions > 0 || !previous.routes.is_empty() || previous.runtime.is_some();
+    let compared = measured(&previous);
     let goals = if environment == crate::releases::PRODUCTION {
         goals
     } else {

@@ -19,6 +19,7 @@ mod feature_map;
 mod feature_trend;
 pub(crate) mod limits;
 mod mood;
+mod pages;
 mod projects;
 mod reads;
 pub(crate) mod signals;
@@ -39,6 +40,10 @@ pub(crate) fn routes() -> Router<AppState> {
         .route(
             "/api/projects/{project}",
             axum::routing::delete(delete_project).patch(update_project),
+        )
+        .route(
+            "/api/projects/{project}/data",
+            axum::routing::delete(erase_data),
         )
         .route("/api/projects/{project}/sql", post(sql))
         .route(
@@ -169,6 +174,7 @@ pub(crate) fn routes() -> Router<AppState> {
         .merge(uptime::routes())
         .merge(evidence::routes())
         .merge(feature_trend::routes())
+        .merge(pages::routes())
         .merge(mood::routes())
 }
 

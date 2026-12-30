@@ -186,7 +186,7 @@ pub(crate) async fn rate(state: &AppState, project: &str, tz: &str) -> openlens_
             r
         }
         Err(err) => {
-            tracing::warn!(%err, project, "cannot count yesterday's active users for the replay rate");
+            tracing::warn!(%err, project, "cannot count yesterday's active people for the replay rate");
             current
         }
     }

@@ -43,7 +43,7 @@ pub(crate) async fn churn(
     let churn_event = map.as_ref().and_then(|(m, _)| m.churn_event.clone());
     let extras = openlens_ui::ChurnExtras {
         admin: viewer.admin,
-        exit: exit_answers(&state, &p.id, churn_event.as_deref()).await,
+        exit: exit_answers(&state, &p.id, churn_event.as_deref(), viewer.admin).await,
         audiences: audiences(&state, &p.id).await,
         churn_event,
     };
@@ -58,11 +58,13 @@ pub(crate) async fn churn(
 }
 
 /// Answers of the surveys shown on the map's `churn_event` (an exit
-/// survey, #269); none when they, or the surveys, could not be read.
+/// survey, #269); none when they, or the surveys, could not be read. What
+/// somebody wrote comes with them when `texts` (D-116).
 async fn exit_answers(
     state: &AppState,
     project: &str,
     churn_event: Option<&str>,
+    texts: bool,
 ) -> Option<Vec<openlens_engine::SurveyResults>> {
     let Some(ev) = churn_event else {
         return Some(Vec::new());
@@ -71,17 +73,16 @@ async fn exit_answers(
         tracing::warn!(project, %err, "the answers of the exit survey could not be read");
     };
     let surveys = crate::surveys::read(state, project).await;
+    let surveys = surveys.inspect_err(unread).ok()?;
     let keys: Vec<String> = surveys
-        .inspect_err(unread)
-        .ok()?
-        .into_iter()
+        .iter()
         .filter(|s| s.trigger == ev)
-        .map(|s| s.key)
+        .map(|s| s.key.clone())
         .collect();
     if keys.is_empty() {
         return Some(Vec::new());
     }
-    let mut answers = crate::surveys::results(state, project)
+    let mut answers = crate::surveys::results(state, project, &surveys, texts)
         .await
         .inspect_err(unread)
         .ok()?;

@@ -340,8 +340,8 @@ fn active(digests: &[&openlens_engine::Digest]) -> String {
     let users = openlens_engine::population::whole(digests.iter().map(each).sum());
     let daily = digests.iter().filter(|d| d.population.is_some()).count();
     match daily {
-        0 => format!(" ({users} active users)"),
-        n if n == digests.len() => format!(" ({users} active users a day)"),
+        0 => format!(" ({users} active people)"),
+        n if n == digests.len() => format!(" ({users} active people a day)"),
         _ => String::new(),
     }
 }
@@ -627,7 +627,7 @@ mod tests {
         let (subject, _) = letter(&[row(), row(), row()], "https://x").unwrap();
         assert_eq!(
             subject,
-            "Your week across 3 projects (2 active users a day)"
+            "Your week across 3 projects (2 active people a day)"
         );
     }
 
@@ -646,14 +646,14 @@ mod tests {
             (project("Shop"), Some((d, String::new())))
         };
         let subject = |rows: &[Row]| letter(rows, "https://x").unwrap().0;
-        assert_eq!(subject(&[shop(false)]), "Shop: your week (7 active users)");
+        assert_eq!(subject(&[shop(false)]), "Shop: your week (7 active people)");
         assert_eq!(
             subject(&[shop(true)]),
-            "Shop: your week (7 active users a day)"
+            "Shop: your week (7 active people a day)"
         );
         assert_eq!(
             subject(&[shop(true), shop(true)]),
-            "Your week across 2 projects (14 active users a day)"
+            "Your week across 2 projects (14 active people a day)"
         );
         assert_eq!(
             subject(&[shop(true), shop(false)]),

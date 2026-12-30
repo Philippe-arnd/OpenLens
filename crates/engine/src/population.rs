@@ -481,7 +481,7 @@ mod tests {
             goals: vec![
                 goal("Week-1 retention: 50% now, target 40% by 2027-03-31"),
                 goal("Not great answers on export: 0% now, target 5% by 2027-03-31"),
-                goal("Monthly active users: 90 now, target 100 by 2027-03-31"),
+                goal("Monthly active people: 90 now, target 100 by 2027-03-31"),
             ],
             ..Digest::default()
         };

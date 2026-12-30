@@ -62,7 +62,7 @@ pub struct TargetCheck {
 #[must_use]
 pub fn label(measure: &str) -> &'static str {
     match measure {
-        "completion" => "Task completion",
+        "completion" => "Finished",
         "error_free_sessions" => "Sessions without an error",
         "lcp_p75_ms" => "Main content shown, p75",
         "inp_p75_ms" => "Response to a click, p75",

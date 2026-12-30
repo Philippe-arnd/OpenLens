@@ -77,7 +77,13 @@ pub(crate) fn audit(
 }
 
 /// [`audit`] for `who`, an [`actor`] found before.
-fn audit_by(state: &AppState, who: &str, project: Option<&str>, action: &str, detail: &str) {
+pub(crate) fn audit_by(
+    state: &AppState,
+    who: &str,
+    project: Option<&str>,
+    action: &str,
+    detail: &str,
+) {
     if let Err(e) = state.meta.audit(who, project, action, detail) {
         tracing::warn!(%e, action, "audit entry not written");
     }
