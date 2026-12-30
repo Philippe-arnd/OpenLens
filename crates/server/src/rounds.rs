@@ -1,4 +1,4 @@
-//! The rounds of the background jobs. Each loop of [`crate::run_jobs`] runs
+//! The rounds of the background jobs. Each loop of [`crate::jobs::run_jobs`] runs
 //! for the life of the process: a round that crashes is logged and the next
 //! one still comes.
 
@@ -73,7 +73,7 @@ mod tests {
             panic!("a flush that crashes");
         });
         assert!(crashed.join().is_err() && state.flushing.is_poisoned());
-        tokio::spawn(crate::run_jobs(
+        tokio::spawn(crate::jobs::run_jobs(
             state.clone(),
             |_| Box::pin(std::future::pending()),
             Duration::from_secs(600),
