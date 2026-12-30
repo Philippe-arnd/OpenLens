@@ -14,7 +14,7 @@ const FIELDS: &[&str] = &["target", "deadline", "releases", "owner", "guardrails
 /// The tools of this module.
 pub(crate) fn specs() -> Vec<ToolSpec> {
     vec![ToolSpec {
-        name: "change_goal",
+        name: "update_goal",
         effect: Effect::Destructive,
         description: "Change a goal that still runs, by its id from `goals`: its target, its deadline or number of releases, its owner, its guardrails. What you leave out keeps its value. The goal stays the same one: its objectives, its baseline and the day it was set do not change, and the audit log keeps the old values. Its KPI cannot change: set another goal for that. A goal whose time is over stays as it ended. A target is your user's choice: ask before you move one.",
         input_schema: json!({"type":"object","properties":with(json!({
@@ -30,7 +30,7 @@ pub(crate) fn specs() -> Vec<ToolSpec> {
 
 /// Run the tool `name`, or `None` when it is not one of [`specs`].
 pub(crate) fn call(c: &dyn Api, name: &str, args: &Value) -> Option<Result<Value, String>> {
-    if name != "change_goal" {
+    if name != "update_goal" {
         return None;
     }
     let Some(goal) = args.get("goal").and_then(Value::as_str) else {

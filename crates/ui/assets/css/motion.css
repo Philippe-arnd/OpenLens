@@ -1,0 +1,122 @@
+/* Motion (#552): CSS only, opacity/transform/colour, never layout; the reduce rule in `utilities` wins. */
+@layer motion {
+  @media (prefers-reduced-motion: no-preference) {
+    :root { --ease-out: cubic-bezier(.2, .8, .2, 1); --ease-spring: cubic-bezier(.3, 1.4, .5, 1); interpolate-size: allow-keywords; }
+
+    /* Page to page: the sidebar and the top bar stay still, the content fades and rises. */
+    @view-transition { navigation: auto; }
+    .side { view-transition-name: side; }
+    .topbar { view-transition-name: topbar; }
+    ::view-transition-old(root) { animation: 140ms var(--ease-out) both vt-out; }
+    ::view-transition-new(root) { animation: 240ms var(--ease-out) both vt-in; }
+    @keyframes vt-out { to { opacity: 0; } }
+    @keyframes vt-in { from { opacity: 0; translate: 0 6px; } }
+
+    /* Control feedback */
+    button, .btn, .chip, .side-nav a, .side .switch, .section-tabs a, .me-menu a, .seg label, .row {
+      transition: background-color 120ms, border-color 120ms, color 120ms, box-shadow 160ms, opacity 120ms,
+                  transform 150ms var(--ease-out), scale 120ms var(--ease-out);
+    }
+    :is(button, .btn):active { scale: .97; }
+    tbody td { transition: background-color 120ms; }
+    .spark .bar { transition: fill 120ms; }
+    a.stretch .details { transition: opacity 150ms; }
+
+    /* The logo morphs slowly; the board's wait indicators move on their own */
+    .blob { animation: morph 8s ease-in-out infinite; }
+    /* Setup (#841): a step just done ticks in, the next one breathes, a choice lifts. */
+    .steps .step.done .state { animation: tick 360ms var(--ease-spring) both; }
+    .steps .step.next .state { --pulse: var(--accent); animation: breathe 2.4s ease-in-out infinite; }
+    .choice { transition: translate 150ms var(--ease-out), border-color 120ms, box-shadow 160ms; }
+    .choice:hover { translate: 0 -2px; box-shadow: 0 6px 18px -10px var(--accent); }
+    @keyframes tick { from { scale: .3; opacity: 0; } }
+    @keyframes morph { 50% { border-radius: 58% 42% 37% 63% / 61% 52% 48% 39%; transform: rotate(20deg); } }
+    .board-waiting .spinner { animation: ol-spin 0.8s linear infinite; }
+    .board-waiting .waiting-bar span { animation: ol-slide 1.4s ease-in-out infinite; }
+    @keyframes ol-spin { to { transform: rotate(360deg); } }
+    @keyframes ol-slide { from { transform: translateX(-100%); } to { transform: translateX(340%); } }
+
+    /* Linked cards lift a little */
+    a.card, .card:has(a.stretch) { transition: translate 200ms var(--ease-out), box-shadow 200ms var(--ease-out), border-color 200ms; }
+    a.card:hover, .card:has(a.stretch):hover { translate: 0 -2px; box-shadow: var(--shadow), 0 6px 18px -8px color-mix(in oklab, var(--ink) 18%, transparent); }
+
+    /* Content arrives in order: the page, the board's parts, the focus grid, the numbers */
+    main > *, .board > *, .focus-grid > *, .kpis > * { animation: rise 420ms var(--ease-out) both; }
+    :is(main, .board) > :nth-child(2) { animation-delay: 40ms; }
+    :is(main, .board) > :nth-child(3) { animation-delay: 80ms; }
+    :is(main, .board) > :nth-child(4) { animation-delay: 120ms; }
+    :is(main, .board) > :nth-child(n+5) { animation-delay: 160ms; }
+    .focus-grid > :nth-child(2) { animation-delay: 90ms; }
+    .kpis > :nth-child(2) { animation-delay: 40ms; } .kpis > :nth-child(3) { animation-delay: 80ms; }
+    .kpis > :nth-child(4) { animation-delay: 120ms; } .kpis > :nth-child(n+5) { animation-delay: 160ms; }
+    @keyframes rise { from { opacity: 0; translate: 0 8px; } }
+
+    /* Data draws in: bars grow from their baseline, fills extend, the line draws */
+    .spark .bar { transform-box: fill-box; transform-origin: bottom; animation: grow-y 600ms var(--ease-out) both; }
+    .spark .bar:nth-child(2) { animation-delay: 20ms; } .spark .bar:nth-child(3) { animation-delay: 40ms; }
+    .spark .bar:nth-child(4) { animation-delay: 60ms; } .spark .bar:nth-child(5) { animation-delay: 80ms; }
+    .spark .bar:nth-child(6) { animation-delay: 100ms; } .spark .bar:nth-child(7) { animation-delay: 120ms; }
+    .spark .bar:nth-child(8) { animation-delay: 140ms; } .spark .bar:nth-child(9) { animation-delay: 160ms; }
+    .spark .bar:nth-child(10) { animation-delay: 180ms; } .spark .bar:nth-child(11) { animation-delay: 200ms; }
+    .spark .bar:nth-child(12) { animation-delay: 220ms; } .spark .bar:nth-child(13) { animation-delay: 240ms; }
+    .spark .bar:nth-child(n+14) { animation-delay: 260ms; }
+    @keyframes grow-y { from { scale: 1 0; } }
+
+    .barcell .fg, .fill rect, svg.progress .bar, svg.budget-meter .fill {
+      transform-box: fill-box; transform-origin: left; animation: grow-x 700ms 200ms var(--ease-out) both;
+    }
+    @keyframes grow-x { from { scale: 0 1; } }
+
+    .heat .hc { animation: fade 500ms var(--ease-out) both; }
+    .heat tbody tr:nth-child(2) .hc { animation-delay: 60ms; } .heat tbody tr:nth-child(3) .hc { animation-delay: 120ms; }
+    .heat tbody tr:nth-child(4) .hc { animation-delay: 180ms; } .heat tbody tr:nth-child(5) .hc { animation-delay: 240ms; }
+    .heat tbody tr:nth-child(n+6) .hc { animation-delay: 300ms; }
+    @keyframes fade { from { opacity: 0; } }
+
+    /* Emphasis: a number's arrow nudges once */
+    .kpi .delta .icon { animation: nudge 500ms 650ms var(--ease-spring) both; }
+    @keyframes nudge { from { opacity: 0; translate: 0 3px; } }
+
+    /* Popovers (the context chips, the KPI definitions, the user menu) fade and scale in and out */
+    [popover], .toast {
+      transition: opacity 150ms var(--ease-out), scale 150ms var(--ease-out), translate 150ms var(--ease-out),
+                  display 150ms allow-discrete, overlay 150ms allow-discrete;
+    }
+    [popover]:not(:popover-open, [open]) { opacity: 0; scale: .96; translate: 0 -4px; }
+    @starting-style {
+      [popover]:popover-open { opacity: 0; scale: .96; translate: 0 -4px; }
+      .toast { opacity: 0; translate: 0 8px; }
+    }
+    .toast.out { opacity: 0; translate: 0 8px; }
+    .context .chip + .pop, .kpi-pop { transform-origin: top left; }
+    .me-menu[popover] { transform-origin: bottom left; }
+
+    /* Disclosures open smoothly (browsers without ::details-content just snap) */
+    :is(.disclose, .steps details)::details-content {
+      block-size: 0; overflow: clip;
+      transition: block-size 320ms var(--ease-out), content-visibility 320ms allow-discrete;
+    }
+    :is(.disclose, .steps details)[open]::details-content { block-size: auto; }
+    .disclose summary > .icon:last-child { transition: rotate 240ms var(--ease-spring); }
+
+    /* The top bar gains its shadow over the first 64 px of scroll */
+    @supports (animation-timeline: scroll()) {
+      .topbar { animation: bar-shadow linear both; animation-timeline: scroll(root); animation-range: 0 64px; }
+      @keyframes bar-shadow { to { box-shadow: 0 6px 16px -10px color-mix(in oklab, var(--ink) 25%, transparent); } }
+    }
+
+    /* The live dot breathes; the rest stays still */
+    .live-dot:not(.off) { --pulse: var(--good); animation: breathe 2.4s ease-in-out infinite; }
+    @keyframes breathe { 50% { box-shadow: 0 0 0 6px color-mix(in oklab, var(--pulse) 0%, transparent); } }
+
+    /* Setup: a done step's tick pops once */
+    .steps .step.done .state .icon { animation: pop-in 360ms 300ms var(--ease-spring) both; }
+    @keyframes pop-in { from { opacity: 0; scale: .6; } }
+
+    /* The ?confirm= dialog (#545) fades in and rises. */
+    .scrim { animation: fade 150ms var(--ease-out) both; }
+    .scrim > dialog.dialog { animation: dialog-in 150ms var(--ease-out) both; }
+    @keyframes dialog-in { from { opacity: 0; scale: .96; translate: 0 -4px; } }
+  }
+}
+

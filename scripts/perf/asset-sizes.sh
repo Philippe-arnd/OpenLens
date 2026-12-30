@@ -11,8 +11,14 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 
+# The stylesheet as it is served: its files in the order of `css.rs`.
+work="$(mktemp -d)"
+trap 'rm -rf "$work"' EXIT
+sed -n 's|^ *include_str!("\.\./\(assets/css/.*\.css\)"),$|crates/ui/\1|p' \
+  crates/ui/src/css.rs | xargs cat >"$work/app.css"
+
 printf '%-40s %9s %9s %9s\n' file raw gzip brotli
-for f in crates/ui/assets/app.css crates/ui/assets/*.js \
+for f in "$work/app.css" crates/ui/assets/*.js \
   sdk/js/dist/openlens-player.min.js sdk/js/dist/openlens-player.min.css \
   sdk/js/dist/openlens.min.js sdk/js/dist/openlens-replay.min.js \
   sdk/js/dist/openlens-survey.min.js; do

@@ -374,7 +374,7 @@ fn refused(e: &Error) -> Response {
         Error::Invalid(_) => StatusCode::UNPROCESSABLE_ENTITY,
         Error::Storage(_) => StatusCode::INTERNAL_SERVER_ERROR,
     };
-    crate::apierr::json(status, &e.to_string())
+    crate::apierr::json(status, e)
 }
 
 /// `PATCH /api/projects/{id}/goals/{goal}` (bearer, D-380): `goals.change`,

@@ -252,7 +252,7 @@ fn release_row(r: &Map<String, Value>) -> ReleaseRow {
         bounce_rate: float(r, "bounce_rate"),
         bounce_rate_range: Range::of_share(float(r, "bounce_rate"), int(r, "sessions")),
         tasks_per_session: float(r, "tasks_per_session"),
-        value: board::value_of(r),
+        value: board_rows::value_of(r),
     }
 }
 

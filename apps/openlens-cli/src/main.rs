@@ -352,7 +352,7 @@ fn run(cli: Cli) -> Result<bool, String> {
             out(&v);
             Ok(status == 200)
         }
-        Command::ChangeGoal(g) => goals::change(&client()?, g),
+        Command::UpdateGoal(g) => goals::update(&client()?, g),
         Command::Onboarding => {
             let (status, v) = client()?.call("GET", "/api/setup", None)?;
             out(&v);

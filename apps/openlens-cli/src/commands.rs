@@ -310,7 +310,7 @@ pub(super) enum Command {
     },
     /// Change a goal that runs: its target, deadline, owner or guardrails.
     /// It stays the same goal; what you leave out keeps its value.
-    ChangeGoal(crate::goals::ChangeGoal),
+    UpdateGoal(crate::goals::UpdateGoal),
     /// The candidates: every comparison made, with its numbers and no
     /// verdict; paths to value, readiness and role gaps (JSON).
     Insights(crate::views::InsightsArgs),

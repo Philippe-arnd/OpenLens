@@ -1,4 +1,4 @@
-//! `openlens-cli change-goal` (D-380): change a goal that runs
+//! `openlens-cli update-goal` (D-380): change a goal that runs
 //! (`goals.change`), through the REST API.
 
 use clap::Args;
@@ -9,7 +9,7 @@ use crate::{Client, out};
 
 /// What to change; an option left out keeps its value.
 #[derive(Args)]
-pub(crate) struct ChangeGoal {
+pub(crate) struct UpdateGoal {
     /// The goal's id, as `goals` lists it.
     goal: String,
     /// The new target, in the units of its KPI (a share as 0 to 1).
@@ -48,7 +48,7 @@ fn guardrail(given: &str) -> Result<Value, String> {
     Ok(json!({ "kpi": kpi, "limit": limit }))
 }
 
-fn body(g: &ChangeGoal) -> Result<Value, String> {
+fn body(g: &UpdateGoal) -> Result<Value, String> {
     let mut b = json!({});
     if let Some(t) = g.target {
         b["target"] = json!(t);
@@ -70,7 +70,7 @@ fn body(g: &ChangeGoal) -> Result<Value, String> {
 }
 
 /// `PATCH /api/projects/{project}/goals/{goal}`: true when it was changed.
-pub(crate) fn change(c: &Client, g: &ChangeGoal) -> Result<bool, String> {
+pub(crate) fn update(c: &Client, g: &UpdateGoal) -> Result<bool, String> {
     let path = format!(
         "/api/projects/{}/goals/{}",
         query_value(&g.project),
@@ -87,7 +87,7 @@ mod tests {
 
     #[test]
     fn only_what_is_given_is_sent() {
-        let mut g = ChangeGoal {
+        let mut g = UpdateGoal {
             goal: "g1".into(),
             target: Some(0.02),
             deadline: None,

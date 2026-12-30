@@ -637,7 +637,7 @@ async fn the_settings_forms_post_the_fields_their_handlers_read() {
             .collect::<std::collections::BTreeSet<_>>()
     };
 
-    // General: `SaveForm` in server/src/settings.rs.
+    // General: `SaveForm` in server/src/settings/general.rs.
     let page = body_text(get(&h, "/p/default/settings", Some(&owner), false).await).await;
     let general = form_fields(form_at(&page, "/p/default/settings"));
     assert_eq!(

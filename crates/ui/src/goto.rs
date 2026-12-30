@@ -222,10 +222,13 @@ mod tests {
     fn every_palette_action_names_an_existing_dialog() {
         let src = [
             include_str!("goals.rs"),
+            include_str!("timeline_page.rs"),
             include_str!("slo.rs"),
             include_str!("maintenance.rs"),
             include_str!("team.rs"),
-            include_str!("settings.rs"),
+            include_str!("users_page.rs"),
+            include_str!("admin_storage.rs"),
+            include_str!("admin_tokens.rs"),
             include_str!("alert_channels.rs"),
         ]
         .concat();
