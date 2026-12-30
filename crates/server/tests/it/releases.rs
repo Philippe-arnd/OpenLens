@@ -334,7 +334,7 @@ async fn a_release_found_regressed_leads_the_findings() {
 /// group; the Releases page lists it first among the routes.
 #[tokio::test]
 async fn a_release_that_breaks_a_key_route_names_it_in_its_finding_and_on_the_releases_page() {
-    let h = harness();
+    let mut h = harness();
     h.state
         .meta
         .save_feature_map(
@@ -393,6 +393,14 @@ async fn a_release_that_breaks_a_key_route_names_it_in_its_finding_and_on_the_re
         .find("Routes of the release")
         .expect("the routes table")..];
     assert!(routes.contains("/api/auth/sign-in"), "{routes}");
+
+    // The errors of its routes are kept with the comparison (D-481): read
+    // again, they would fail here.
+    let failing = ["concat(m, ' ', r) AS fp"];
+    h.state.query = h.state.query.failing_for_tests(&failing);
+    let (_, page) = super::releases_page::page(&h, &owner, "").await;
+    assert!(page.contains("Routes of the release"), "{page}");
+    assert!(!page.contains("behind these routes could not be read"));
 }
 
 /// The board compares the newest release (#748) with the days before it,

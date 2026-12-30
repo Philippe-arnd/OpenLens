@@ -25,6 +25,8 @@ pub fn release_link(project: &str, release: &str) -> String {
 pub struct ReleasesView<'a> {
     /// `releases.list`.
     pub list: &'a Releases,
+    /// The newest release is still being compared by layer (D-481).
+    pub latest_late: bool,
     /// The environment asked for; none for every one.
     pub asked: Option<&'a str>,
     /// The environments to choose from.
@@ -48,7 +50,7 @@ pub struct ReleasesView<'a> {
 impl ReleasesView<'_> {
     /// The releases of the environment compared that had traffic, newest
     /// first: those that can be compared.
-    fn comparable(&self) -> Vec<&str> {
+    pub(crate) fn comparable(&self) -> Vec<&str> {
         let all = self.list.releases.iter();
         all.filter(|x| x.environment == self.environment && x.events > 0)
             .map(|x| x.release.as_str())

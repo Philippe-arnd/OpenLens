@@ -13,6 +13,9 @@ pub(super) enum Work {
     Refresh(Key),
     /// Compare the newest releases of a project and an environment (#1367).
     Releases(String, String),
+    /// Finish the comparison that the Releases page of a project stopped
+    /// waiting for (D-481).
+    Compare(String),
 }
 
 /// The work is being done until this is dropped, at the end of its task or
@@ -46,6 +49,25 @@ impl Drop for Busy {
 mod tests {
     #![allow(clippy::unwrap_used)]
     use super::*;
+
+    /// D-481: a reader who asks for many comparisons and leaves has one of
+    /// them go on, whatever the pairs.
+    #[tokio::test]
+    async fn one_comparison_per_project_goes_on_without_its_page() {
+        let boards = BoardCache::default();
+        let (end, ended) = tokio::sync::oneshot::channel::<()>();
+        let first = async move {
+            let _ = ended.await;
+        };
+        let first = crate::boards::finish_comparison(&boards, "a", first);
+        let first = first.unwrap();
+        let next = |p: &str| crate::boards::finish_comparison(&boards, p, async {});
+        assert!(next("a").is_none(), "one at a time");
+        assert!(next("b").is_some(), "another project does not wait");
+        end.send(()).unwrap();
+        first.await.unwrap();
+        assert!(next("a").is_some());
+    }
 
     #[tokio::test]
     async fn a_task_that_crashes_leaves_its_work_to_the_next_one() {

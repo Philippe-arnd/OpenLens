@@ -572,6 +572,22 @@ fn note_first_payment(
     }
 }
 
+/// Go on with `work`, the comparison that the Releases page of `project` does
+/// not wait for any more: one at a time per project, whatever it compares,
+/// since each address of the page asks for its own (D-481). None when another
+/// one runs: `work` is dropped, and the next page starts it again.
+pub(crate) fn finish_comparison(
+    boards: &BoardCache,
+    project: &str,
+    work: impl Future<Output = ()> + Send + 'static,
+) -> Option<tokio::task::JoinHandle<()>> {
+    let busy = Busy::with(boards, Work::Compare(project.to_owned()))?;
+    Some(tokio::spawn(async move {
+        let _busy = busy;
+        work.await;
+    }))
+}
+
 /// Compare the releases of the list that lack their better and worse counts
 /// (#1367), in the background and once at a time per project and
 /// environment: the next list has them. A rollup pass goes first, since its

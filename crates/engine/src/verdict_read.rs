@@ -451,7 +451,7 @@ async fn compare_latest_now(
 
 /// How long the board's comparison is reused: a release going bad still
 /// shows within minutes (`releases.report` always reads now).
-const LATEST_FOR: std::time::Duration = std::time::Duration::from_secs(600);
+pub(crate) const LATEST_FOR: std::time::Duration = std::time::Duration::from_secs(600);
 
 /// What [`compare_latest`]'s answer depends on besides the data of the day:
 /// none when the environment has no release with traffic (nothing is read
