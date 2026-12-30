@@ -4,7 +4,7 @@
 use chrono::{DateTime, Utc};
 
 use super::*;
-use crate::components::{ActionDialog, dialog_box};
+use crate::components::{ActionDialog, dialog_box, main_button};
 use crate::rows::{SettingRow, setting_rows};
 use crate::setting_line::{card_head, columns};
 
@@ -288,18 +288,15 @@ pub fn users(v: &TeamView<'_>) -> Markup {
         "Team",
         None,
         html! {
-            (crate::page_head::admin_head(html! { "Who can sign in to OpenLens, and what each may do. The admin token always works, so nobody can lock you out." }))
+            (crate::page_head::admin_head(html! { "Who can sign in to OpenLens, and what each may do. The admin token always works, so nobody can lock you out. Viewers read. Maintainers also connect their apps. Admins manage everything." }, html! {
+                (people) @if people == 1 { " person" } @else { " people" }
+                @if invited > 0 { ", " (invited) " invited" }
+            }, main_button("invite", "user-plus", "Invite someone")))
             @if let Some(n) = v.notice { (flash(n)) }
             @if let Some(l) = &v.link { (new_link(l)) }
             section.card.wide #team aria-labelledby="team-h" {
-                (card_head("team-h", "Team", None, html! {
-                    span.muted {
-                        (people) @if people == 1 { " person" } @else { " people" }
-                        @if invited > 0 { ", " (invited) " invited" }
-                    }
-                }))
-                p.muted { "Viewers read. Maintainers also connect their apps. Admins manage everything." }
-                (crate::components::action_dialog(
+                (card_head("team-h", "Team", None, html! {}))
+                (dialog_box(
                     &ActionDialog {
                         id: "invite",
                         icon: "user-plus",
@@ -313,6 +310,7 @@ pub fn users(v: &TeamView<'_>) -> Markup {
                         (e.summary())
                         (Fields { of: "invite", er: e, now: None, projects: v.projects }.all())
                     },
+                    html! {},
                 ))
                 @if !v.q.is_empty() || rows.len() > ONE_SCREEN {
                     form.form-line method="get" action="/users" role="search" {

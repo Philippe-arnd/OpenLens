@@ -14,11 +14,17 @@ use openlens_engine::environments::{
 
 /// A small form posting one action to the tab's handler.
 fn action_form(base: &str, action: &str, fields: &[(&str, &str)], label: &str) -> Markup {
+    let button = html! { button.ghost type="submit" { (label) } };
+    posting(base, action, fields, button)
+}
+
+/// [`action_form`] with its own button.
+fn posting(base: &str, action: &str, fields: &[(&str, &str)], button: Markup) -> Markup {
     html! {
         form.inline method="post" action={ (base) "/environments" } {
             input type="hidden" name="action" value=(action);
             @for (k, v) in fields { input type="hidden" name=(k) value=(v); }
-            button.ghost type="submit" { (label) }
+            (button)
         }
     }
 }
@@ -122,11 +128,11 @@ fn to_sort(base: &str, v: &crate::SettingsView<'_>, e: &Environments) -> Markup 
     let shown = if v.edit == Some(ALL) { n } else { TO_SORT };
     html! {
         section.card.wide #env-sort aria-labelledby="env-sort-h" {
-            (card_head("env-sort-h", "Which one is it?", None, html! {}))
+            (card_head("env-sort-h", "Which one is it?", Some(html! { "They send events, and no rule says what they are. What was already sent moves too." }), html! {}))
             p.muted {
-                @if n == 1 { strong { "1 address" } " is not sorted. It sends events, and no rule says what it is. " }
-                @else { strong { (n) " addresses" } " are not sorted. They send events, and no rule says what they are. " }
-                "These events count nowhere until you choose. What was already sent moves too."
+                @if n == 1 { strong { "1 address" } " is not sorted. " }
+                @else { strong { (n) " addresses" } " are not sorted. " }
+                "These events count nowhere until you choose."
             }
             @for (i, host) in e.unclassified.iter().take(shown).enumerate() {
                 (one_to_sort(base, v, e, i, host))
@@ -176,7 +182,8 @@ fn one_to_sort(
     };
     let to = |env: &str, label: &str| {
         let fields = [("host", host), ("env", env), ("relabel", "1")];
-        action_form(base, "rule", &fields, label)
+        let button = html! { button.btn type="submit" { (label) } };
+        posting(base, "rule", &fields, button)
     };
     html! {
         div.env-sort {
@@ -318,11 +325,10 @@ fn yours(base: &str, v: &crate::SettingsView<'_>, e: &Environments) -> Markup {
     html! {
         section.card.wide #environments aria-labelledby="environments-h" {
             (card_head("environments-h", "Your environments", Some(html! {
-                "OpenLens reads the environment of an event from the address of its page. What the app sets itself comes first, then your rules, then the usual names. "
+                "Every page shows production, unless you pick another one. OpenLens reads the environment of an event from the address of its page. What the app sets itself comes first, then your rules, then the usual names. "
                 "A hidden environment keeps its events: it only leaves the filter. "
                 "Production is checked at the app address. An environment that sends no alerts still has its incidents on Uptime."
             }), html! {}))
-            p.muted { "Every page shows production, unless you pick another one." }
             (columns("envs", &heads, html! {
                 @for (i, y) in list.iter().enumerate() {
                     div.lrow {
@@ -432,10 +438,9 @@ fn rules(base: &str, v: &crate::SettingsView<'_>, e: &Environments) -> Markup {
     html! {
         section.card.wide #env-rules aria-labelledby="env-rules-h" {
             (card_head("env-rules-h", "Rules", Some(html! {
-                "A rule says which environment an address is. " code { "*.example.com" } " covers its sub-domains. A rule can also rename an environment that the app sends. " code { "ignore" } " drops the events. "
+                "The usual names are known already: localhost, staging, preview. A rule says which environment an address is. " code { "*.example.com" } " covers its sub-domains. A rule can also rename an environment that the app sends. " code { "ignore" } " drops the events. "
                 "A coding agent changes them with " code { "openlens-cli env" } " or the MCP tool " code { "environments" } "."
             }), html! {}))
-            p.muted { "The usual names are known already: localhost, staging, preview." }
             @if rows.is_empty() { p.muted { "No rule yet." } } @else { (crate::rows::setting_rows(&rows)) }
             @if v.wire { (add_rule(&page, v, e)) }
             dl.srows {

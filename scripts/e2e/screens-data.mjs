@@ -210,8 +210,28 @@ export async function plant(server, token, metaDb, problems) {
   await finding("feature", "checkout", "Continue fails for some people on the address page.", "high");
   await finding("app", undefined, "The search finds nothing one time out of four.", "medium");
 
+  await team(server, call, problems);
+  await call("POST", "/api/alert-channels", { target: "https://hooks.example.com/on-call", label: "On call" });
+  await call("PUT", `${P}/status-page`, { slug: "demo-shop", enabled: true });
+  await call("PUT", "/api/status-page", { enabled: true, projects: [{ project: "default", name: "", link: false }] });
+
   if (metaDb && existsSync(metaDb)) await checks(metaDb, now, problems);
   else console.log("demo data: no meta.db to write past uptime checks in");
+}
+
+/** A team and its tokens: two people who signed in, one who did not yet. */
+async function team(server, call, problems) {
+  const at = (name) => `${name}${String.fromCharCode(64)}example.com`;
+  for (const [name, email, role, signsIn] of [["Mia Torres", "mia", "admin", true], ["Leo Brandt", "leo", "maintainer", true], ["Noor Haddad", "noor", "viewer", false]]) {
+    const { url, user } = await call("POST", "/api/login-links", { email: at(email), role, ...(role === "maintainer" ? { projects: ["default"] } : {}) });
+    if (!user) continue;
+    await call("PATCH", `/api/users/${user.id}`, { name });
+    if (!signsIn) continue;
+    const r = await fetch(`${server}${new URL(url).pathname}`, { method: "POST", redirect: "manual" });
+    if (r.status >= 400) problems.push(`demo data: ${name} could not sign in: ${r.status}`);
+  }
+  await call("POST", "/api/tokens", { scope: "write", label: "Coding agent", owner: at("mia") });
+  await call("POST", "/api/tokens", { scope: "read", label: "Weekly report", projects: ["default"], owner: at("leo") });
 }
 
 /** Ninety days of uptime checks, three of them with time down. */

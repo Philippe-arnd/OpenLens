@@ -40,13 +40,16 @@ pub fn page_head(h: &PageHead<'_>) -> Markup {
 }
 
 /// The head of every page of the administration; its tabs are the shell's.
-/// `about` is what this tab is about.
-pub(crate) fn admin_head(about: Markup) -> Markup {
+/// `about` is what this tab is about, `line` its one fact, and `action` its
+/// main button; may be empty.
+pub(crate) fn admin_head(about: Markup, line: Markup, action: Markup) -> Markup {
     page_head(&PageHead {
         title: "Administration",
-        about: Some(about),
-        line: html! { "For the whole OpenLens server, every project. Only admins see it." },
-        actions: html! {},
+        about: Some(html! {
+            (about) " This page is for the whole OpenLens server, every project. Only admins see it."
+        }),
+        line,
+        actions: action,
     })
 }
 

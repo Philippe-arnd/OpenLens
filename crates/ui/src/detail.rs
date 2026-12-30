@@ -175,8 +175,8 @@ pub(crate) fn entity(mono: &str, title: Markup, facts: Markup, actions: Markup) 
 /// One block of a danger zone: what it does, and its button.
 pub(crate) fn danger_item(title: &str, text: Markup, action: Markup) -> Markup {
     html! {
-        div.item {
-            div { b { (title) } p { (text) } }
+        div.danger-row {
+            span.ll-title { strong { (title) } " " span.muted.small { (text) } }
             (action)
         }
     }
@@ -186,7 +186,7 @@ pub(crate) fn danger_item(title: &str, text: Markup, action: Markup) -> Markup {
 pub(crate) fn danger_zone(id: &str, title: &str, items: Markup) -> Markup {
     html! {
         section.card.danger aria-labelledby=(id) {
-            h2 id=(id) { (icon("alert")) (title) }
+            h2 id=(id) { (title) }
             (items)
         }
     }

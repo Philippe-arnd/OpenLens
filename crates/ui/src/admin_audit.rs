@@ -142,12 +142,10 @@ fn days(v: &AuditView, now: DateTime<Utc>) -> Markup {
 fn choice(name: &str, label: &str, all: &str, list: &[(String, String)], now: &str) -> Markup {
     let known = now.is_empty() || list.iter().any(|(v, _)| v == now);
     html! {
-        label.field { (label)
-            select name=(name) {
-                option value="" selected[now.is_empty()] { (all) }
-                @if !known { option value=(now) selected { (now) } }
-                @for (v, words) in list { option value=(v) selected[v == now] { (words) } }
-            }
+        select name=(name) aria-label=(label) {
+            option value="" selected[now.is_empty()] { (all) }
+            @if !known { option value=(now) selected { (now) } }
+            @for (v, words) in list { option value=(v) selected[v == now] { (words) } }
         }
     }
 }
@@ -174,14 +172,13 @@ pub fn audit(v: &AuditView) -> Markup {
         "Audit log",
         None,
         html! {
-            (crate::page_head::admin_head(html! { "Everything that people and agents changed here. Nobody can change or delete an entry." }))
+            (crate::page_head::admin_head(html! { "Everything that people and agents changed here. What an agent did carries the name of its token." }, html! { "Nobody can change or delete it" }, html! {}))
             section.card.wide aria-labelledby="audit-h" {
-                (card_head("audit-h", "Who changed what", None, html! {
+                (card_head("audit-h", "Who changed what", Some(html! { "Accounts, keys, settings, flags, surveys, rules, goals, storage, exports and erasures." }), html! {
                     a.btn.ghost.sm href=(f.href("/audit.csv")) { (icon("download")) "Export" }
                 }))
-                p.muted { "Accounts, keys, settings, flags, surveys, rules, goals, storage, exports and erasures. What an agent did carries the name of its token." }
-                form.form-line method="get" action=(PAGE) {
-                    label.field { "Find" input type="search" name="text" value=(f.text) placeholder="A person or an action" maxlength="200"; }
+                form.search-row method="get" action=(PAGE) role="search" {
+                    input type="search" name="text" value=(f.text) aria-label="Find a person or an action" placeholder="Find a person or an action" maxlength="200";
                     (choice("project", "Project", "Every project", &v.projects, &f.project))
                     (choice("actor", "Person", "Everyone", &v.people, &f.actor))
                     button.btn type="submit" { "Show" }

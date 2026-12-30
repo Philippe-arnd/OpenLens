@@ -2,8 +2,6 @@
 @layer components {
   .field textarea { padding: 8px 10px; resize: vertical; }
   .field.wide { grid-column: 1 / -1; }
-  .card.danger .item { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; border-top: 1px solid var(--line-2); }
-  .card.danger .item:first-of-type { border-top: 0; }
   .tone-muted { --tone: var(--muted); }
   .table-card .pad { padding: 0 20px 12px; }
   .form-card label.check { display: flex; align-items: center; gap: 6px; font-size: 13px; }

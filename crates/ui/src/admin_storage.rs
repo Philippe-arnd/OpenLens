@@ -3,7 +3,7 @@
 use super::*;
 use crate::detail::{confirm_href, word_dialog};
 use crate::draw::Tone;
-use crate::page_head::{PageHead, page_head};
+use crate::page_head::admin_head;
 use crate::project_settings::switch_button;
 use crate::rows::state;
 use crate::setting_line::{
@@ -330,8 +330,7 @@ fn backups_card(v: &StorageView, of: LinesOf<'_>, folder: &str) -> Markup {
     ];
     html! {
         section.card.wide #backups aria-labelledby="backups-h" {
-            (card_head("backups-h", "Backups", Some(html! { "A backup is made while the server runs. When one fails, the admins of every project get an email, if emails are set up." }), html! {}))
-            p.muted { "A copy of everything at one moment, which you can bring back." }
+            (card_head("backups-h", "Backups", Some(html! { "A copy of everything at one moment, which you can bring back. It is made while the server runs. When one fails, the admins of every project get an email, if emails are set up." }), html! {}))
             dl.srows {
                 @if of.open == Some("runs") { (opened("runs", "Last backup", runs(v, folder))) }
                 @else { (closed(PAGE, "runs", "Last backup", last_backup(v), "See all")) }
@@ -393,7 +392,7 @@ fn copy_line<'a>(v: &'a StorageView, open: bool) -> Line<'a> {
             @if set {
                 form.inline method="post" action="/settings/storage/s3" { button.btn.ghost.sm type="submit" name="action" value="test" { "Test" span.sr-only { " the connection" } } }
             } @else if !v.from_env {
-                a.btn.ghost.sm href=(edit_href(PAGE, "copy")) { "Set it up" }
+                a.btn.sm href=(edit_href(PAGE, "copy")) { "Set it up" }
             }
         },
         ..Line::shown("copy", "Copy", value)
@@ -411,15 +410,13 @@ fn move_line(v: &StorageView) -> Line<'static> {
             _ => "Needs a copy that works first. It frees space, and old periods load slower",
         },
         action: html! {
-            @if v.cold_from_env {}
-            @else if v.cold_on { (switch_button("/settings/storage/cold", "on", "Move old days to S3", true)) }
-            @else if ready { a.btn.ghost.sm href=(confirm_href(PAGE, Confirm::Move)) { "Turn it on…" } }
+            @if v.cold_on && !v.cold_from_env { (switch_button("/settings/storage/cold", "on", "Move old days to S3", true)) }
+            @else {
+                (crate::list_cells::on_off(v.cold_on))
+                @if ready && !v.cold_on && !v.cold_from_env { a.btn.ghost.sm href=(confirm_href(PAGE, Confirm::Move)) { "Turn it on…" } }
+            }
         },
-        ..Line::shown(
-            "move",
-            "Move old days to S3",
-            html! { @if v.cold_on { "On" } @else { span.muted { "Off" } } },
-        )
+        ..Line::switch("move", "Move old days to S3", v.cold_on, html! {})
     }
 }
 
@@ -428,8 +425,7 @@ fn s3_card(v: &StorageView, of: LinesOf<'_>) -> Markup {
     let lines = [copy_line(v, of.open == Some("copy")), move_line(v)];
     html! {
         section.card.wide #s3 aria-labelledby="s3-h" {
-            (card_head("s3-h", "A copy on S3", None, html! {}))
-            p.muted { "Works with AWS, R2, MinIO and Garage. It survives the loss of this machine." }
+            (card_head("s3-h", "A copy on S3", Some(html! { "Works with AWS, R2, MinIO and Garage. It survives the loss of this machine." }), html! {}))
             @if v.secret_set && !v.secret_ok && !v.from_env { p.alert role="alert" { "The saved secret key cannot be read any more: enter it again." } }
             @if v.cold_days > 0 {
                 p.alert role="status" { strong { (v.cold_days) @if v.cold_days == 1 { " day" } @else { " days" } " of events " @if v.cold_days == 1 { "is" } @else { "are" } " only on S3." } " Losing the bucket, or a rule that deletes its old files, loses them." }
@@ -457,19 +453,15 @@ pub fn storage(v: &StorageView) -> Markup {
         "Storage and backups",
         None,
         html! {
-            (page_head(&PageHead {
-                title: "Administration",
-                about: Some(html! { "Where the data is, and its copies." }),
-                line: html! {
-                    "For the whole OpenLens server, every project. Only admins see it."
-                    @if let Some(b) = used { " " (openlens_engine::capacity::bytes_text(b)) " on this server." }
-                },
-                actions: html! {
+            (admin_head(
+                html! { "Where the data is, and its copies." },
+                html! { @if let Some(b) = used { (openlens_engine::capacity::bytes_text(b)) " on this server" } },
+                html! {
                     form.inline method="post" action="/settings/storage/backups/run" {
                         button.btn.primary type="submit" disabled[v.running] { (if v.running { "Backing up…" } else { "Back up now" }) }
                     }
                 },
-            }))
+            ))
             @if let Some(n) = &v.notice { (flash(n)) }
             @if let Some(e) = &v.error { p.alert role="alert" { (v.said(e)) } }
             @if v.running { p role="status" { "A backup is being made. " a href=(PAGE) { "See if it is over" } } }

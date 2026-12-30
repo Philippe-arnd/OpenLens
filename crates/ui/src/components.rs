@@ -338,6 +338,11 @@ pub(crate) fn action_dialog(d: &ActionDialog<'_>, fields: Markup) -> Markup {
     }
 }
 
+/// The main button of a page, which opens the dialog `id` ([`dialog_box`]).
+pub(crate) fn main_button(id: &str, icon_name: &str, label: &str) -> Markup {
+    html! { button.btn.primary type="button" popovertarget=(id) { (icon(icon_name)) (label) } }
+}
+
 /// The dialog of an [`action_dialog`] without its button: `more` goes in
 /// its foot after the submit button (another submit of the same form,
 /// such as *Test*).

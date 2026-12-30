@@ -5,7 +5,7 @@ use openlens_engine::commands::setup::{Arrivals, Arrived};
 
 use super::*;
 use crate::draw::Tone;
-use crate::rows::{Choice, SettingRow, copy_text, danger_row, segmented, setting_row, state};
+use crate::rows::{Choice, copy_text, line_title, pills};
 use crate::setting_line::{LinesOf, card_head, setting_lines};
 
 /// How an app is connected: the choice of the *Connect an app* card.
@@ -169,26 +169,30 @@ fn sentence(a: &Arrivals, all: &[Kind]) -> String {
     }
 }
 
-fn row<'a>(k: &'a Kind, tz: &str) -> SettingRow<'a> {
+/// One kind: its icon, its name, how many came, and when the last one did.
+fn row(k: &Kind, tz: &str) -> Markup {
     let last = k
         .last
         .and_then(|t| chrono::DateTime::from_timestamp(t, 0))
-        .map(|t| format!("The last one {}", crate::replay_story::when(t, tz)));
-    let (value, note) = match k.comes {
-        Comes::Yes => (state(&k.count, Tone::Better), ""),
-        Comes::Missing => (state("None", Tone::Close), k.todo),
-        Comes::No(words) => (state(words, Tone::Quiet), ""),
+        .map(|t| crate::replay_story::when(t, tz));
+    let (tone, count, note) = match k.comes {
+        Comes::Yes => (Tone::Better, k.count.as_str(), ""),
+        Comes::Missing => (Tone::Close, "None", k.todo),
+        Comes::No(words) => (Tone::Quiet, words, ""),
     };
-    SettingRow {
-        label: k.label,
-        value,
-        note,
-        action: html! { @if let Some(last) = last { span.muted.small { (last) } } },
+    html! {
+        div.lrow {
+            span class={ "state-words " (tone.class()) } { (icon(tone.icon())) }
+            (line_title(k.label, note))
+            @if k.comes == Comes::Yes { strong.num { (count) } } @else { span.muted { (count) } }
+            // The time alone is one of today.
+            span.muted.small { @if let Some(last) = last { span.sr-only { "The last one: " } (last.strip_prefix("today at ").unwrap_or(&last)) } }
+        }
     }
 }
 
 fn arrives(p: &ProjectInfo<'_>, v: &SettingsView<'_>, page: &str) -> Markup {
-    let again = html! { a.btn.sm href=(page) { "Check again" } };
+    let again = html! { a.btn.ghost.sm href=(page) { "Check again" } };
     html! {
         section.card.wide #arrives aria-labelledby="arrives-h" {
             (card_head("arrives-h", "What arrives", Some(html! { "The last 24 hours, every environment together. " code { "openlens-cli verify" } " checks the same." }), again))
@@ -196,15 +200,11 @@ fn arrives(p: &ProjectInfo<'_>, v: &SettingsView<'_>, page: &str) -> Markup {
                 None => p role="status" { "What arrives could not be read now. Check again in a moment." },
                 Some(a) => {
                     @let all = kinds(a);
-                    p { strong { (sentence(a, &all)) } }
-                    dl.srows {
-                        @for k in &all { (setting_row(None, &row(k, v.timezone))) }
-                        (deploy_hook::line(p, v, page))
-                    }
+                    p { (sentence(a, &all)) }
+                    div.lcols.arrives { @for k in &all { (row(k, v.timezone)) } }
                 }
             }
-            // What arrives was not read; the deploy hook is another reading.
-            @if v.arrivals.is_none() { dl.srows { (deploy_hook::line(p, v, page)) } }
+            dl.srows { (deploy_hook::line(p, v, page)) }
         }
     }
 }
@@ -254,7 +254,7 @@ fn connect(p: &ProjectInfo<'_>, v: &SettingsView<'_>, page: &str) -> Markup {
     html! {
         section.card.wide #connect aria-labelledby="connect-h" {
             (card_head("connect-h", "Connect an app", Some(html! { "The key is public: it can only send events. One click selects the whole text." }), html! {}))
-            (segmented("How to connect", &choices))
+            (pills("How to connect", &choices))
             p { (what) }
             (copy_text("connect-text", "The text to copy", &text))
             (crate::copy_button::script())
@@ -291,12 +291,9 @@ pub(super) fn install(p: &ProjectInfo<'_>, v: &SettingsView<'_>, base: &str) -> 
         (crate::board::moved::install(p.id, v.home))
         (deploy_hook::dialog(p, v, &page))
         @if v.admin {
-            section.card.wide.danger aria-labelledby="key-h" {
-                (card_head("key-h", "Danger zone", None, html! {}))
-                (danger_row("Change the key", lost, html! {
-                    a.btn.danger-btn href=(crate::detail::confirm_href(&page, Confirm::Rotate)) { "Change the key…" }
-                }))
-            }
+            (crate::detail::danger_zone("key-h", "Danger zone", crate::detail::danger_item("Change the key", html! { (lost) }, html! {
+                a.btn.danger-btn href=(crate::detail::confirm_href(&page, Confirm::Rotate)) { "Change the key…" }
+            })))
             // Confirmed in the same dialog as every action with no way back
             // (#681): `?confirm=rotate`, then `rotate` typed.
             @if v.confirm == Some(Confirm::Rotate) && v.pending.is_none() {
