@@ -34,6 +34,7 @@ mod board_unread;
 mod board_window;
 mod board_zones;
 mod capture_coverage;
+mod churn_daily;
 mod churn_rollup;
 mod click_labels;
 mod commands;
