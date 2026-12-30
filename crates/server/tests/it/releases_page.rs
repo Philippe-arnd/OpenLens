@@ -1,0 +1,106 @@
+//! The Releases page (#1368): the live release against the one before, two
+//! releases asked for, and the list whatever happens to the comparison.
+
+use super::releases::{capture, conclude};
+use super::*;
+
+/// Three releases, 20, 10 and 1 days ago, four people on each.
+async fn seeded() -> Harness {
+    let h = harness();
+    let ago = |hours: i64| (chrono::Utc::now() - chrono::Duration::hours(hours)).to_rfc3339();
+    let mut events = Vec::new();
+    for i in 0..4 {
+        for (rel, at) in [("v1", 24 * 20), ("v2", 24 * 10), ("v3", 30)] {
+            events.push(serde_json::json!({
+                "event": "$pageview", "distinct_id": format!("u{i}"),
+                "session_id": format!("{rel}-s{i}"), "timestamp": ago(at),
+                "properties": {"$pathname": "/", "$release": rel},
+            }));
+        }
+    }
+    capture(&h, events).await;
+    openlens_server::flush_now(&h.state).unwrap();
+    h
+}
+
+async fn page(h: &Harness, cookie: &str, query: &str) -> (StatusCode, String) {
+    let path = format!("/p/default/releases{query}");
+    let r = get(h, &path, Some(cookie), false).await;
+    (r.status(), body_text(r).await)
+}
+
+/// The card of the comparison.
+fn top(html: &str) -> &str {
+    let from = html.find("rl-top").expect("the comparison");
+    let to = html.find(r#"id="rl-list-h""#).expect("the list");
+    &html[from..to]
+}
+
+#[tokio::test]
+async fn the_live_release_is_compared_with_the_one_before_or_two_are_chosen() {
+    let h = seeded().await;
+    let owner = login_cookie(&h).await;
+    let day = |days: i64| {
+        let d = chrono::Utc::now() - chrono::Duration::days(days);
+        d.format("%Y-%m-%d").to_string()
+    };
+    // One on a day of v2, one between the two releases.
+    for (at, text) in [(day(10), "Prices changed"), (day(5), "Between the two")] {
+        h.state
+            .meta
+            .add_note("default", &at, "owner", "owner", text)
+            .unwrap();
+    }
+    let (status, html) = page(&h, &owner, "").await;
+    assert_eq!(status, StatusCode::OK);
+    let card = top(&html);
+    assert!(card.contains("v3 against v2"), "{card}");
+    assert!(card.contains("Not analysed yet"), "{card}");
+    assert!(card.contains("Prices changed"), "{card}");
+    assert!(!card.contains("Between the two"), "{card}");
+    assert!(html.contains("v3 is live"), "{html}");
+
+    let (status, html) = page(&h, &owner, "?env=production&release=v3&with=v1").await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(top(&html).contains("v3 against v1"), "{html}");
+
+    // An unknown release is refused in words, and the list stays.
+    let (status, html) = page(&h, &owner, "?release=v9%3Cb%3E").await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let card = top(&html);
+    assert!(
+        card.contains("No release v9&lt;b&gt; with traffic"),
+        "{card}"
+    );
+    assert!(html.contains(r#"id="release-v1""#), "{html}");
+}
+
+/// What the agent concluded shows at the top and in the line, with the
+/// decisions that wait on it.
+#[tokio::test]
+async fn a_finding_shows_at_the_top_with_the_recommendations_about_the_release() {
+    let h = seeded().await;
+    let owner = login_cookie(&h).await;
+    conclude(&h, "v3", "regressed", "Nobody can pay.").await;
+    let (_, html) = page(&h, &owner, "").await;
+    let card = top(&html);
+    assert!(card.contains("Nobody can pay."), "{card}");
+    assert!(card.contains("1 recommendation about v3"), "{card}");
+    let list = &html[html.find(r#"id="rl-list-h""#).unwrap()..];
+    assert!(list.contains("Nobody can pay."), "{list}");
+    assert!(!html.contains("about v2"), "{html}");
+}
+
+#[tokio::test]
+async fn a_comparison_that_cannot_be_read_leaves_the_list() {
+    let mut h = seeded().await;
+    let owner = login_cookie(&h).await;
+    h.state.query = h
+        .state
+        .query
+        .failing_for_tests(&["SELECT g.release AS release, g.fp AS fp"]);
+    let (status, html) = page(&h, &owner, "").await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(top(&html).contains("could not be read right now"), "{html}");
+    assert!(html.contains(r#"id="release-v1""#), "{html}");
+}

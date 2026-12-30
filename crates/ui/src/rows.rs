@@ -48,6 +48,13 @@ pub struct ListLine<'a> {
 /// A line that opens in place with Enter, Space or a click.
 #[must_use]
 pub fn list_line(l: &ListLine<'_>) -> Markup {
+    list_line_with(l, &html! {})
+}
+
+/// [`list_line`] with `more` between the facts and the actions: what is too
+/// wide for a fact, such as a table.
+#[must_use]
+pub fn list_line_with(l: &ListLine<'_>, more: &Markup) -> Markup {
     html! {
         details.lline id=[l.id] open[l.open] {
             summary { (l.cells) (icon("chev")) }
@@ -55,6 +62,7 @@ pub fn list_line(l: &ListLine<'_>) -> Markup {
                 @if !l.facts.is_empty() {
                     dl.ll-facts { @for (label, value) in &l.facts { div { dt { (label) } dd { (value) } } } }
                 }
+                (more)
                 @if !l.actions.0.is_empty() { div.ll-actions { (l.actions) } }
             }
         }

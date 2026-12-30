@@ -126,6 +126,23 @@ fn shown(c: &Check, v: f64) -> String {
     }
 }
 
+/// The measure `c` of the comparison `r` ready to show; a new error with its
+/// message.
+#[must_use]
+pub fn row(r: &Report, c: &Check) -> Row {
+    let mut new = r.current.new_errors.iter();
+    let label = new
+        .find(|e| c.kind == "errors" && e.fingerprint == c.key)
+        .map_or_else(
+            || c.label.clone(),
+            |e| {
+                let sample: String = e.sample.chars().take(60).collect();
+                format!("New error: {sample}")
+            },
+        );
+    Row::of(label, c)
+}
+
 /// A comparison's measures by layer: Browser, Backend (#623) and Features,
 /// the layers with none left out.
 #[must_use]
@@ -143,25 +160,7 @@ pub fn layers(r: &Report) -> Vec<Layer> {
                 .filter(|c| layer(r, c) == Some(name))
                 .filter(|c| c.kind != "feature" || c.n.is_some())
                 .collect();
-            let rows: Vec<Row> = checks
-                .iter()
-                .take(MAX_ROWS)
-                .map(|c| {
-                    let label = r
-                        .current
-                        .new_errors
-                        .iter()
-                        .find(|e| c.kind == "errors" && e.fingerprint == c.key)
-                        .map_or_else(
-                            || c.label.clone(),
-                            |e| {
-                                let sample: String = e.sample.chars().take(60).collect();
-                                format!("New error: {sample}")
-                            },
-                        );
-                    Row::of(label, c)
-                })
-                .collect();
+            let rows: Vec<Row> = checks.iter().take(MAX_ROWS).map(|c| row(r, c)).collect();
             (!rows.is_empty()).then(|| Layer {
                 name,
                 more: checks.len() - rows.len(),

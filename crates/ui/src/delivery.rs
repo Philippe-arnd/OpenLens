@@ -7,7 +7,7 @@ use crate::components::tile;
 use openlens_engine::delivery::{Delivery, Metrics, Source};
 
 /// A duration in seconds, short: `3 d 4 h`, `5 h 10 min`, `12 min`.
-fn span(secs: i64) -> String {
+pub(crate) fn span(secs: i64) -> String {
     let (d, h, m) = (secs / 86_400, secs % 86_400 / 3_600, secs % 3_600 / 60);
     if d > 0 {
         format!("{d} d {h} h")
@@ -76,8 +76,9 @@ pub(crate) fn delivery_card(d: &Delivery) -> Markup {
         .filter(|m| m.source != Source::None)
         .collect();
     html! {
-        section.card.wide {
-            h2 { "Delivery, last " (d.days) " days" }
+        details.card.disclose {
+            summary { h2 { "Delivery, last " (d.days) " days" } (icon("chev")) }
+            div.body {
             p.muted.small { "From the deploy hook's deploys, else from releases reaching live. Each ⓘ gives the definition." }
             @if let Some(day) = &d.read_from { p.muted.small { "Traffic before " (day) " was not read: there are more releases and days than one read returns. Changes seen in traffic only are missing before that day." } }
             @if shipped.is_empty() {
@@ -86,6 +87,7 @@ pub(crate) fn delivery_card(d: &Delivery) -> Markup {
             @for m in shipped {
                 h3 { (m.environment) }
                 (tiles(m, d.days))
+            }
             }
         }
     }

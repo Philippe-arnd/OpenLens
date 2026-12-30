@@ -17,7 +17,7 @@ fn event(uuid: u32, env: &str, build: &str, release: Option<&str>) -> serde_json
     })
 }
 
-async fn capture(h: &Harness, events: Vec<serde_json::Value>) {
+pub(super) async fn capture(h: &Harness, events: Vec<serde_json::Value>) {
     let body = serde_json::json!({ "key": h.key, "batch": events }).to_string();
     let (status, v) = post(h, "/capture", body.into_bytes(), false).await;
     assert_eq!(status, StatusCode::OK, "{v}");
@@ -162,7 +162,7 @@ async fn the_releases_page_and_api_list_releases_with_their_state() {
 }
 
 /// Record what an agent concludes on `release` over MCP (#1144).
-async fn conclude(h: &Harness, release: &str, conclusion: &str, reason: &str) {
+pub(super) async fn conclude(h: &Harness, release: &str, conclusion: &str, reason: &str) {
     let (_, token) = h
         .state
         .meta
@@ -390,7 +390,10 @@ async fn a_release_that_breaks_a_key_route_names_it_on_the_board_and_the_release
     assert!(backend.contains(">Key<"), "tagged a key action: {lead}");
 
     let page = body_text(get(&h, "/p/default/releases", Some(&owner), false).await).await;
-    let latest = &page[page.find("ver-h").expect("the newest release")..];
+    // Its line of the list, open: what was concluded, then its layers.
+    let line = r#"id="release-v2""#;
+    let latest = &page[page.find(line).expect("the newest release")..];
+    let latest = &latest[..latest.find(r#"id="release-v1""#).expect("the one before")];
     assert!(
         latest.contains("Backend") && latest.contains("Nobody can sign in."),
         "{latest}"

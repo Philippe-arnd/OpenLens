@@ -66,7 +66,7 @@ fn way(now: f64, change: Option<Change>) -> Way {
 
 /// The difference of two shares in points: `+8 pts`, with one decimal when
 /// a share is written with one, or under one point.
-fn points(now: f64, before: f64) -> String {
+pub(crate) fn points(now: f64, before: f64) -> String {
     let d = (now - before) * 100.0;
     let sign = if d < 0.0 { "−" } else { "+" };
     let d = d.abs();

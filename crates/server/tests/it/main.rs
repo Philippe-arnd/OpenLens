@@ -82,6 +82,7 @@ mod recurring;
 mod refusals;
 mod release_impact;
 mod releases;
+mod releases_page;
 mod replay_csp;
 mod replay_story;
 mod routes;
