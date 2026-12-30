@@ -1,7 +1,8 @@
 /* The board of Home (#543) */
 @layer components {
   /* The mockup's rhythm (#588): 32px between parts. */
-  .board { display: flex; flex-direction: column; gap: 32px; padding-top: 12px; }
+  .board { display: flex; flex-direction: column; gap: 20px; }
+  .board > .said:empty { display: none; } .board > .said > :last-child { margin-bottom: 0; }
   .board .card, .board .card + .card { margin: 0; }
   .board h2, .board h3 { margin: 0; }
   .board .stack { display: flex; flex-direction: column; gap: 14px; }

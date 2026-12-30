@@ -56,8 +56,6 @@ const SCREENS = [
   ["Timeline", `${P}/timeline`],
   ["Live", `${P}/live`],
   ["Uptime", `${P}/uptime`],
-  ["AlertRules", `${P}/rules`],
-  ["AlertRuleNew", `${P}/rules/edit`],
   ["Errors", `${P}/errors`],
   ["Routes", `${P}/routes`],
   ["Replays", `${P}/replays`],
@@ -99,6 +97,9 @@ const SCREENS = [
   ["AdminStorage", "/settings/storage"],
   ["AdminAbout", "/settings/about"],
   ["AdminAudit", "/audit"],
+  // Late: the server reads the rules and the churn in the background first.
+  ["AlertRules", `${P}/rules`],
+  ["AlertRuleNew", `${P}/rules/edit`],
   ["Palette", P, (tab) => tab.keyboard.press("Control+k"), "wide"],
   ["Nav", P, press(".bar-btn[popovertarget=nav-drawer]"), "phone"],
 ];
@@ -126,6 +127,13 @@ export async function firstDays(browser, server, token, out, problems) {
 /** Every other screen. To call once the demo data is there. */
 export async function mockups(browser, server, token, out, problems) {
   mkdirSync(`${out}/mockups`, { recursive: true });
+  // The address of the app, without which Uptime asks for it. The server then
+  // asks this one (reserved for examples) every minute.
+  const first = await signedIn(browser, server, token, "wide");
+  await first.tab.goto(`${server}${P}/settings?edit=address`);
+  await first.tab.fill("main input[name=app_url]", "https://example.com");
+  await Promise.all([first.tab.waitForNavigation(), first.tab.locator("main form:has(input[name=app_url]) button[type=submit]").first().click()]);
+  await first.ctx.close();
   await each(browser, server, token, out, problems, SCREENS);
   const { ctx, tab } = await signedIn(browser, server, token, "wide");
   for (const theme of ["light", "dark"]) {

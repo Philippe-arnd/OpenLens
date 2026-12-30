@@ -14,7 +14,7 @@
   .live-checks strong { font-weight: 600; } .live-checks .line { display: inline; } .live-checks div { min-width: 0; overflow-wrap: anywhere; }
   .live-last li { display: grid; grid-template-columns: minmax(80px, max-content) minmax(0, 190px) minmax(0, 1fr) 24px; align-items: center; gap: 2px 20px; min-height: 50px; padding: 8px 0; border-top: 1px solid var(--line-2); overflow-wrap: anywhere; }
   .live-last li:first-child, .live-used li:first-child { border-top: 0; }
-  .live-last .who { font-weight: 600; } .live-last .worse { color: var(--worse-text); }
+  .live-last time { text-align: left; } .live-last .who, .live-last .who a, .live-used .name a { color: inherit; } .live-last .who { font-weight: 600; } .live-last .worse { color: var(--worse-text); }
   .live-used li { display: grid; grid-template-columns: minmax(0, 110px) minmax(96px, max-content) minmax(0, 1fr); align-items: center; gap: 6px 12px; padding: 9px 0; border-top: 1px solid var(--line-2); }
   .live-used .name { min-width: 0; font-weight: 500; overflow-wrap: anywhere; }
   /* A part folded by a link, its state in the address. */

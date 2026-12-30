@@ -175,6 +175,7 @@ fn longest(lines: &[FeatureLine<'_>]) -> f64 {
 pub fn feature_lines(lines: &[FeatureLine<'_>]) -> Markup {
     let longest = longest(lines);
     html! {
+        div.fl-heads.muted.small aria-hidden="true" { span {} span { "Used by" } span {} span { "Of them, finished" } }
         div.flines {
             @for l in lines { (feature_line(l, longest)) }
         }

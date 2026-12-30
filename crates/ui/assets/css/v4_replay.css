@@ -18,6 +18,9 @@
   #ol-player .k-idle { --fill: linear-gradient(90deg, var(--k) 35%, transparent 35% 65%, var(--k) 65%); }
   #ol-player .k-error { --k: var(--bad); --shape: inset(0 4px); }
   #ol-player .ol-mark.k-error::before { top: 1px; height: 20px; }
+  /* The list of what happened stands beside the player: its own list goes under it, when it has any line. */
+  .replay-main #ol-player { grid-template-columns: minmax(0, 1fr); } .replay-main #ol-player .ol-log { position: static; max-height: 260px; }
+  .replay-main #ol-player .ol-log:empty { display: none; }
   a.moment .ico { color: var(--muted); }
   a.moment .kind { font-size: 12px; color: var(--muted); white-space: nowrap; }
   a.moment.err { background: color-mix(in oklab, var(--bad) var(--tint), transparent); } a.moment.err :is(.ico, .kind) { color: var(--bad); }

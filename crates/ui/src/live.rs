@@ -100,7 +100,7 @@ fn now_card(p: &ProjectInfo<'_>, f: &Filters, l: &Live) -> Markup {
                         p.live-n { strong { (compact(l.all_visitors_5m)) } " " (if l.all_visitors_5m == 1 { "person" } else { "people" }) " in the last 5 minutes" }
                         p.muted.small { (compact(l.users_5m)) " logged in" }
                     }
-                    p.muted {
+                    p.muted.small {
                         (compact(l.all_visitors_30m)) " in the last 30 minutes (" (compact(l.users_30m)) " logged in), "
                         @match &l.today {
                             Some(t) => { (compact(t.all_visitors)) " today (" (compact(t.users)) " logged in)" },

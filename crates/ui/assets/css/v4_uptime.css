@@ -5,8 +5,9 @@
   :is(.grid.even, .grid.live) { align-items: stretch; }
   .up-figs { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(180px, 100%), 1fr)); gap: 16px 24px; margin: 4px 0 16px; }
   .up-n strong, strong.up-n { font-size: 30px; font-weight: 600; line-height: 1.2; letter-spacing: -.03em; font-variant-numeric: tabular-nums; }
-  .up-n strong:not(.muted) { color: var(--c-text); }
+  .up-n strong { color: var(--ink); } .up-n strong.muted { color: var(--muted); }
   .up-fig { min-width: 0; overflow-wrap: anywhere; }
+  .up-left .thin.tone-use { --c: var(--ink-2); }
   .up-left { margin: 0; padding-top: 14px; border-top: 1px solid var(--line-2); } .up-left p { margin: 0 0 8px; } .up-left p:last-child { margin: 8px 0 0; }
   .up-fig + .up-fig { padding-left: 20px; border-left: 1px solid var(--line-2); }
   .outages { list-style: none; margin: 0 0 14px; padding: 0; }
