@@ -93,7 +93,7 @@ pub struct Curves {
     /// The window's length in days: the last `days` points of `series`
     /// are the window, the `days` before them its comparison.
     pub days: usize,
-    /// `2 × days` days, oldest first.
+    /// `2 × days` days, oldest first; `days` when nothing comes before them.
     pub series: Vec<CurveDay>,
     /// The most used features' curves (at most [`FEATURES`]).
     pub features: Vec<FeatureCurve>,
@@ -140,9 +140,24 @@ pub(crate) struct Plan {
     both: Span,
     current: Span,
     previous: Span,
+    /// How many of `days` are the window's.
+    window: usize,
 }
 
 impl Plan {
+    /// The window's days alone, when there is nothing before them to
+    /// compare with (D-373).
+    pub(crate) fn alone(mut self) -> Self {
+        let before = self.days.len().saturating_sub(self.window);
+        self.days.drain(..before);
+        self.both = self.current;
+        self.previous = Span {
+            start: self.current.start,
+            end: self.current.start,
+        };
+        self
+    }
+
     /// The plan of `win` (the window's span and its length in days) at
     /// `now` in the zone `tz`; the last 7 days without a window.
     pub(crate) fn of(
@@ -177,6 +192,7 @@ impl Plan {
             both: Span { start, end },
             current: Span { start: middle, end },
             previous: Span { start, end: middle },
+            window: usize::try_from(n).unwrap_or_default(),
         }))
     }
 
@@ -260,7 +276,7 @@ pub(crate) async fn read(
         })
         .collect();
     Ok(Some(Curves {
-        days: plan.days.len() / 2,
+        days: plan.window,
         series,
         features: Vec::new(),
     }))

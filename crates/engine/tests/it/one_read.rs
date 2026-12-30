@@ -94,7 +94,11 @@ async fn check(q: &QueryEngine, map: &FeatureMap, from: &str) {
         let counted = (u.mau, u.known, u.anonymous, u.wau);
         assert_eq!(counted, (month, known, visitors, week), "{from}, {role:?}");
         let w = b.window.as_ref().unwrap();
-        assert_eq!((w.current.users, w.previous.users), (week, 0), "{from}");
+        assert_eq!(
+            (w.current.users, w.previous.as_ref().unwrap().users),
+            (week, 0),
+            "{from}"
+        );
 
         let r = revenue(q, "p", Some(map), &f).await.unwrap().unwrap();
         let t = &r.totals[0];

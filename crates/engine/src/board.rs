@@ -11,8 +11,8 @@
 //!
 //! The period blocks (sessions, tasks, errors, the daily active series,
 //! features, roles and success events) read 7, 14 or 30 days, or, on the
-//! board pages, the last 7 days and the 7 before (#1030, D-161,
-//! [`board_window`]), or a date range or past release (#513, D-060).
+//! board pages, the last 28 days and the 28 before (D-373, [`board_window`]),
+//! or a date range or past release (#513, D-060).
 
 use super::*;
 use crate::board_blocks::{Block, Blocks, only};
@@ -220,13 +220,12 @@ pub(crate) async fn board_of(
     // The people blocks read `person_day` for the closed days rolled up
     // with the map in force, the events for the rest (#492, D-040).
     // The sessions block does the same with `session_day` (#498, D-047).
-    let now = chrono::Utc::now();
-    // The board pages read their period blocks over the last 7 days
-    // (D-161), or a date range or past release they ask for (D-060); a
-    // board filtered on one release already reads that release, and keeps
-    // the fixed windows, as every other caller.
+    let now = period::clock();
+    // The board pages read their period blocks over the last 28 whole days
+    // (D-373), or a date range or past release they ask for (D-060); every
+    // other caller keeps the fixed windows.
     let states = long.releases(&f.environment, &f.tz);
-    let win = board_window::resolve_with(states, f, now).await?;
+    let win = board_window::resolve_with((q, project), states, f, now).await?;
     // The comparison reaches twice the window back (more for a range in
     // the past).
     let back = win
@@ -401,8 +400,7 @@ pub(crate) async fn board_of(
     );
     let sessions_sql = sessions.sessions_sql(f, span(7))?;
     // The last 7 days whatever the window, for the portfolio (#953,
-    // D-149): only when the window is not those 7 days already (the
-    // default window is, D-161).
+    // D-149): only when the window is not those 7 days already.
     let week_sql = match &win {
         Some(w) if w.current != Span::days(7) => Some(sessions.sessions_sql(f, Span::days(7))?),
         _ => None,
@@ -534,16 +532,22 @@ pub(crate) async fn board_of(
         let Some((now_users, before_users, before_sessions)) = &compare else {
             return Ok::<_, EngineError>(None);
         };
+        let alone = win.as_ref().is_some_and(|w| !w.compared());
         let (a, b, c) = futures::join!(
             board_kept::unless_kept(q, project, now_users, win.as_ref().is_some_and(of_the_week)),
-            q.sql(project, before_users),
-            q.sql(project, before_sessions),
+            board_kept::unless_kept(q, project, before_users, alone),
+            board_kept::unless_kept(q, project, before_sessions, alone),
         );
         Ok(Some((a?, b?, c?)))
     };
-    // The daily curves (#1059): the window and as many days before it.
+    // The daily curves (#1059): the window and as many days before it, if
+    // the data go back that far.
     let curve_plan =
         board_curves::Plan::of(win.as_ref().map(|w| (w.current, w.window.days)), &f.tz, now)?;
+    let curve_plan = match &win {
+        Some(w) if !w.compared() => curve_plan.map(board_curves::Plan::alone),
+        _ => curve_plan,
+    };
     let curve_reads = board_curves::Reads {
         src: &src,
         people: &people,
@@ -552,8 +556,19 @@ pub(crate) async fn board_of(
     };
     let curves = board_curves::read(q, project, f, &curve_reads, curve_plan.as_ref(), reuse);
     // How people feel (#1118, D-178): the server line's spans, the window
-    // and the one before (else the last 7 days and the 7 before).
-    let mood = crate::mood_score::read(q, project, &src, f, server_spans, now);
+    // and the one before (else the last 7 days and the 7 before), and the
+    // last 7 days for the portfolio, as the sessions above.
+    let mood = async {
+        let read = |spans| crate::mood_score::read(q, project, &src, f, spans, now);
+        let week = async {
+            match &week_sql {
+                Some(_) => read(crate::board_backend::spans(None)).await,
+                None => Ok(None),
+            }
+        };
+        futures::try_join!(read(server_spans), week)
+    };
+    let today = period::today(q, project, f, &people);
     // A period block that is kept, or that nobody asked for.
     let skip = |block| reuse || !blocks.has(block);
     let (
@@ -573,6 +588,7 @@ pub(crate) async fn board_of(
         week,
         curves,
         mood,
+        today,
     ) = futures::join!(
         board_kept::unless_kept(q, project, &users_sql, !blocks.has(Block::Users)),
         board_kept::unless_kept(q, project, &sessions_sql, skip(Block::Sessions)),
@@ -590,6 +606,7 @@ pub(crate) async fn board_of(
         week,
         only(every, curves),
         only(every, mood),
+        only(every, today),
     );
 
     let mut unread = Unread::default();
@@ -603,7 +620,7 @@ pub(crate) async fn board_of(
         visitors: unread
             .take(BoardBlock::Visitors, anonymous_traffic)?
             .flatten(),
-        mood: unread.take(BoardBlock::Mood, mood)?.flatten(),
+        today: today?,
         newest_releases: newest?,
         read: Some(ReadAt {
             now,
@@ -611,6 +628,7 @@ pub(crate) async fn board_of(
         }),
         ..Board::default()
     };
+    (b.mood, b.mood_7d) = unread.take(BoardBlock::Mood, mood)?.unwrap_or_default();
     let month = month?;
     if every {
         b.population = population::of(q, project, &f.environment).await;
@@ -626,7 +644,7 @@ pub(crate) async fn board_of(
     // Whom the use of the features is a share of, before the average.
     let mut active_days = month.days;
     if let Some(w) = win {
-        let in_headline = of_the_week(&w);
+        let (in_headline, compares) = (of_the_week(&w), w.compared());
         let estimate = match &costed {
             Some((rolled, first)) => {
                 let sizes = q.day_sizes(project, *first, now.date_naive()).await?;
@@ -653,14 +671,14 @@ pub(crate) async fn board_of(
                 users: w.current.mean(daily, active_days),
                 sessions: b.sessions.clone(),
             };
-            window.previous = Period {
+            window.previous = compares.then(|| Period {
                 users: w.previous.mean(daily, before_days),
                 sessions: before_sessions
                     .rows
                     .first()
                     .map(sessions_of)
                     .unwrap_or_default(),
-            };
+            });
         }
         b.window = Some(window);
     }

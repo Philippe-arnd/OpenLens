@@ -64,7 +64,10 @@ async fn a_change_is_made_before_the_averages_are_rounded() {
         let m = map();
         let b = board(q, "p", &on_a_window, Some((&m, 1))).await.unwrap();
         let w = b.window.as_ref().unwrap();
-        assert_eq!((w.current.users, w.previous.users), (now, before));
+        assert_eq!(
+            (w.current.users, w.previous.as_ref().unwrap().users),
+            (now, before)
+        );
         assert_eq!(w.users_change.is_some(), daily);
         assert!(w.users_change.is_none_or(|c| (c - 0.1).abs() < 1e-9));
         let search = &b.curves.as_ref().unwrap().features[0];

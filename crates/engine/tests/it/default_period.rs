@@ -1,0 +1,190 @@
+//! The default period of a page (D-373): the last 28 whole days against
+//! the 28 before, with today apart.
+
+use super::*;
+use openlens_engine::Window;
+
+/// Noon UTC, `days` days before today.
+fn noon(days: i64) -> chrono::DateTime<Utc> {
+    (Utc::now().date_naive() - Duration::days(days))
+        .and_hms_opt(12, 0, 0)
+        .unwrap()
+        .and_utc()
+}
+
+/// One event of `user` at `ts`, on `search`, in a session of its own.
+fn ev(user: &str, event: &str, ts: chrono::DateTime<Utc>, properties: &str) -> Event {
+    Event {
+        uuid: format!("{user}-{event}-{}", ts.timestamp()),
+        project: "p".into(),
+        event: event.into(),
+        distinct_id: user.into(),
+        session_id: Some(format!("{user}-{}", ts.timestamp())),
+        timestamp: ts,
+        received_at: ts,
+        url: None,
+        path: Some("/".into()),
+        feature: Some("search".into()),
+        role: None,
+        account: None,
+        plan: None,
+        environment: "production".into(),
+        release: Some("v1".into()),
+        flags: None,
+        properties: properties.into(),
+    }
+}
+
+fn store(evs: &[Event]) -> (tempfile::TempDir, QueryEngine) {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut w, _) = Writer::open(dir.path(), FlushPolicy::default()).unwrap();
+    w.append(evs).unwrap();
+    w.flush().unwrap();
+    let q = QueryEngine::new(dir.path(), Limits::default());
+    (dir, q)
+}
+
+fn on(window: Window) -> Filters {
+    Filters {
+        window,
+        ..Filters::default()
+    }
+}
+
+/// Views and answers over ten weeks, none today.
+fn weeks() -> Vec<Event> {
+    let mut evs = Vec::new();
+    for (user, days) in [
+        ("ann", 60),
+        ("ann", 40),
+        ("ann", 20),
+        ("bob", 10),
+        ("ann", 3),
+    ] {
+        evs.push(ev(user, "$pageview", noon(days), "{}"));
+        let level = if user == "ann" { 3 } else { 1 };
+        let answer = format!(r#"{{"$level":{level}}}"#);
+        evs.push(ev(user, "$mood", noon(days), &answer));
+    }
+    evs
+}
+
+#[tokio::test]
+async fn an_event_of_today_changes_today_and_no_number_of_the_period() {
+    let mut evs = weeks();
+    let (_before, q) = store(&evs);
+    let quiet = board(&q, "p", &on(Window::DEFAULT_PAGE), None)
+        .await
+        .unwrap();
+    let w = quiet.window.as_ref().unwrap();
+    assert_eq!((w.label.as_str(), w.days), ("Last 28 days", 28));
+    assert!(w.until.is_some(), "it ends as today starts");
+    // Two people in the last 28 days, one of them in the 28 before.
+    let before = w.previous.as_ref().unwrap();
+    assert_eq!((w.current.users, before.users), (2, 1));
+    let curves = quiet.curves.as_ref().unwrap();
+    assert_eq!((curves.current().len(), curves.previous().len()), (28, 28));
+    let yesterday = noon(1).date_naive().to_string();
+    assert_eq!(curves.series.last().unwrap().day, yesterday);
+    let life = quiet.lifecycle.as_ref().unwrap();
+    assert!(life.total.retention.is_some(), "as in a window until now");
+
+    // Just after midnight, so it is in the past at any hour.
+    let start = noon(0) - Duration::hours(12);
+    evs.push(ev("cleo", "$pageview", start, "{}"));
+    let (_after, q) = store(&evs);
+    let busy = board(&q, "p", &on(Window::DEFAULT_PAGE), None)
+        .await
+        .unwrap();
+    let today = |b: &openlens_engine::FullBoard| b.today.clone().unwrap().users;
+    assert_eq!((today(&quiet), today(&busy)), (0, 1));
+    let period = |b: &openlens_engine::FullBoard| {
+        serde_json::json!([b.window, b.sessions, b.features, b.curves, b.mood, b.roles])
+    };
+    assert_eq!(period(&quiet), period(&busy));
+    // The rolling hours do count it, and have no today of their own.
+    let rolling = board(&q, "p", &on(Window::Rolling), None).await.unwrap();
+    assert!(rolling.sessions.count > 0 && rolling.today.is_none());
+}
+
+/// The portfolio reads a week, whatever the board's period (D-149).
+#[tokio::test]
+async fn the_portfolio_keeps_its_7_days() {
+    let (_d, q) = store(&weeks());
+    let month = board(&q, "p", &on(Window::DEFAULT_PAGE), None)
+        .await
+        .unwrap();
+    let week = board(&q, "p", &on(Window::Rolling), None).await.unwrap();
+    let of_a_week = serde_json::json!([week.sessions, week.mood]);
+    assert_eq!(
+        serde_json::json!([month.sessions_7d, month.mood_7d]),
+        of_a_week
+    );
+    assert_ne!(
+        serde_json::json!([month.sessions, month.mood]),
+        of_a_week,
+        "28 days of them"
+    );
+}
+
+#[tokio::test]
+async fn data_younger_than_the_period_are_not_compared() {
+    let (_d, q) = store(&[
+        ev("ann", "$pageview", noon(9), "{}"),
+        ev("bob", "$pageview", noon(2), "{}"),
+    ]);
+    let b = board(&q, "p", &on(Window::DEFAULT_PAGE), None)
+        .await
+        .unwrap();
+    let w = b.window.as_ref().unwrap();
+    assert_eq!(w.label, format!("Since {}", noon(9).date_naive()));
+    assert_eq!((w.days, w.current.users), (9, 2));
+    let json = serde_json::to_value(w).unwrap();
+    assert!(json.get("previous").is_none(), "absent, not zero: {json}");
+    let curves = b.curves.as_ref().unwrap();
+    assert_eq!((curves.current().len(), curves.previous().len()), (9, 0));
+    // Seven days are there, and the seven before them are not.
+    let week = board(&q, "p", &on(Window::Whole { days: 7 }), None)
+        .await
+        .unwrap();
+    let w = week.window.as_ref().unwrap();
+    assert_eq!((w.label.as_str(), w.current.users), ("Last 7 days", 1));
+    assert!(w.previous.is_none());
+
+    // The first day of a project: today is all there is.
+    let start = noon(0) - Duration::hours(12);
+    let (_d, q) = store(&[ev("ann", "$pageview", start, "{}")]);
+    let b = board(&q, "p", &on(Window::DEFAULT_PAGE), None)
+        .await
+        .unwrap();
+    let w = b.window.as_ref().unwrap();
+    assert_eq!((w.label.as_str(), w.current.users), ("Today so far", 1));
+    assert!(w.until.is_none() && w.previous.is_none());
+}
+
+/// In a zone off UTC the first day is the zone's, from the first moment.
+#[tokio::test]
+async fn the_first_day_is_the_readers() {
+    // 23:00 UTC is already the next day in Tokyo.
+    let late = noon(5) + Duration::hours(11);
+    let (dir, q) = store(&[ev("ann", "$pageview", late, "{}")]);
+    let tokyo = Filters {
+        tz: "Asia/Tokyo".into(),
+        ..on(Window::DEFAULT_PAGE)
+    };
+    let since = async |days: i64| {
+        let b = board(&q, "p", &tokyo, None).await.unwrap();
+        let w = b.window.as_ref().unwrap();
+        assert_eq!(w.label, format!("Since {}", noon(days).date_naive()));
+        assert_eq!(w.current.users, 1);
+    };
+    // Before it is rolled up, only its UTC day is known.
+    since(5).await;
+    let day = late.date_naive();
+    let features = openlens_engine::rollups::day_features(None);
+    let tables = q.rollup_day("p", &day.to_string(), None, &features);
+    let tables = tables.await.unwrap();
+    let erased = openlens_storage::rollup::erasures(dir.path(), "p");
+    assert!(openlens_storage::rollup::write(dir.path(), "p", day, erased, &tables).unwrap());
+    since(4).await;
+}

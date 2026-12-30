@@ -298,8 +298,8 @@ impl<A: Api> OpenLensTools<A> {
             ToolSpec {
                 name: "board",
                 effect: Effect::ReadOnly,
-                description: "The Focus board numbers (KPIs by role/environment/release, features, roles, role gaps, releases, vitals). Period blocks read the last 7 days by default, against the 7 days before, and `window.releases_in_window` lists the releases that went out in them; `since` (a release) or `from`/`to` (YYYY-MM-DD, project days, at most 400 days, none in the future) pick another period, compared in `window` with the same length before. A period reading more than 30 days of events fails with its estimate (days, bytes, rough time) until called again with `confirm: \"1\"`.",
-                input_schema: json!({"type":"object","properties":with(json!({"env":{"type":"string"},"role":{"type":"string"},"release":{"type":"string"},"since":{"type":"string"},"from":{"description":"First day of the period, YYYY-MM-DD in UTC (with to)","type":"string"},"to":{"description":"Last day of the period, YYYY-MM-DD in UTC (with from)","type":"string"},"confirm":{"description":"1 to read a period longer than 30 days of events after seeing its estimate","type":"string"}}))}),
+                description: "The Focus board numbers (KPIs by role/environment/release, features, roles, role gaps, releases, vitals). Period blocks read the last 28 whole days by default, the last one yesterday, against the 28 days before (`window.previous`, absent when the data do not go back that far), and `window.releases_in_window` lists the releases that went out in them; `today` counts the users seen since midnight, in no other number. `window: \"7d\"` reads the last 7 whole days, `rolling` the last 7 × 24 hours; `since` (a release) or `from`/`to` (YYYY-MM-DD, project days, at most 400 days, none in the future) pick another period, compared in `window` with the same length before. A period reading more than 30 days of events fails with its estimate (days, bytes, rough time) until called again with `confirm: \"1\"`.",
+                input_schema: json!({"type":"object","properties":with(json!({"env":{"type":"string"},"role":{"type":"string"},"release":{"type":"string"},"window":{"description":"Another period than the last 28 whole days; fixed: each number keeps its own 7, 14 or 30 days","type":"string","enum":["28d","7d","rolling","fixed"]},"since":{"type":"string"},"from":{"description":"First day of the period, YYYY-MM-DD in UTC (with to)","type":"string"},"to":{"description":"Last day of the period, YYYY-MM-DD in UTC (with from)","type":"string"},"confirm":{"description":"1 to read a period longer than 30 days of events after seeing its estimate","type":"string"}}))}),
             },
             ToolSpec {
                 name: "run_board_job",
@@ -697,7 +697,9 @@ impl<A: Api> Tools for OpenLensTools<A> {
             "insights" | "kpi_report" | "board" => {
                 let mut q = Vec::new();
                 let keys: &[&str] = if name == "board" {
-                    &["env", "role", "release", "since", "from", "to", "confirm"]
+                    &[
+                        "env", "role", "release", "window", "since", "from", "to", "confirm",
+                    ]
                 } else if name == "insights" {
                     &["env", "role", "release", "kind", "sort"]
                 } else {

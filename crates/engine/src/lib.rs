@@ -124,6 +124,7 @@ pub mod outcomes;
 pub mod owners;
 mod pages;
 mod people;
+mod period;
 mod person_days;
 pub mod person_story;
 pub mod plans;
@@ -225,6 +226,7 @@ pub use pages::{
     survey_results,
 };
 pub use people::*;
+pub use period::{Today, Window};
 pub use reads::MapLive;
 pub use relations::Relation;
 pub use replay_rate::{ReplayRate, replay_rate};
@@ -252,38 +254,6 @@ pub enum EngineError {
 /// Result alias.
 pub type Result<T> = std::result::Result<T, EngineError>;
 
-/// The time window of the board's period blocks (D-161, D-060).
-#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, serde::Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Window {
-    /// Each block keeps its fixed window (7, 14 or 30 days): what alerts,
-    /// goals, the digest, Ask and shared boards read.
-    #[default]
-    Fixed,
-    /// The last 7 × 24 hours against the 7 × 24 hours before, whatever
-    /// the releases (D-161, as the portfolio's D-149): the board pages.
-    /// The releases first seen in it are markers on its daily chart.
-    /// It was "since the current release" (D-055), named `release`, which
-    /// still reads as this one.
-    #[serde(alias = "release")]
-    Rolling,
-    /// From the first day to the last, both included, in the reader's
-    /// days (D-137), against the same length before (D-060). At most 400
-    /// days, none in the future, within the 400 days kept (D-015).
-    Range {
-        /// First day.
-        from: chrono::NaiveDate,
-        /// Last day (today at the latest).
-        to: chrono::NaiveDate,
-    },
-    /// While `release` was the environment's newest: from its first event
-    /// to the first event of the next release, or now (D-060).
-    Since {
-        /// The release, one `releases.list` shows for the environment.
-        release: String,
-    },
-}
-
 /// Filters every board number honours. No other knobs (D-014).
 #[derive(Debug, Clone, Serialize, serde::Deserialize)]
 pub struct Filters {
@@ -299,8 +269,7 @@ pub struct Filters {
     /// The time zone (IANA name) where a day and a week start: the
     /// reader's, else UTC (D-137). A project owns none.
     pub tz: String,
-    /// The window of the board's period blocks (D-161): fixed unless a
-    /// board page asks for the rolling 7 days.
+    /// The window of the period blocks: fixed unless a page asks for one.
     #[serde(default)]
     pub window: Window,
 }
@@ -765,6 +734,12 @@ pub struct Board {
     /// Outcomes (#953, D-149). None: `sessions` already covers those 7 days.
     #[serde(skip)]
     pub sessions_7d: Option<Sessions>,
+    /// [`Self::mood`] over the last 7 days, read with [`Self::sessions_7d`].
+    #[serde(skip)]
+    pub mood_7d: Option<mood_score::MoodScore>,
+    /// Today so far, beside a window of whole days (D-373).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub today: Option<Today>,
     /// The lifecycle of the window (#708, D-111), the same numbers as the
     /// `lifecycle` command for these filters; none when the window has no
     /// account created, no anonymous visitor and no active existing user
