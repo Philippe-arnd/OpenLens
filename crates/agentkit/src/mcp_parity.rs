@@ -220,6 +220,9 @@ const TOOL_OF: &[(&str, &str)] = &[
     // The impact of a change (#1089).
     ("releases.impact", "change_impact"),
     ("releases.arm", "arm_release"),
+    // The weekly digest by email, for the token's person (#1446).
+    ("digest.subscribe", "set_digest_email"),
+    ("digest.unsubscribe", "set_digest_email"),
     // The journeys people really take (#1093).
     ("journeys.export", "real_journeys"),
 ];
@@ -488,8 +491,9 @@ fn every_tool_says_what_it_changes_and_describes_every_parameter() {
 }
 
 /// Commands open to a `read` token that store something all the same: an
-/// agent that only reads may propose, and its proposal is kept (#715).
-const STORES: &[&str] = &["actions.propose"];
+/// agent that only reads may propose, and its proposal is kept (#715); and a
+/// viewer chooses to get the digest by email (#1446).
+const STORES: &[&str] = &["actions.propose", "digest.subscribe", "digest.unsubscribe"];
 
 /// A tool that runs a command needing write access is not read-only, and
 /// one whose commands all only read (or are public) is read-only, unless
@@ -531,12 +535,12 @@ fn a_tool_is_read_only_exactly_when_the_commands_it_runs_only_read() {
     }
 }
 
-/// A client may run a read-only tool without asking its user. These two
-/// store something: test events, a proposal.
+/// A client may run a read-only tool without asking its user. These
+/// store something: test events, a proposal, a choice.
 #[test]
 fn a_tool_that_stores_something_is_not_announced_as_read_only() {
     let tools = listed_tools();
-    for name in ["verify", "propose_action"] {
+    for name in ["verify", "propose_action", "set_digest_email"] {
         let t = tools.iter().find(|t| t["name"] == name).unwrap();
         assert_eq!(t["annotations"]["readOnlyHint"], false, "{name}");
         assert_eq!(t["annotations"]["destructiveHint"], false, "{name}");

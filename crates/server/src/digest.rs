@@ -1,15 +1,17 @@
 //! Weekly digest: `GET /api/projects/{id}/digest` (JSON + Markdown), the
 //! dashboard page, and the optional Monday email (D-016).
 //!
-//! Email is sent only when `OPENLENS_SMTP_URL` and `OPENLENS_DIGEST_TO` are
-//! set, e.g. `smtps://user:pass@smtp.example.com:465` (or `smtp://…:587`,
-//! STARTTLS) and `pm@example.com,ceo@example.com`. `OPENLENS_DIGEST_FROM`
-//! defaults to the first recipient. On Mondays from 07:00 UTC, at most
-//! once a week: one email when one project had users in the last two
-//! weeks, and one email with a section per project, in the portfolio's
-//! order, when several did (#717, D-118). A recipient who owns features
-//! gets their own copy, which opens with them (#1113, D-206). An email
-//! that fails is tried again over the next hours, a few times at most.
+//! Email is sent only when `OPENLENS_SMTP_URL` is set, `smtps://` with a
+//! user and port 465 or `smtp://` with port 587 (STARTTLS), and an address
+//! to send from: `OPENLENS_DIGEST_FROM`, else the first of
+//! `OPENLENS_DIGEST_TO`. It goes to that list, for every project, and to
+//! each person who asked for a project on its Digest page (#1446, D-436).
+//! On Mondays from 07:00 UTC, at most once a week: one email when one
+//! project had users in the last two weeks, and one email with a section
+//! per project, in the portfolio's order, when several did (#717, D-118).
+//! A recipient who owns features gets their own copy, which opens with them
+//! (#1113, D-206). An email that fails is tried again over the next hours,
+//! a few times at most.
 //!
 //! A digest covers a calendar week, Monday to Sunday in UTC (D-435): the
 //! last full one, or the one `?week=` names by its Monday. The email of a
@@ -18,6 +20,8 @@
 //! `GET /api/digest` is the digest of every project the caller may see:
 //! one project's digest when they see one, a section per project when
 //! they see several.
+
+use std::collections::BTreeMap;
 
 use axum::Json;
 use axum::extract::{Path, Query, State};
@@ -268,12 +272,15 @@ pub(crate) struct Mail {
     pub(crate) from: String,
 }
 
+/// What the audit log says of a person's choice; its actor says whose.
+pub(crate) const OWN: &str = "the weekly digest by email, for themselves";
+
+/// The settings, when the server can send: a mail server and an address to
+/// send from. The list may be empty.
 fn mail_settings() -> Option<Mail> {
-    let url = std::env::var("OPENLENS_SMTP_URL")
-        .ok()
-        .filter(|s| !s.is_empty())?;
+    let url = smtp_url()?;
     let to: Vec<String> = std::env::var("OPENLENS_DIGEST_TO")
-        .ok()?
+        .unwrap_or_default()
         .split(',')
         .map(|s| s.trim().to_owned())
         .filter(|s| s.contains('@'))
@@ -282,12 +289,28 @@ fn mail_settings() -> Option<Mail> {
         .ok()
         .filter(|s| s.contains('@'))
         .or_else(|| to.first().cloned())?;
-    (!to.is_empty()).then_some(Mail { url, to, from })
+    Some(Mail { url, to, from })
 }
 
-/// Who receives the weekly digest; nobody when it is not sent.
+fn smtp_url() -> Option<String> {
+    let url = std::env::var("OPENLENS_SMTP_URL").ok();
+    url.filter(|s| !s.is_empty())
+}
+
+/// The addresses the settings send the weekly digest to; nobody when it is
+/// not sent.
 pub(crate) fn recipients() -> Vec<String> {
     mail_settings().map(|m| m.to).unwrap_or_default()
+}
+
+/// Whether the weekly digest can be emailed.
+pub(crate) fn readiness() -> openlens_engine::commands::digest::Mail {
+    use openlens_engine::commands::digest::Mail;
+    match (smtp_url(), mail_settings()) {
+        (None, _) => Mail::NoServer,
+        (Some(_), None) => Mail::NoSender,
+        (Some(_), Some(_)) => Mail::Ready,
+    }
 }
 
 /// Called by the background loop: send this week's digests when it is time.
@@ -393,7 +416,7 @@ fn active(digests: &[&openlens_engine::Digest]) -> String {
 
 /// The subject and body of the week's email; none without a project. A
 /// project whose digest could not be computed is named.
-fn letter(rows: &[Row], base: &str) -> Option<(String, String)> {
+fn letter(rows: &[&Row], base: &str) -> Option<(String, String)> {
     match rows {
         [] => None,
         [(p, Some((d, md)))] => {
@@ -436,6 +459,63 @@ fn letter(rows: &[Row], base: &str) -> Option<(String, String)> {
     }
 }
 
+/// Who asked for the digest of each project of `ids` and may read it now.
+/// None when it cannot be read and a later pass can still try; the last
+/// pass goes on with the settings' list alone.
+async fn readers(
+    state: &AppState,
+    ids: Vec<String>,
+    last: bool,
+) -> Option<Vec<Vec<openlens_meta::User>>> {
+    use openlens_engine::commands::digest::readers;
+    let (meta, n) = (state.meta.clone(), ids.len());
+    let read = tokio::task::spawn_blocking(move || {
+        let each = ids.iter().map(|id| readers(&meta, id));
+        each.collect::<Result<Vec<_>, _>>()
+    });
+    let why = match read.await {
+        Ok(Ok(all)) => return Some(all),
+        Ok(Err(err)) => err.to_string(),
+        Err(err) => err.to_string(),
+    };
+    tracing::warn!(last, %why, "weekly digest: who asked for it cannot be read");
+    last.then(|| vec![Vec::new(); n])
+}
+
+/// An email to write: who gets it, and which of the projects it is about.
+#[derive(Debug, PartialEq, Eq)]
+struct Parcel {
+    to: Vec<String>,
+    rows: Vec<usize>,
+}
+
+/// The emails of the week: one to the settings' list `to`, about every
+/// project, and one to each other person, about those they asked for
+/// (`asked`, per project). Nobody gets two, and no person reads the address
+/// of another.
+fn parcels(to: &[String], asked: &[Vec<openlens_meta::User>]) -> Vec<Parcel> {
+    let mut out = Vec::new();
+    if !to.is_empty() {
+        out.push(Parcel {
+            to: to.to_vec(),
+            rows: (0..asked.len()).collect(),
+        });
+    }
+    let mut each: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
+    for (k, who) in asked.iter().enumerate() {
+        for u in who {
+            if !openlens_engine::owners::receives(u, to) {
+                each.entry(&u.email).or_default().push(k);
+            }
+        }
+    }
+    out.extend(each.into_iter().map(|(email, rows)| Parcel {
+        to: vec![email.to_owned()],
+        rows,
+    }));
+    out
+}
+
 /// Send the digest of `now`'s week when it is due. What fails is tried
 /// again by a later pass, [`TRIES`] times at most, for the recipients who
 /// did not get it.
@@ -465,9 +545,17 @@ pub(crate) async fn send_week(state: &AppState, mail: &Mail, now: DateTime<Utc>)
         return;
     };
     let base = crate::fixed_public_url().unwrap_or_else(|| "http://localhost:8686".into());
-    // The recipients are the install's (`OPENLENS_DIGEST_TO`), who got
-    // every project's digest before: the portfolio of every project.
-    let projects = ordered(state, &Caller::default()).await.unwrap_or(projects);
+    // In the portfolio's order. The install's recipients
+    // (`OPENLENS_DIGEST_TO`) get every project, a person the ones they chose.
+    let mut projects = ordered(state, &Caller::default()).await.unwrap_or(projects);
+    if mail.to.is_empty() {
+        let ids = projects.iter().map(|p| p.id.clone()).collect();
+        let Some(asked) = readers(state, ids, last).await else {
+            return;
+        };
+        let mut asked = asked.iter();
+        projects.retain(|_| asked.next().is_some_and(|who| !who.is_empty()));
+    }
     let mut rows: Vec<Row> = Vec::new();
     for p in projects {
         match compute(state, &p, &base, Some(Week::last_full(now))).await {
@@ -483,22 +571,41 @@ pub(crate) async fn send_week(state: &AppState, mail: &Mail, now: DateTime<Utc>)
         tracing::warn!("weekly digest not sent: no project could be computed; will retry");
         return;
     }
+    // Who may read each project is read here, once the digests are computed,
+    // since that takes a while.
+    let ids = rows.iter().map(|(p, _)| p.id.clone()).collect();
+    let Some(asked) = readers(state, ids, last).await else {
+        return;
+    };
+    let mut parcels = parcels(&mail.to, &asked);
+    for x in &mut parcels {
+        x.to.retain(|t| !turn.got.contains(&crate::short_hash(t)));
+    }
+    // The features each recipient owns come first in their copy.
+    let mut news = Vec::new();
+    for (k, (p, got)) in rows.iter().enumerate() {
+        let of = parcels.iter().filter(|x| x.rows.contains(&k));
+        let to: Vec<String> = of.flat_map(|x| x.to.iter().cloned()).collect();
+        news.push(match got {
+            Some((d, _)) => {
+                let yours = openlens_engine::owners::news(state, &p.id, &to, d, &base);
+                Box::pin(yours).await
+            }
+            None => BTreeMap::new(),
+        });
+    }
     let (mut sent, mut failed) = (0, 0);
-    if let Some((subject, md)) = letter(&rows, &base) {
-        let to: Vec<String> = mail
-            .to
+    for x in parcels.iter().filter(|x| !x.to.is_empty()) {
+        let about: Vec<&Row> = x.rows.iter().filter_map(|k| rows.get(*k)).collect();
+        let Some((subject, md)) = letter(&about, &base) else {
+            continue;
+        };
+        let news: Vec<_> = x
+            .rows
             .iter()
-            .filter(|t| !turn.got.contains(&crate::short_hash(t)))
-            .cloned()
+            .filter_map(|k| Some((rows.get(*k)?.0.name.clone(), news.get(*k)?.clone())))
             .collect();
-        // The features each recipient owns come first in their copy.
-        let mut news = Vec::new();
-        for (p, got) in &rows {
-            let Some((d, _)) = got else { continue };
-            let yours = openlens_engine::owners::news(state, &p.id, &to, d, &base);
-            news.push((p.name.clone(), Box::pin(yours).await));
-        }
-        for (to, body) in openlens_engine::owners::copies(&to, &md, &news) {
+        for (to, body) in openlens_engine::owners::copies(&x.to, &md, &news) {
             if let Err(err) = send_mail(&mail.url, &mail.from, &to, &subject, &body).await {
                 tracing::warn!(%err, "digest email failed");
                 failed += 1;
@@ -526,20 +633,7 @@ pub(crate) async fn send_week(state: &AppState, mail: &Mail, now: DateTime<Utc>)
 /// SMTP URL and sender for sign-in emails, when email is configured: the
 /// sender is `OPENLENS_DIGEST_FROM`, or the first digest recipient.
 pub(crate) fn login_mail() -> Option<(String, String)> {
-    let url = std::env::var("OPENLENS_SMTP_URL")
-        .ok()
-        .filter(|s| !s.is_empty())?;
-    let from = std::env::var("OPENLENS_DIGEST_FROM")
-        .ok()
-        .filter(|s| s.contains('@'))
-        .or_else(|| {
-            std::env::var("OPENLENS_DIGEST_TO")
-                .ok()?
-                .split(',')
-                .map(|s| s.trim().to_owned())
-                .find(|s| s.contains('@'))
-        })?;
-    Some((url, from))
+    mail_settings().map(|m| (m.url, m.from))
 }
 
 /// Why an email was not sent.
@@ -647,10 +741,10 @@ mod tests {
     #[test]
     fn a_project_whose_digest_failed_is_named_in_the_email() {
         let got = Some((openlens_engine::Digest::default(), "# Shop".to_owned()));
-        let rows = [(project("Shop"), got), (project("Blog"), None)];
-        let (_, md) = letter(&rows, "https://x").unwrap();
+        let (shop, blog) = ((project("Shop"), got), (project("Blog"), None));
+        let (_, md) = letter(&[&shop, &blog], "https://x").unwrap();
         assert!(md.contains("## Blog") && md.contains("could not be computed"));
-        let (subject, _) = letter(&rows[1..], "https://x").unwrap();
+        let (subject, _) = letter(&[&blog], "https://x").unwrap();
         assert!(subject.contains("Blog"));
         assert!(letter(&[], "https://x").is_none());
     }
@@ -669,7 +763,7 @@ mod tests {
             });
             (project("Shop"), Some((d, String::new())))
         };
-        let (subject, _) = letter(&[row(), row(), row()], "https://x").unwrap();
+        let (subject, _) = letter(&[&row(), &row(), &row()], "https://x").unwrap();
         assert_eq!(
             subject,
             "Your week across 3 projects (2 active people a day)"
@@ -690,7 +784,10 @@ mod tests {
             });
             (project("Shop"), Some((d, String::new())))
         };
-        let subject = |rows: &[Row]| letter(rows, "https://x").unwrap().0;
+        let subject = |rows: &[Row]| {
+            let rows: Vec<&Row> = rows.iter().collect();
+            letter(&rows, "https://x").unwrap().0
+        };
         assert_eq!(subject(&[shop(false)]), "Shop: your week (7 active people)");
         assert_eq!(
             subject(&[shop(true)]),
@@ -705,6 +802,32 @@ mod tests {
             "Your week across 2 projects",
             "no sum of a day and a week"
         );
+    }
+
+    #[test]
+    fn a_person_gets_one_email_about_the_projects_they_chose() {
+        let meta = Meta::in_memory().unwrap();
+        let person = |name: &str| {
+            let email = format!("{name}\u{40}example.com");
+            meta.upsert_user(&email, "viewer", None).unwrap()
+        };
+        let (ana, bo) = (person("ana"), person("bo"));
+        let asked = [vec![ana.clone(), bo.clone()], vec![], vec![ana.clone()]];
+        let mail = |to: &[&String], rows: &[usize]| Parcel {
+            to: to.iter().map(|t| (*t).clone()).collect(),
+            rows: rows.to_vec(),
+        };
+        assert_eq!(
+            parcels(&[], &asked),
+            [mail(&[&ana.email], &[0, 2]), mail(&[&bo.email], &[0])]
+        );
+        // Ana is in the server's list too: one email, about every project.
+        let list = format!("Ana <{}>", ana.email.to_uppercase());
+        assert_eq!(
+            parcels(std::slice::from_ref(&list), &asked),
+            [mail(&[&list], &[0, 1, 2]), mail(&[&bo.email], &[0])]
+        );
+        assert!(parcels(&[], &[vec![]]).is_empty());
     }
 
     #[test]

@@ -315,6 +315,7 @@ pub(crate) fn routes() -> Router<AppState> {
         )
         .route("/p/{project}/export", get(crate::settings::export))
         .route("/p/{project}/digest", get(digest_page))
+        .route("/p/{project}/digest/email", post(digest_email))
         .route("/p/{project}/heatmap.json", get(heatmap_json))
         .route("/p/{project}/heatmap/overlay", get(heatmap_overlay))
         .route("/assets/player.js", get(player_js))

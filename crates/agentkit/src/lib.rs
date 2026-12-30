@@ -16,6 +16,7 @@ mod mcp_arrivals;
 mod mcp_audit;
 mod mcp_change;
 mod mcp_commands;
+mod mcp_digest_email;
 mod mcp_environments;
 mod mcp_evidence;
 mod mcp_files;

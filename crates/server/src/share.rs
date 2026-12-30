@@ -249,7 +249,7 @@ pub(crate) async fn view(
                         let view = openlens_ui::DigestView {
                             digest: &d,
                             quotes: None,
-                            mailed: false,
+                            email: openlens_ui::DigestEmail::Nothing,
                         };
                         let page = openlens_ui::render_shared(|| openlens_ui::digest(&info, &view));
                         (page, whole)

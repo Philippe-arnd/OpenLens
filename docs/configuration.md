@@ -39,8 +39,8 @@ The list is complete: `cargo xtask ci` fails when the server reads an `OPENLENS_
 | Variable | Default | What it changes | Decision |
 | --- | --- | --- | --- |
 | `OPENLENS_SMTP_URL` | none (no email) | `smtps://user:pass@host:465` or `smtp://…` (STARTTLS): turns the digest, alert emails and login links on. | D-016 |
-| `OPENLENS_DIGEST_TO` | none (no weekly digest) | Comma-separated recipients of the Monday digest. | D-016 |
-| `OPENLENS_DIGEST_FROM` | the first digest recipient | The sender address. | D-016 |
+| `OPENLENS_DIGEST_TO` | none | Comma-separated addresses that get the Monday digest of every project. Each person can also ask for it on a project's *Digest* page. | D-016, D-436 |
+| `OPENLENS_DIGEST_FROM` | the first address of `OPENLENS_DIGEST_TO` | The sender address. Set it when `OPENLENS_DIGEST_TO` is empty: without it no digest goes out. | D-016 |
 | `OPENLENS_ALERT_TO` | the digest list, else the admins | Recipients of alert emails. | D-016 |
 
 ## Storage

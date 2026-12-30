@@ -153,7 +153,7 @@ fn page(d: &Digest, quotes: Option<&[Quote]>) -> String {
     let view = DigestView {
         digest: d,
         quotes,
-        mailed: false,
+        email: DigestEmail::Nothing,
     };
     digest(&P, &view).into_string()
 }
@@ -238,7 +238,7 @@ fn a_share_link_shows_the_numbers_and_nothing_of_the_team() {
             &DigestView {
                 digest: &d,
                 quotes: None,
-                mailed: false,
+                email: DigestEmail::Nothing,
             },
         )
     })
@@ -297,4 +297,40 @@ fn what_was_not_read_says_so_and_an_empty_week_is_not_a_good_one() {
     assert_eq!(html.matches("They could not be read now.").count(), 2);
     assert!(html.contains("It could not be read now."));
     assert!(!html.contains("Nothing waits") && !html.contains("Nobody sent feedback"));
+}
+
+#[test]
+fn the_email_is_the_readers_own_choice_or_says_why_there_is_none() {
+    let d = week();
+    let with = |email: DigestEmail| {
+        let view = DigestView {
+            digest: &d,
+            quotes: Some(&[]),
+            email,
+        };
+        digest(&P, &view).into_string()
+    };
+    for (on, sends, word) in [(false, "on", "Off"), (true, "off", "On")] {
+        let html = with(DigestEmail::Choice(on));
+        let form = part(&html, "<form class=\"dg-email\"", "</form>");
+        assert!(form.contains("method=\"post\" action=\"/p/p1/digest/email\""));
+        assert!(form.contains(&format!("name=\"email\" value=\"{sends}\"")));
+        assert!(form.contains(&format!("role=\"switch\" aria-checked=\"{on}\"")));
+        assert!(form.contains(&format!("<strong>{word}</strong>")), "{form}");
+    }
+    for (email, says) in [
+        (DigestEmail::ToSet("set the server"), "set the server."),
+        (DigestEmail::NoSender, "no address to send from"),
+        (DigestEmail::Nobody, "sign in as yourself"),
+        (
+            DigestEmail::BySettings,
+            "Sent to you by the server's settings.",
+        ),
+        (DigestEmail::Unread, "could not be read now"),
+    ] {
+        let html = with(email);
+        assert!(html.contains(says), "{says}: {html}");
+        assert!(!html.contains("/digest/email"), "{says}");
+    }
+    assert!(!with(DigestEmail::Nothing).contains("dg-email"));
 }

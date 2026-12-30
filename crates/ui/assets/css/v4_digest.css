@@ -1,5 +1,6 @@
 /* UI v4: the weekly digest, its story and four cards (#1445) */
 @layer components {
+  .dg-email { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 0 0 16px; }
   .dg-pick { display: flex; gap: 8px; margin: 0; } .dg-pick select { min-height: 38px; max-width: 100%; }
   .dg-story { margin: 0; font-size: var(--step-2); line-height: 1.5; overflow-wrap: anywhere; }
   .dg-cards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; margin: 16px 0; } .dg-cards > .card { margin: 0; }
@@ -14,7 +15,7 @@
   .dg-more .card.pad h2 { margin: 0 0 10px; }
   @media (max-width: 860px) { .dg-cards { grid-template-columns: minmax(0, 1fr); } }
   @media (max-width: 640px) {
-    .dg-pick { flex: 1 1 100%; } .dg-pick select { flex: 1; font-size: 16px; } .dg-pick :is(select, .btn), .dg-all .btn { min-height: 44px; }
+    .dg-pick { flex: 1 1 100%; } .dg-pick select { flex: 1; font-size: 16px; } .dg-pick :is(select, .btn), .dg-all .btn, .dg-email .btn { min-height: 44px; }
     .dg-num { grid-template-columns: minmax(0, 1fr) auto auto; } .dg-value .small { display: block; }
   }
 }

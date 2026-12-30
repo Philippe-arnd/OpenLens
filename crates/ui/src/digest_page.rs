@@ -15,8 +15,28 @@ pub struct DigestView<'a> {
     /// The texts of the week that this reader may read; none when they could
     /// not be read. Never on a share link.
     pub quotes: Option<&'a [Quote]>,
-    /// It is emailed every Monday.
-    pub mailed: bool,
+    /// What it says about the email.
+    pub email: DigestEmail,
+}
+
+/// What the page says to its reader about the email of a Monday.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DigestEmail {
+    /// Nothing: a share link, or a server without a mail server, which the
+    /// reader does not run.
+    Nothing,
+    /// What the admin has to set on the server.
+    ToSet(&'static str),
+    /// A mail server without a sender, for a reader who does not run it.
+    NoSender,
+    /// The reader has no address: the owner's sign-in, or the admin token.
+    Nobody,
+    /// The reader is in the list of the server's settings.
+    BySettings,
+    /// The reader chooses: on or off.
+    Choice(bool),
+    /// Their choice could not be read.
+    Unread,
 }
 
 /// Decisions named on the page; a button leads to all of them.
@@ -41,8 +61,9 @@ pub fn digest(p: &ProjectInfo<'_>, v: &DigestView<'_>) -> Markup {
         title: "Digest",
         about: Some(html! {
             "A week, Monday to Sunday in UTC, against the 7 days before it, on production. "
-            @if v.mailed { "The same text goes by email every Monday, with links to each page." }
-            @else { "To receive it by email every Monday, set OPENLENS_SMTP_URL and OPENLENS_DIGEST_TO on the server." }
+            @if matches!(v.email, DigestEmail::Choice(_) | DigestEmail::BySettings | DigestEmail::Nobody) {
+                "The same text goes by email every Monday, with links to each page."
+            }
         }),
         line: html! {
             "Week of " (monday)
@@ -56,6 +77,7 @@ pub fn digest(p: &ProjectInfo<'_>, v: &DigestView<'_>) -> Markup {
         html! {
             div.digest {
                 (page_head(&head))
+                (by_email(p.id, v.email))
                 @if let Some(p) = &d.population { (crate::population_note(&p.note)) }
                 section.card.pad aria-label="The week in short" { p.dg-story { (d.story.join(" ")) } }
                 div.dg-cards {
@@ -68,6 +90,37 @@ pub fn digest(p: &ProjectInfo<'_>, v: &DigestView<'_>) -> Markup {
             }
         },
     )
+}
+
+/// The email: the reader's own switch, or why there is none. The switch is a
+/// button that sends a form, so it works without a script.
+fn by_email(pid: &str, email: DigestEmail) -> Markup {
+    let said = match email {
+        DigestEmail::Nothing => return html! {},
+        DigestEmail::Choice(on) => {
+            return html! {
+                form.dg-email method="post" action={ "/p/" (pid) "/digest/email" } {
+                    input type="hidden" name="email" value=(if on { "off" } else { "on" });
+                    button.btn type="submit" role="switch" aria-checked=(on) {
+                        "Email me every Monday: " strong { @if on { "On" } @else { "Off" } }
+                    }
+                    @if on { span.muted.small { "For this project, to your own address." } }
+                }
+            };
+        }
+        DigestEmail::ToSet(what) => format!("By email: {what}."),
+        DigestEmail::NoSender => {
+            "By email: not yet, the server has no address to send from. An admin can set it."
+                .to_owned()
+        }
+        DigestEmail::Nobody => {
+            "To get it by email, sign in as yourself: the owner's sign-in has no address."
+                .to_owned()
+        }
+        DigestEmail::BySettings => "Sent to you by the server's settings.".to_owned(),
+        DigestEmail::Unread => "Whether it is emailed to you could not be read now.".to_owned(),
+    };
+    html! { p.dg-email.muted { (said) } }
 }
 
 /// The weeks that can be read, as a form that works without a script.
