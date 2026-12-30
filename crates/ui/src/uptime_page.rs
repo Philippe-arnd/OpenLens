@@ -146,7 +146,7 @@ fn day_by_day(v: &UptimeView<'_>) -> Markup {
     );
     html! {
         section.card.wide.calm aria-labelledby="days-h" {
-            h2 #days-h { "Day by day" }
+            div.section-head { h2 #days-h { "Day by day" } (views::legend()) }
             p {
                 @if down == 0 && v.days_measured > 0 { "No time down in the days checked, over " (days.len()) " days. " }
                 @else if down > 0 { "Down on " strong { (down) @if down == 1 { " day" } @else { " days" } } " of " (days.len()) ". " }
@@ -155,7 +155,6 @@ fn day_by_day(v: &UptimeView<'_>) -> Markup {
             }
             (views::day_bars(&days, &|k| v.days.get(k).map(day_title), &label))
             (views::down_days(&days))
-            (views::legend())
         }
     }
 }
@@ -193,14 +192,16 @@ fn when_down(p: &ProjectInfo<'_>, v: &UptimeView<'_>) -> Markup {
                     @if v.incidents.is_empty() { "." } @else { " among the " (v.incidents.len()) " incidents and alerts " (if v.before.is_some() { "of this page" } else { "listed last" }) "." }
                 }
             } @else {
+                div.outages-head.muted.small aria-hidden="true" { span { "What happened" } span { "Minutes down" } span { "Users told" } span { "When" } }
                 ul.outages { @for o in &v.outages {
                     li {
-                        div.what { strong { (o.cause) } div.muted.small { (o.start) } }
+                        strong.what { (o.cause) }
                         div.long {
                             span { strong.num { (o.minutes) } " min" @if o.open { ", " strong { "not over" } } }
                             (thin_bar(ratio(o.minutes as f64, most as f64), Tone::Worse))
                         }
-                        div.told { span.muted.small { "Users told" } " " (told(o, v.told_unread)) }
+                        div.told.muted.small { span.only-phone { "Users told: " } (told(o, v.told_unread)) }
+                        div.when.muted.small { (o.start) }
                     }
                 } }
             }
@@ -217,7 +218,7 @@ fn when_down(p: &ProjectInfo<'_>, v: &UptimeView<'_>) -> Markup {
 fn answer_time(p: &ProjectInfo<'_>, v: &UptimeView<'_>) -> Markup {
     html! {
         @if let Some(r) = &v.response {
-            section.card.wide aria-labelledby="answer-h" {
+            section.card aria-labelledby="answer-h" {
                 h2 #answer-h { "Answer time" }
                 @if let Some(mid) = v.ms.0 {
                     p { strong.up-n { (mid) " ms" } " is the middle answer of the last 24 hours."
@@ -300,17 +301,22 @@ pub fn uptime(p: &ProjectInfo<'_>, v: &UptimeView<'_>) -> Markup {
             (crate::page_head(&crate::PageHead {
                 title: "Uptime",
                 about: Some(html! { "Up means the app answers without an error. It is down after two failed checks in a row: no answer, or HTTP 5xx. Time without a check counts neither way." }),
-                line: html! { @if let Some(u) = &v.url { span.mono { (u) } " is checked every minute." } },
+                line: html! {
+                    @if let (Some(s), true) = (&v.since, v.state == "up") { "Up since " (s) ". " }
+                    @if let Some(u) = &v.url { span.mono { (u) } " is checked every minute." }
+                },
                 actions: html! {
                     @if admin { button.btn type="button" popovertarget="plan-maintenance" { "Plan maintenance" } }
                 },
             }))
-            (crate::live_screens::uptime_status(v.state, v.since.as_deref()))
+            @if v.state != "up" || v.since.is_none() { (crate::live_screens::uptime_status(v.state, v.since.as_deref())) }
             @if v.url.is_none() { (crate::live_screens::app_address_step(p.id)) }
             @if checked || v.availability.repair.is_some() { (crate::slo::how_much(&v.availability)) }
             @if checked && !v.days.is_empty() { (day_by_day(v)) }
-            @if checked { (answer_time(p, v)) }
-            (check_ins_card(p, &v.jobs))
+            div.grid.even {
+                @if checked { (answer_time(p, v)) }
+                (check_ins_card(p, &v.jobs))
+            }
             @if checked || !v.outages.is_empty() || offered(v) { (when_down(p, v)) }
             (more(p, v, checked))
             @if admin { (crate::maintenance::plan_dialog(p.id, &v.maintenance)) }

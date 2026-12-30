@@ -77,52 +77,53 @@ pub fn check_ins_card(p: &ProjectInfo<'_>, v: &CheckInsView) -> Markup {
         p.small.muted { "Add " code { "?status=error" } " when the run failed, " code { "&ms=" } " for its duration, and " code { "expectEvery" } " (seconds) to declare its schedule, which is then watched from the first run." }
     };
     html! {
-        section.card.table-card.wide id="jobs" {
+        section.card.wide[v.rows.is_empty()].jobs id="jobs" {
             h2 { "Jobs" (crate::glossary::bubble("jobs-i", "Jobs", html! { "A script that runs on its own says when it is done. One line at the end of the script is enough." })) }
             @if let Some(e) = &v.unread {
                 p.alert role="alert" { "The jobs could not be read now: " (e) }
             } @else if v.rows.is_empty() {
-                div.pad {
+                div {
                     p.muted { "No job has checked in yet. A cron job, a queue worker or a nightly export that stops sends no request and raises no error, so nothing else here would notice. Make it check in at the end of each run: OpenLens alerts when a run says it failed, or when a job misses the schedule it declared (no check-in for one and a half times that gap). After four check-ins it also knows how often the job runs and how long it takes, and an alert rule can watch that." }
                     (how)
                 }
             } @else {
-                div.table-scroll { table {
-                    thead { tr { th { "Job" } th { "State" } th { "Last check-in" } th { "Schedule" } th { "Usual time" } th { span.sr-only { "Actions" } } } }
-                    tbody { @for r in &v.rows {
-                        tr {
-                            td { span.mono { (r.slug) } }
-                            td { (state_tag(r.state)) }
-                            td.small {
-                                @if let Some(t) = &r.last { (t) } @else { "—" }
-                                @if r.last_ok == Some(false) { " · error" }
-                                @if let Some(m) = r.last_ms { " · " (m) " ms" }
-                            }
-                            td.small {
+                ul.job-rows { @for r in &v.rows {
+                    li {
+                        div {
+                            span.mono.strong { (r.slug) }
+                            div.muted.small {
                                 @if let Some(e) = &r.every {
-                                    "every " (e) @if r.declared { " · declared" } @else { " · learned" }
+                                    "Every " (e) @if !r.declared { ", as seen so far" }
                                 } @else {
-                                    "learning: " (r.to_learn) " more check-in" @if r.to_learn != 1 { "s" }
+                                    "Still learning: " (r.to_learn) " more check-in" @if r.to_learn != 1 { "s" }
                                 }
+                                @if let Some(u) = r.usual { ". Takes " (u) " ms" }
                             }
-                            td.small { @if let Some(u) = r.usual { (u) " ms" } @else { "—" } }
-                            td { @if v.admin {
-                                a.btn.sm.ghost href={ (crate::detail::confirm_item_href(&page, Confirm::Remove, &r.slug)) "#jobs" } { "Remove…" }
-                            } }
                         }
-                    } }
+                        div.end {
+                            (state_tag(r.state))
+                            div.muted.small {
+                                @if let Some(t) = &r.last { (t) } @else { "No run yet" }
+                                @if r.last_ok == Some(false) { ", error" }
+                                @if let Some(m) = r.last_ms { ", " (m) " ms" }
+                            }
+                        }
+                        @if v.admin {
+                            a.icon-link href={ (crate::detail::confirm_item_href(&page, Confirm::Remove, &r.slug)) "#jobs" } title="Remove" aria-label={ "Remove the job " (r.slug) "…" } { (icon("trash")) }
+                        }
+                    }
                 } }
-                p.muted.small.pad {
+                p.muted.small {
                     @if v.in_availability { "Counted in availability: while a declared run is missed or a run failed, production counts as down. " }
                     @else { "Not counted in availability. " }
                     "At most " (v.max) " jobs; a removed job starts learning again at its next check-in."
                 }
             }
             @if v.unread.is_none() && !v.rows.is_empty() {
-                details.pad { summary.small { "Add a job" } (how) }
+                details { summary.small { "Add a job" } (how) }
             }
             @if v.admin && v.unread.is_none() {
-                form.inline.pad method="post" action={ (base) "/availability" } {
+                form.inline method="post" action={ (base) "/availability" } {
                     label.check {
                         input type="checkbox" name="on" checked[v.in_availability];
                         " Count declared runs that are missed, and failed runs, as down time in availability"
