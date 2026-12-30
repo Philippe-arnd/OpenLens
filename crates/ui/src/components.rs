@@ -281,7 +281,7 @@ pub(crate) fn empty(p: &ProjectInfo<'_>, host: &str) -> Markup {
 
 /// An add or create form behind a quiet button (v3 B2, #1028): what
 /// [`action_dialog`] needs besides the form's fields.
-pub(crate) struct ActionDialog<'a> {
+pub struct ActionDialog<'a> {
     /// The dialog's element id; its heading is `<id>-h`.
     pub id: &'a str,
     /// The button's icon ([`crate::icon`] name).
@@ -322,14 +322,38 @@ pub(crate) fn action_dialog(d: &ActionDialog<'_>, fields: Markup) -> Markup {
 /// its foot after the submit button (another submit of the same form,
 /// such as *Test*).
 pub(crate) fn dialog_box(d: &ActionDialog<'_>, fields: Markup, more: Markup) -> Markup {
+    dialog_with(d, "btn primary", fields, more)
+}
+
+/// The dialog of an action that cannot be undone, without the button that
+/// opens it: what is lost comes first (`lost`, a whole sentence), and the
+/// main button is red.
+#[must_use]
+pub fn danger_dialog(d: &ActionDialog<'_>, lost: &str, fields: Markup) -> Markup {
+    let fields = html! { p { (lost) } (fields) };
+    dialog_with(d, "btn danger-solid", fields, html! {})
+}
+
+/// A dialog whose main button has the classes `main`. Its cross, like its
+/// Cancel, closes it without a script.
+fn dialog_with(d: &ActionDialog<'_>, main: &str, fields: Markup, more: Markup) -> Markup {
     let heading = format!("{}-h", d.id);
     html! {
         dialog.action-dialog id=(d.id) popover open[d.open] aria-labelledby=(heading) {
             h2 id=(heading) { (icon(d.icon)) (d.label) }
+            @if d.open {
+                form.dialog-x method="dialog" {
+                    button.btn.ghost type="submit" formmethod="dialog" aria-label="Close" { (icon("close")) }
+                }
+            } @else {
+                div.dialog-x {
+                    button.btn.ghost type="button" popovertarget=(d.id) popovertargetaction="hide" aria-label="Close" { (icon("close")) }
+                }
+            }
             form method="post" action=(d.action) {
                 (fields)
                 div.form-foot {
-                    button.btn.primary type="submit" { (d.submit) }
+                    button class=(main) type="submit" { (d.submit) }
                     (more)
                     @if d.open {
                         button.btn.ghost type="submit" formmethod="dialog" formnovalidate { "Cancel" }

@@ -27,7 +27,7 @@ pub fn page_head(h: &PageHead<'_>) -> Markup {
                 @if let Some(about) = &h.about {
                     div.title-row {
                         h1 { (h.title) }
-                        (crate::glossary::help("page-about", "this page", about.clone()))
+                        (crate::glossary::bubble("page-about", "this page", about.clone()))
                     }
                 } @else {
                     h1 { (h.title) }

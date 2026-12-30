@@ -472,17 +472,19 @@ fn col_info(label: &str) -> Markup {
             c.get()
         })
     );
-    help(&id, label, html! { (def) })
+    bubble(&id, label, html! { (def) })
 }
 
-/// The ⓘ button and the popover it opens, for a definition: native
-/// `popovertarget`, so a click or Enter opens it, Escape or a click
-/// elsewhere closes it, and the browser sets `aria-expanded` (#682). The
-/// popover is a sibling of the button, so a click inside it does not
-/// toggle it.
-pub(crate) fn help(id: &str, what: &str, body: Markup) -> Markup {
+/// The ⓘ button and the bubble it opens, the one function for all of them
+/// (#1304): native `popovertarget`, so a click, a tap or Enter opens it,
+/// Escape or a click elsewhere closes it, and the browser sets
+/// `aria-expanded` (#682). With a mouse it opens on hover too
+/// ([`crate::info_script`]). The bubble is the next sibling of the button,
+/// so a click inside it does not toggle it. `id` is unique in the page,
+/// `what` is what the text is about.
+pub(crate) fn bubble(id: &str, what: &str, body: Markup) -> Markup {
     html! {
-        button.kpi-info type="button" popovertarget=(id) aria-label={ "What is " (what) "?" } { "ⓘ" }
+        button.kpi-info type="button" popovertarget=(id) aria-label={ "What is " (what) "?" } { (crate::icon("info")) }
         span.kpi-def popover="auto" id=(id) { (body) }
     }
 }
@@ -519,7 +521,7 @@ pub(crate) fn info(label: &str) -> Markup {
             })
             .collect::<String>()
     );
-    help(&id, label, html! { (def) })
+    bubble(&id, label, html! { (def) })
 }
 
 /// The ⓘ of a Web Vital (#408): what the visitor feels and the
@@ -530,7 +532,7 @@ pub(crate) fn vital_info(name: &str) -> Markup {
     };
     let id = format!("def-vital-{}", name.to_ascii_lowercase());
     let show = |v| openlens_engine::vitals::show(name, v);
-    help(
+    bubble(
         &id,
         name,
         html! { strong { (g.title) } ". " (g.feels) " Good: " (show(g.good)) " or less; poor: above " (show(g.poor)) "." },

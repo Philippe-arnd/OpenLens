@@ -484,7 +484,8 @@ async fn confirm_dialogs_post_the_same_forms_and_an_empty_confirmation_is_refuse
             .replace(openlens_ui::tz_tag(), "")
             .replace(openlens_ui::palette_tag(), "")
             .replace(openlens_ui::filters_tag(), "")
-            .replace(openlens_ui::toast_tag(), "");
+            .replace(openlens_ui::toast_tag(), "")
+            .replace(openlens_ui::info_tag(), "");
         assert!(
             !html.contains("style=") && !rest.contains("<script"),
             "{uri}"

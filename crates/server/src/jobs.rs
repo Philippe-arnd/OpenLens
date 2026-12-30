@@ -83,6 +83,7 @@ pub(crate) async fn run_jobs(state: AppState, digest: Job, digest_first: Duratio
             // The route-stats window, after a disk measurement (#628).
             caught("route-stats window", capacity::refresh_window(&st)).await;
             caught("rollups", roll_up(&st, chrono::Utc::now(), &mut retries)).await;
+            caught("churn per day", crate::churn_daily::pass(&st)).await;
             started.send_replace(true);
         }
     });

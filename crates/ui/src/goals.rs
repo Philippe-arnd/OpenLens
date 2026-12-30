@@ -150,7 +150,17 @@ fn goal_card(pid: &str, r: &GoalRow, admin: bool) -> Markup {
                     @if let Some(pj) = r.projected { @if gap.is_some() { " · " } "straight line at the deadline " (kpi_fmt(pj, r.share)) }
                 }
             }
-            (goal_chart(r))
+            @if let Some(e) = &g.ended {
+                p.small.muted {
+                    @if e.value.is_some() { "Ended on " (e.day) ". The value is the one of that day." }
+                    @else { "Ended on " (e.day) ". The value of that day could not be read." }
+                }
+            } @else {
+                @if r.days_left < 0 && g.releases.is_none() {
+                    p.small.muted { "The deadline is over. The value of the last day is not read yet." }
+                }
+                (goal_chart(r))
+            }
             @for gr in &r.guards {
                 p.small {
                     @if gr.breached { span.tag.tone-bad { "guardrail breached" } } @else { span.tag.tone-good { "guardrail ok" } }
@@ -170,7 +180,7 @@ fn goal_card(pid: &str, r: &GoalRow, admin: bool) -> Markup {
                     }
                 }
             }
-            @if let Some(n) = g.releases { p.muted.small { "Deadline set as " (n) " releases from " (g.created) "." } }
+            @if let Some(n) = g.releases { p.muted.small { "Deadline set as " (n) " releases from " (g.releases_from.as_ref().unwrap_or(&g.created)) "." } }
             @if !g.owner.is_empty() { p.muted.small { "Owner: " (g.owner) } }
             @if admin {
                 div.actions {
@@ -235,6 +245,7 @@ fn set_goal(pid: &str, choices: &[GoalChoice], deadline: &str) -> Markup {
 
 /// Goals on KPIs (#235): target, gap, progress, trajectory; in the v2
 /// parts (#550): goal cards with progress bars, the forms as form cards.
+/// `rows` holds the goals that run, then those that ended (D-381).
 pub fn goals(
     p: &ProjectInfo<'_>,
     rows: &[GoalRow],
@@ -249,6 +260,7 @@ pub fn goals(
     // `?confirm=remove&item=<id>`: the dialog removing that goal or
     // objective (#681); its POST checks the typed word.
     let removing = |id: &str| admin && Pending::asks(viewer.pending, Confirm::Remove, id);
+    let (running, ended): (Vec<&GoalRow>, Vec<&GoalRow>) = rows.iter().partition(|r| r.goal.open());
     let open: Vec<&ObjectiveRow> = objectives
         .iter()
         .filter(|o| o.objective.archived.is_none())
@@ -285,12 +297,18 @@ pub fn goals(
                         p.muted.small { "An objective is missed when one of its key results is, reached when all are, and is archived with the final values when its period ends." }
                     }
                 }
-                @if rows.is_empty() {
+                @if running.is_empty() {
                     (empty_state("flag", if admin { "No goal yet: pick a KPI below, its suggested target is the best release so far or a 10% step, whichever is closer." } else { "No goal yet." }, None))
                 } @else {
                     section aria-labelledby="goals-h" {
-                        h2.eyebrow id="goals-h" { "Goals" span.count { (rows.len()) } }
-                        div.people-grid { @for r in rows { (goal_card(p.id, r, admin)) } }
+                        h2.eyebrow id="goals-h" { "Goals" span.count { (running.len()) } }
+                        div.people-grid { @for r in &running { (goal_card(p.id, r, admin)) } }
+                    }
+                }
+                @if !ended.is_empty() {
+                    section aria-labelledby="past-goals-h" {
+                        h2.eyebrow id="past-goals-h" { "Past goals" span.count { (ended.len()) } }
+                        div.people-grid { @for r in &ended { (goal_card(p.id, r, admin)) } }
                     }
                 }
                 @if admin && !choices.is_empty() { (set_goal(p.id, choices, deadline)) }
@@ -304,7 +322,7 @@ pub fn goals(
                         } }
                     }
                 }
-                @if admin && !rows.is_empty() {
+                @if admin && !running.is_empty() {
                     (crate::components::action_dialog(
                         &crate::components::ActionDialog {
                             id: "set-objective",
@@ -325,7 +343,7 @@ pub fn goals(
                                     label.field { "Key result " (i + 1)
                                         select name=(name) {
                                             option value="" { (if i == 0 { "key result…" } else { "(optional)" }) }
-                                            @for r in rows { option value=(r.goal.id) { (r.label) " → " (kpi_limit(r.goal.target, r.share)) } }
+                                            @for r in &running { option value=(r.goal.id) { (r.label) " → " (kpi_limit(r.goal.target, r.share)) } }
                                         }
                                     }
                                 }

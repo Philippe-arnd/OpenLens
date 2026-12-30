@@ -374,10 +374,11 @@ mod tests {
                 );
             }
         }
-        // The team link keeps them too, encoded.
+        // The word that removes the team keeps them too, encoded.
         let ctx = &html[html.find("class=\"context\"").unwrap()..];
         let team = ctx
             .split("class=\"chip word")
+            .skip(1)
             .find(|c| c.contains("Team"))
             .unwrap();
         assert!(team.contains("person=u%201") && team.contains("event=a%26b%20c"));

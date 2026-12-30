@@ -290,15 +290,18 @@ fn feature_flow_colours_nodes_by_class_and_keeps_the_table_as_a_disclosure() {
     assert!(part(&html, "<details", "</details>").contains("As a table"));
 }
 
-/// Changing a filter keeps the view on screen: the chips and the team link
-/// carry the feature it starts at, or the paths to success.
+/// Changing a filter keeps the view on screen: the forms and the words that
+/// remove a filter carry the feature it starts at, or the paths to success.
 #[test]
 fn feature_flow_keeps_its_view_when_a_filter_changes() {
     let page = |asked: openlens_engine::FlowQuery| {
         flows(
             &demo(),
             &Board::default(),
-            &Filters::default(),
+            &Filters {
+                internal: true,
+                ..Filters::default()
+            },
             &openlens_engine::Flow::default(),
             &[],
             &asked,
@@ -306,7 +309,7 @@ fn feature_flow_keeps_its_view_when_a_filter_changes() {
         )
         .into_string()
     };
-    let role = |html: &str| crate::components::tests::pop_form(html, "Role");
+    let role = |html: &str| crate::components::tests::pop_form(html, "Role, release and team");
     let after = page(openlens_engine::FlowQuery {
         from: Some("export".into()),
         to_success: false,
@@ -550,7 +553,7 @@ fn a_heatmap_keeps_the_filters_and_names_its_environment() {
     // The page picker and the filter bar keep the rest.
     let picker = part(main, "aria-label=\"Pick a page\"", "</form>");
     assert!(picker.contains(r#"name="env" value="staging""#), "{picker}");
-    let bar = part(&html, "aria-label=\"Role\"", "</form>");
+    let bar = part(&html, "aria-label=\"Role, release and team\"", "</form>");
     for own in [
         r#"name="path" value="/pricing""#,
         r#"name="mode" value="rage""#,
