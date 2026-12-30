@@ -228,7 +228,7 @@ pub(crate) fn specs() -> Vec<ToolSpec> {
         ToolSpec {
             name: "incidents",
             effect: Effect::ReadOnly,
-            description: "Every incident of the project (kept as long as the project), newest first, page by page: limit (1-100, default 50) and before (the previous page's next). Each has its id, rule (down, cert, rule:<key> of an alert rule, job:<slug>:missed, env:<env>:down…), start, end (null while open), minutes and cause.",
+            description: "Every incident of the project (kept as long as the project), newest first, page by page: limit (1-100, default 50) and before (the previous page's next). Each has its id, rule (down, cert, rule:<key> of an alert rule, job:<slug>:missed, env:<env>:down…), start, end (null while open), minutes, cause, and told when an announcement follows it (the first one's id, and the minutes from the start to its publication). told_unread: true means that the announcements cannot be read, not that nobody was told.",
             input_schema: json!({"type":"object","properties":with(json!({
                 "before":{"description":"The `next` of the previous page, to read the page after it","type":"integer"},
                 "limit":{"description":"Incidents per page, 1 to 100 (default: 50)","type":"integer","minimum":1,"maximum":100}
