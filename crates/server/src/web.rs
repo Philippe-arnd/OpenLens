@@ -163,6 +163,7 @@ pub(crate) fn routes() -> Router<AppState> {
             get(crate::ask::page).post(crate::ask::ask),
         )
         .route("/p/{project}/ask/confirm", post(crate::ask::confirm))
+        .route("/p/{project}/ask/decline", post(crate::ask::decline))
         .route("/p/{project}/ask/clear", post(crate::ask::clear))
         .route("/p/{project}/ask/privacy", post(crate::ask::privacy))
         .route("/p/{project}/ask/sent", get(crate::ask::sent))

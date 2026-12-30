@@ -157,7 +157,7 @@ pub use alert_channels::{
 pub use announcements::{
     NOTICE_DELETE_WORD, NoticeForm, NoticeRow, NoticesView, OfferRow, linked, notice_page, notices,
 };
-pub use ask::{AskChart, AskFact, AskTurn, AskView, ask};
+pub use ask::{AskChart, AskFact, AskTurn, AskView, NOT_APPLIED, ask};
 pub use audience::*;
 pub use board::*;
 pub use board_job::{JobView, board_job};

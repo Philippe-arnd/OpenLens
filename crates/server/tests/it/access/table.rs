@@ -495,6 +495,7 @@ pub(super) const ROUTES: &[(&str, &str, Access)] = &[
     ("GET", "/p/{project}/ask", Read),
     ("POST", "/p/{project}/ask", Shared),
     ("POST", "/p/{project}/ask/confirm", Write),
+    ("POST", "/p/{project}/ask/decline", Shared),
     ("POST", "/p/{project}/ask/clear", Shared),
     ("POST", "/p/{project}/ask/privacy", Write),
     ("GET", "/p/{project}/ask/sent", Read),

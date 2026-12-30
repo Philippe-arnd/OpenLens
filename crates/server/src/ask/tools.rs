@@ -315,8 +315,13 @@ pub(super) async fn run_tool(
                 ) else {
                     return Found::words("kpi, target and deadline are required");
                 };
+                let set = openlens_engine::commands::goals::open_on(&state.meta, &p.id, &kpi);
+                let others = match set {
+                    Ok(others) => others,
+                    Err(e) => return Found::words(failed(&e)),
+                };
                 (
-                    format!("New goal: {kpi} → {target} by {deadline}"),
+                    proposals::goal_said(&kpi, target, &deadline, &others),
                     json!({ "kind": "goal", "kpi": kpi, "target": target, "deadline": deadline }),
                 )
             } else {
@@ -340,15 +345,8 @@ pub(super) async fn run_tool(
                 if enabled.is_none() && rollout.is_none() {
                     return Found::words("give enabled, rollout or both");
                 }
-                let on = |x: bool| if x { "on" } else { "off" };
                 (
-                    format!(
-                        "Flag {key}: {} → {}, rollout {}% → {}%",
-                        on(old.enabled),
-                        on(enabled.unwrap_or(old.enabled)),
-                        old.rollout,
-                        rollout.unwrap_or(old.rollout)
-                    ),
+                    proposals::flag_said(old, enabled, rollout),
                     // Only what is proposed, and the flag it was made on
                     // (D-351).
                     json!({ "kind": "flag", "key": key, "enabled": enabled,

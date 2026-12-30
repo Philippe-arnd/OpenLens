@@ -2,6 +2,8 @@
 //!
 //! Moved out of `settings.rs` as is (#1277).
 
+use crate::rows::line_title;
+
 use super::*;
 
 /// One question and its answer in Ask (#244), as kept: no raw tool results.
@@ -132,99 +134,215 @@ pub struct AskView<'a> {
     pub tz: &'a str,
 }
 
-/// Ask OpenLens (#244, #549): when no model is set up, one empty state;
-/// else each answer as a card, then the question as a form card.
+/// Ask OpenLens (#244, #1436): the last question with its answer, what it
+/// proposes and what to ask next, the field, then the earlier questions. One
+/// line when no model is set up.
 pub fn ask(v: &AskView<'_>) -> Markup {
     let p = v.p;
-    let n = v.turns.len();
+    let head = PageHead {
+        title: "Ask",
+        about: v.on.as_deref().map(|on| about(v, on)),
+        line: html! { "Answers come with their numbers. Nothing changes without you." },
+        actions: html! {},
+    };
     layout(
         "Ask",
         Some(p),
         html! {
-            div.heading { div {
-                h1 { "Ask" }
-                p.muted { "Ask about this project in your words. The answer comes with the numbers and the pages behind it. Changes are only proposed: an admin confirms them." }
-            } }
+            (page_head(&head))
             @if let Some(e) = v.error { p.alert role="alert" { (e) } }
-            @match &v.on {
-                None => (crate::live_screens::ask_off(v.admin)),
-                Some(on) => {
-                    @for (i, t) in v.turns.iter().enumerate() {
-                        article.card.answer-card id=[(i + 1 == n).then_some("last")] {
-                            div.q {
-                                h2 { (t.question) }
-                                span.muted.small { (local_time(&t.at, v.tz, false)) }
+            @if v.on.is_none() {
+                (crate::live_screens::ask_off(v.admin))
+            } @else {
+                div.ask {
+                    @if let Some((last, before)) = v.turns.split_last() {
+                        section.ask-last #last aria-label="Last question" {
+                            div.ask-said {
+                                h2 { (last.question) }
+                                span.muted.small { (local_time(&last.at, v.tz, false)) }
                             }
-                            div.answer {
-                                @for para in t.answer.split("\n\n") {
-                                    @let lines: Vec<&str> = para.lines().collect();
-                                    @if lines.iter().all(|l| l.trim_start().starts_with("- ")) && !lines.is_empty() {
-                                        ul { @for l in &lines { li { (l.trim_start().trim_start_matches("- ")) } } }
-                                    } @else if lines.iter().all(|l| l.starts_with("? ")) && !lines.is_empty() {
-                                        ul.follow { @for l in &lines { li { form.inline method="post" action={ "/p/" (p.id) "/ask" } {
-                                            input type="hidden" name="question" value=(l.trim_start_matches("? "));
-                                            button.ghost type="submit" { (l.trim_start_matches("? ")) }
-                                        } } } }
-                                    } @else {
-                                        p { @for (j, l) in lines.iter().enumerate() { @if j > 0 { br; } (l) } }
-                                    }
-                                }
-                            }
-                            @for (token, desc) in t.proposals() {
-                                div.pending {
-                                    p { span.tag.tone-warn { (icon("bolt")) "Proposed change" } }
-                                    pre.diff { ins { "+ " (desc) } }
-                                    @if v.admin {
-                                        form.inline method="post" action={ "/p/" (p.id) "/ask/confirm" } {
-                                            input type="hidden" name="token" value=(token);
-                                            button type="submit" { "Apply this change" }
-                                        }
-                                        span.muted.small { " Nothing changes until you click. The proposal expires in 30 minutes." }
-                                    } @else { p.muted.small { "An admin can apply it." } }
-                                }
-                            }
-                            div.answer-foot {
-                                @if !t.evidence.is_empty() {
-                                    details { summary.small { "Evidence (" (t.evidence.len()) ")" }
-                                        ul.plain-list.small { @for (label, e) in &t.evidence {
-                                            li { @if e.starts_with('/') { a href=(e) { (label) } } @else { (label) ": " code { (e) } } }
-                                        } }
-                                    }
-                                }
-                                span.muted.small { (t.tokens) " tokens" @if t.cached > 0 { ", " (t.cached) " from the cache" } }
-                            }
+                            (answered(v, last))
+                            (follow_ups(p.id, &last.answer))
                         }
+                        (field(v))
+                        @if !before.is_empty() { (earlier(v, before)) }
+                    } @else {
+                        (field(v))
                     }
-                    form.card.form-card.ask-form method="post" action={ "/p/" (p.id) "/ask" } aria-label="Ask a question" {
-                        div.form-grid {
-                            label.field.wide for="ask-q" {
-                                span { "Your question" @if let Some(f) = v.from { span.muted { " · about " code { (f) } } } }
-                                textarea #ask-q name="question" rows="3" required maxlength="2000" placeholder="Why did writing drop in the last release?" {}
-                                small { "The model sees the project's aggregates and definitions, never event properties, replays or emails (unless an admin allows person-level detail). Your conversation is kept 30 days." }
-                            }
-                        }
-                        @if let Some(f) = v.from { input type="hidden" name="from" value=(f); }
-                        label.check { input type="checkbox" name="deep"; " Investigate deeply (main model)" }
-                        div.form-foot {
-                            button.btn.primary type="submit" { "Ask" }
-                            p {
-                                (on) " · today " (compact(v.used)) " of " (compact(v.budget)) " tokens · "
-                                a href={ "/p/" (p.id) "/ask/export.md" } { "Export" }
-                                @if v.admin { " · " a href={ "/p/" (p.id) "/ask/sent" } { "What is sent" } }
-                            }
-                        }
-                    }
-                    section.card.ask-more aria-label="Conversation and privacy" {
-                        form.inline method="post" action={ "/p/" (p.id) "/ask/clear" } { button.ghost type="submit" { "Forget this conversation" } }
-                        @if v.admin {
-                            form.inline method="post" action={ "/p/" (p.id) "/ask/privacy" } {
-                                label.check { input type="checkbox" name="person_level" checked[v.person_level]; " Allow person-level detail (user ids in SQL) for this project" }
-                                " " button.ghost type="submit" { "Save" }
-                            }
-                        }
-                    }
+                    (conversation(v))
                 }
             }
         },
     )
+}
+
+/// What the ⓘ says: what the model reads, what it cost, how long it stays.
+fn about(v: &AskView<'_>, on: &str) -> Markup {
+    html! {
+        "The model (" (on) ") reads the totals and the definitions of this app. "
+        @if v.person_level {
+            "An admin allowed details about people here: it can also read user ids, and what each of them did. "
+        } @else {
+            "It reads nothing about one person, unless an admin allows it. "
+        }
+        "It never reads a recorded session. "
+        (compact(v.used)) " of " (compact(v.budget)) " tokens used today. A conversation is kept for 30 days."
+    }
+}
+
+/// The answer of a turn, and what it proposes.
+fn answered(v: &AskView<'_>, t: &AskTurn) -> Markup {
+    html! {
+        article.card.answer-card {
+            div.answer { (answer_text(v.p.id, t)) }
+            div.answer-foot {
+                @if !t.evidence.is_empty() {
+                    details { summary.small { "Evidence (" (t.evidence.len()) ")" }
+                        ul.plain-list.small { @for (label, e) in &t.evidence {
+                            li { @if e.starts_with('/') { a href=(e) { (label) } } @else { (label) ": " code { (e) } } }
+                        } }
+                    }
+                }
+                span.muted.small { (t.tokens) " tokens" @if t.cached > 0 { ", " (t.cached) " from the cache" } }
+            }
+        }
+        @for (token, desc) in t.proposals() { (proposal(v, token, desc)) }
+    }
+}
+
+/// The lines of an answer that ask something next.
+const NEXT: &str = "? ";
+/// How the answer of a turn says that a change was not applied; the page
+/// then offers to ask again.
+pub const NOT_APPLIED: &str = "✗ Not applied";
+
+/// The text of an answer: paragraphs and lists. What it proposes to ask next
+/// is not in it ([`follow_ups`]).
+fn answer_text(project: &str, t: &AskTurn) -> Markup {
+    html! {
+        @for para in t.answer.split("\n\n") {
+            @let lines: Vec<&str> = para.lines().filter(|l| !l.starts_with(NEXT)).collect();
+            @if !lines.is_empty() && lines.iter().all(|l| l.trim_start().starts_with("- ")) {
+                ul { @for l in &lines { li { (l.trim_start().trim_start_matches("- ")) } } }
+            } @else if !lines.is_empty() {
+                p { @for (j, l) in lines.iter().enumerate() { @if j > 0 { br; } (l) } }
+            }
+            @if para.starts_with(NOT_APPLIED) { (ask_this(project, &t.question, "Ask again")) }
+        }
+    }
+}
+
+/// A button that asks `question`.
+fn ask_this(project: &str, question: &str, label: &str) -> Markup {
+    html! {
+        form method="post" action={ "/p/" (project) "/ask" } {
+            input type="hidden" name="question" value=(question);
+            button.btn type="submit" { (label) }
+        }
+    }
+}
+
+/// What the answer offers to ask next, as buttons.
+fn follow_ups(project: &str, answer: &str) -> Markup {
+    let next: Vec<&str> = answer
+        .lines()
+        .filter_map(|l| l.strip_prefix(NEXT))
+        .map(str::trim)
+        .filter(|q| !q.is_empty())
+        .collect();
+    html! {
+        @if !next.is_empty() {
+            div.ask-next role="group" aria-label="Ask next" { @for q in next { (ask_this(project, q, q)) } }
+        }
+    }
+}
+
+/// A change that waits for a click: what it is, then *No thanks* or the
+/// button that names the action. The first line of `desc` is the change.
+fn proposal(v: &AskView<'_>, token: &str, desc: &str) -> Markup {
+    let (what, note) = desc.split_once('\n').unwrap_or((desc, ""));
+    let action = if what.starts_with("Flag ") {
+        "Change the flag"
+    } else {
+        "Set the goal"
+    };
+    html! {
+        section.card.proposal aria-label="Proposed change" {
+            div {
+                span.muted.small { "Proposed change" }
+                strong { (what) }
+                @if !note.is_empty() { p { (note) } }
+                @if v.admin {
+                    p.muted.small { "Nothing changes until you click. The proposal ends in 30 minutes." }
+                } @else {
+                    p.muted.small { "An admin can apply it." }
+                }
+            }
+            @if v.admin {
+                form method="post" action={ "/p/" (v.p.id) "/ask/confirm" } {
+                    input type="hidden" name="token" value=(token);
+                    button.btn.ghost type="submit" formaction={ "/p/" (v.p.id) "/ask/decline" } { "No thanks" }
+                    button.btn type="submit" { (action) }
+                }
+            }
+        }
+    }
+}
+
+/// The field, under the last answer.
+fn field(v: &AskView<'_>) -> Markup {
+    html! {
+        form.ask-field method="post" action={ "/p/" (v.p.id) "/ask" } aria-label="Ask a question" {
+            label.sr-only for="ask-q" { "Your question" }
+            input #ask-q type="text" name="question" required maxlength="2000" autocomplete="off"
+                placeholder="Ask about your app" aria-describedby="ask-note";
+            button.btn.primary type="submit" { "Ask" }
+            label.check { input type="checkbox" name="deep"; " Investigate deeply" }
+            p.muted.small #ask-note {
+                @if let Some(f) = v.from { "About " code { (f) } ". " }
+                "An answer can take up to two minutes."
+            }
+            @if let Some(f) = v.from { input type="hidden" name="from" value=(f); }
+        }
+    }
+}
+
+/// The questions before the last one, newest first, each closed.
+fn earlier(v: &AskView<'_>, before: &[AskTurn]) -> Markup {
+    let waiting = before.iter().filter(|t| t.pending.is_some()).count();
+    html! {
+        details.card.ask-fold {
+            summary {
+                "Earlier questions " span.muted { "(" (before.len()) ")" }
+                @if waiting > 0 { " " span.muted.small { "A change waits for you in one of them." } }
+            }
+            @for t in before.iter().rev() {
+                details.lline {
+                    summary { (line_title(&t.question, &local_time(&t.at, v.tz, false))) (icon("chev")) }
+                    div.ll-more { (answered(v, t)) }
+                }
+            }
+        }
+    }
+}
+
+/// What can be done with the conversation, and what the model may read.
+fn conversation(v: &AskView<'_>) -> Markup {
+    let base = format!("/p/{}/ask", v.p.id);
+    html! {
+        details.card.ask-fold {
+            summary { "This conversation" }
+            div.ll-actions {
+                a.btn href={ (base) "/export.md" } { "Export" }
+                @if v.admin { a.btn href={ (base) "/sent" } { "What is sent" } }
+                form method="post" action={ (base) "/clear" } { button.btn type="submit" { "Forget this conversation" } }
+            }
+            @if v.admin {
+                form.ask-allow method="post" action={ (base) "/privacy" } {
+                    label.check { input type="checkbox" name="person_level" checked[v.person_level]; " Allow details about people (user ids in SQL) for this project" }
+                    button.btn type="submit" { "Save" }
+                }
+            }
+        }
+    }
 }

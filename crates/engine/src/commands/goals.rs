@@ -22,6 +22,7 @@ pub(crate) use self::hourly::guard_rules;
 pub use self::hourly::{
     GuardCheck, Measured, MeasuredGoal, Snapshot, hourly, measured, ranges, snapshot,
 };
+pub use self::store::open_on;
 use self::store::{GOALS, OBJECTIVES, edit, read};
 pub(crate) use self::store::{open, stored};
 

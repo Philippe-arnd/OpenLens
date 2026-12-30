@@ -43,7 +43,7 @@ mod settings;
 mod tools;
 mod tsv;
 pub(crate) mod usage;
-pub(crate) use proposals::confirm;
+pub(crate) use proposals::{confirm, decline};
 use screen::{came_from, screen};
 pub(crate) use settings::*;
 use tools::{run_tool, tools};
