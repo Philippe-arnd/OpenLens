@@ -14,6 +14,8 @@ pub(super) enum Work {
     /// Read the recordings whose frictions a board left out (#1060), of a
     /// project, an environment and a release.
     Frictions(String, String, Option<String>),
+    /// Compare the newest releases of a project and an environment (#1367).
+    Releases(String, String),
 }
 
 /// The work is being done until this is dropped, at the end of its task or

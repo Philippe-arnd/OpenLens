@@ -530,9 +530,7 @@ fn the_shared_board_hides_what_needs_a_login() {
         day: "2026-11-16".into(),
         kind: "release".into(),
         text: "v2 first seen".into(),
-        id: None,
-        by: None,
-        author_id: None,
+        ..Mark::default()
     }];
     let render = || board(&project(), &b, &Filters::default(), "h", None, &marks);
     let own = render().into_string();

@@ -440,8 +440,12 @@ async fn a_timeline_without_its_releases_says_so() {
         .meta
         .add_note("default", &today, "owner", "owner", "New prices");
     assert!(note.unwrap() > 0);
-    let releases = "SELECT release, date_part('epoch', min(first)) AS secs";
+    let releases = "row_number() OVER (ORDER BY everyone DESC, events DESC";
     h.state.query = h.state.query.failing_for_tests(&[releases]);
+    let api = get(&h, "/api/projects/default/timeline", None, true).await;
+    let api = body_text(api).await;
+    assert!(api.contains(r#""releases_unread":true"#), "{api}");
+    assert!(api.contains("New prices"), "{api}");
     let r = get(&h, "/p/default/timeline", Some(&owner), false).await;
     assert_eq!(r.status(), StatusCode::OK);
     let page = body_text(r).await;

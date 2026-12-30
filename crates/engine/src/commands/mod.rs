@@ -460,6 +460,13 @@ pub trait Host: Sync {
     fn decisions_counted(&self, project: &str, waiting: usize) {
         let _ = (project, waiting);
     }
+    /// Compare the newest releases of the environment that are not compared
+    /// yet, without waiting for them: the next `releases.list` has their
+    /// better and worse counts (#1367). A host that does no work behind its
+    /// pages leaves them out.
+    fn compare_releases(&self, project: &str, environment: &str) {
+        let _ = (project, environment);
+    }
     /// The alert level of one of the project's environments (`notify` or
     /// `log`, #410), from the rules the host keeps.
     fn alert_level(&self, project: &str, env: &str) -> String;
