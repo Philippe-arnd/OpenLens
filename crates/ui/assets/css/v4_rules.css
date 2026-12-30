@@ -1,0 +1,33 @@
+/* UI v4: Alert rules (#1377) */
+@layer components {
+  .rules .lline > summary { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1.5fr) minmax(110px, .8fr) 104px; gap: 4px 24px; }
+  .r-now { min-width: 0; overflow-wrap: anywhere; }
+  .rules .state-words { font-size: 13px; overflow-wrap: anywhere; } .rules .state-words .icon { flex: none; }
+  .r-last { font-size: 13px; } .r-last > span:only-child, .r-last > .small { display: block; }
+  .suggest, .always, .when { list-style: none; margin: 0; padding: 0; }
+  .suggest > li { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) auto; align-items: center; gap: 6px 24px; padding: 14px 0; border-top: 1px solid var(--line-2); overflow-wrap: anywhere; }
+  .suggest > li:first-child, .always > li:first-child { border-top: 0; } .suggest p { margin: 2px 0; }
+  .s-act { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; } .s-act form { margin: 0; }
+  .always > li { display: flex; align-items: center; gap: 12px; padding: 10px 0; border-top: 1px solid var(--line-2); } .always > li > .icon { flex: none; color: var(--muted); }
+  .rules-end summary { cursor: pointer; font-weight: 600; } .rules-end > * + * { margin-top: 12px; }
+  .orders { list-style: none; margin: 0 0 14px; padding: 0; } .orders p { margin: 2px 0; } .orders form { margin: 0; }
+  .orders > li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 24px; padding: 12px 0; border-top: 1px solid var(--line-2); }
+  .orders > li:first-child { border-top: 0; } .o-what { flex: 1 1 260px; min-width: 0; overflow-wrap: anywhere; }
+  /* The dialog of a rule, over the page. */
+  .scrim.dock > .action-dialog[open] { position: relative; inset: auto; margin: 0; width: min(620px, 100%); max-width: none; max-height: none; }
+  .scrim.dock > .action-dialog > p { margin: -10px 0 14px; }
+  .action-dialog .pair { display: grid; grid-template-columns: 1fr 1fr; align-items: start; gap: 16px; }
+  .action-dialog .seg { margin-top: 4px; }
+  .action-dialog label.check { display: flex; align-items: center; gap: 8px; min-height: 28px; font-weight: 400; } .r-days { display: flex; flex-wrap: wrap; gap: 4px 16px; }
+  :is(.r-more, .r-kept) > summary { cursor: pointer; font-weight: 600; } :is(.r-more, .r-kept)[open] > summary { margin-bottom: 14px; }
+  .r-kept { margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--line-2); } .r-kept > * + * { margin-top: 12px; } .r-kept .s-act { justify-content: flex-start; }
+  .r-tried { padding: 14px 16px; border-radius: var(--r); background: var(--raised); } .r-tried h3 { margin: 0 0 6px; font-size: var(--step-0); } .r-tried p { margin: 4px 0; }
+  @media (max-width: 640px) {
+    .scrim.dock { place-items: end stretch; padding: 24px 0 0; }
+    .scrim.dock > .action-dialog[open] { width: 100%; border-radius: 14px 14px 0 0; }
+    .scrim.dock :is(.btn, summary, label.check, .seg label) { min-height: 44px; } .scrim.dock summary { align-content: center; }
+    .rules .lline > summary { grid-template-columns: minmax(0, 1fr) auto; } .rules :is(.ll-title, .r-now) { grid-column: 1 / -1; }
+    .suggest > li { grid-template-columns: minmax(0, 1fr); } .s-act { justify-content: flex-start; }
+    :is(.s-act, .rules .ll-actions, .orders) .btn { min-height: 44px; } :is(.rules-end, .rules .ll-more) summary { min-height: 44px; align-content: center; }
+  }
+}

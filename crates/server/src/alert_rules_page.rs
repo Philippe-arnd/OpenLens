@@ -11,27 +11,27 @@ use axum::response::{IntoResponse, Redirect, Response};
 use axum::routing::{get, post};
 use openlens_engine::commands::rules::{
     self as cmd, DeclineInput, HistoryInput, ListInput, MAX_REASON, PauseInput, RemoveInput,
-    ReplayInput, RestoreInput, SetInput,
+    RestoreInput, SetInput,
 };
 use openlens_engine::commands::{Command, Error, Host};
-use openlens_engine::rules::Rule;
-use openlens_engine::rules::hours::DAYS;
+use openlens_engine::rules::drafts::Drafts;
 use openlens_meta::Project;
-use openlens_ui::{ProjectInfo, RuleForm, RulesPage};
+use openlens_ui::{AlwaysOn, OrdersView, ProjectInfo, RuleForm, RulesPage};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
 use crate::AppState;
+use crate::alert_rule_form as form;
 use crate::alert_rules::{MAX_FIELDS, audit};
 use crate::web::html_page;
 
 /// The fields of a posted form, or of the same form tried with GET.
-type Fields = HashMap<String, String>;
+pub(crate) type Fields = HashMap<String, String>;
 
 pub(crate) fn routes() -> Router<AppState> {
     Router::new()
-        .route("/p/{project}/rules", get(page).post(save))
-        .route("/p/{project}/rules/edit", get(edit))
+        .route("/p/{project}/rules", get(page).post(form::save))
+        .route("/p/{project}/rules/edit", get(form::edit))
         .route("/p/{project}/rules/decline", post(decline))
         .route("/p/{project}/rules/{key}/{action}", post(change))
 }
@@ -48,21 +48,21 @@ fn zone(tz: &str) -> chrono_tz::Tz {
     tz.parse().unwrap_or(chrono_tz::UTC)
 }
 
-fn missing() -> Response {
+pub(crate) fn missing() -> Response {
     html_page(
         StatusCode::NOT_FOUND,
         openlens_ui::message("Not found", "No such project."),
     )
 }
 
-fn oops(e: &Error) -> Response {
+pub(crate) fn oops(e: &Error) -> Response {
     html_page(
         StatusCode::UNPROCESSABLE_ENTITY,
         openlens_ui::message("Can't do that", &e.to_string()),
     )
 }
 
-fn back(id: &str, done: &str) -> Response {
+pub(crate) fn back(id: &str, done: &str) -> Response {
     Redirect::to(&format!(
         "/p/{}/rules?done={done}",
         openlens_ui::url_enc(id)
@@ -73,11 +73,140 @@ fn back(id: &str, done: &str) -> Response {
 #[derive(Deserialize, Default)]
 #[serde(default)]
 struct PageQuery {
-    /// Show the drafts, and read them when it is time.
+    /// Look for drafts although the project wants no rule.
     drafts: Option<String>,
     /// The dismissed ones too.
     dismissed: Option<String>,
     done: Option<String>,
+}
+
+/// Which facts are told without a rule, as the alert settings say; none
+/// when they cannot be read.
+fn always(state: &AppState, project: &str) -> Option<AlwaysOn> {
+    let s = openlens_engine::commands::alerts::Settings::read(&state.meta, project).ok()?;
+    Some(AlwaysOn {
+        down: s.down,
+        cert: s.cert,
+        budget_spent: s.budget_spent,
+    })
+}
+
+/// What OpenLens may do by itself; the rules stay when it cannot be read.
+fn orders(state: &AppState, headers: &HeaderMap, project: &str) -> OrdersView {
+    crate::orders::view(state, headers, project).unwrap_or_else(|e| OrdersView {
+        unavailable: Some(e.to_string()),
+        ..OrdersView::default()
+    })
+}
+
+/// What the page shows, read once.
+#[derive(Default)]
+struct Loaded {
+    rules: Vec<cmd::RuleView>,
+    unreadable: Vec<String>,
+    declined: Option<cmd::Declined>,
+    changes: Vec<cmd::ChangeView>,
+    changes_lost: bool,
+    drafts: Option<Drafts>,
+    drafts_lost: bool,
+    reading: bool,
+    stopped: usize,
+    dismissed: bool,
+    always: Option<AlwaysOn>,
+    admin: bool,
+    tz: String,
+    orders: Option<OrdersView>,
+    /// Why the rules cannot be read.
+    lost: Option<String>,
+}
+
+impl Loaded {
+    /// Everything but the rules says in its place that it cannot be read.
+    ///
+    /// # Errors
+    /// The rules cannot be read.
+    async fn read(
+        state: &AppState,
+        headers: &HeaderMap,
+        p: &Project,
+        q: &PageQuery,
+    ) -> Result<Self, Error> {
+        let caller = crate::commands::caller(state, headers);
+        let list = ListInput {
+            project: p.id.clone(),
+        };
+        let r = cmd::List::run(state, &caller, list).await?;
+        let mut out = Self {
+            rules: r.rules,
+            unreadable: r.unreadable,
+            declined: r.declined,
+            stopped: openlens_engine::rules::upgrade::to_review(&state.meta, &p.id),
+            dismissed: q.dismissed.is_some(),
+            always: always(state, &p.id),
+            admin: crate::auth::viewer(state, headers).is_some_and(|v| v.admin),
+            tz: crate::auth::tz_for(state, headers),
+            orders: Some(orders(state, headers, &p.id)),
+            ..Self::default()
+        };
+        // Each rule's own changes, then those of the rules removed.
+        let keys: Vec<String> = out.rules.iter().map(|r| r.key.clone()).collect();
+        for key in keys.iter().cloned().map(Some).chain([None]) {
+            let all = key.is_none();
+            let input = HistoryInput {
+                project: p.id.clone(),
+                key,
+            };
+            match cmd::GetHistory::run(state, &caller, input).await {
+                Ok(c) => out.changes.extend(
+                    c.into_iter()
+                        .filter(|c| !all || !keys.contains(&c.key))
+                        .take(20),
+                ),
+                Err(e) => {
+                    tracing::warn!(project = %p.id, "the history of the rules is not read: {e}");
+                    out.changes_lost = true;
+                    break;
+                }
+            }
+        }
+        // Drafts are looked for unless the project wants no rule.
+        if q.drafts.is_some() || out.declined.is_none() || out.stopped > 0 {
+            let (kept, runs) = crate::rule_drafts::get(state, p, zone(&out.tz));
+            out.reading = runs;
+            let now = chrono::Utc::now().timestamp();
+            // Before the first read, the stored ones alone.
+            let kept = kept.unwrap_or_default();
+            match kept.shown(state, &p.id, out.dismissed, now) {
+                Ok(d) => out.drafts = Some(d),
+                Err(e) => {
+                    tracing::warn!(project = %p.id, "the drafts of rules are not read: {e}");
+                    out.drafts_lost = true;
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    fn view(&self) -> RulesPage<'_> {
+        RulesPage {
+            rules: &self.rules,
+            unreadable: &self.unreadable,
+            changes: &self.changes,
+            changes_lost: self.changes_lost,
+            drafts: self.drafts.as_ref(),
+            drafts_lost: self.drafts_lost,
+            reading: self.reading,
+            declined: self.declined.as_ref(),
+            stopped: self.stopped,
+            dismissed: self.dismissed,
+            always: self.always,
+            admin: self.admin,
+            tz: &self.tz,
+            orders: self.orders.as_ref(),
+            rules_lost: self.lost.as_deref(),
+            ..RulesPage::default()
+        }
+    }
 }
 
 /// `GET /p/{id}/rules[?drafts=1][&dismissed=1]`.
@@ -91,253 +220,40 @@ async fn page(
     let Some(p) = Host::project(&state, &id).await else {
         return missing();
     };
-    let caller = crate::commands::caller(&state, &headers);
-    let list = ListInput {
-        project: p.id.clone(),
-    };
-    let (rules, unreadable, declined) = match cmd::List::run(&state, &caller, list).await {
-        Ok(r) => (r.rules, r.unreadable, r.declined),
+    let read = match Loaded::read(&state, &headers, &p, &q).await {
+        Ok(r) => r,
         Err(e) => return oops(&e),
     };
-    // Each rule's own changes, then those of the rules removed.
-    let mut changes = Vec::new();
-    for key in rules.iter().map(|r| Some(r.key.clone())).chain([None]) {
-        let all = key.is_none();
-        let input = HistoryInput {
-            project: p.id.clone(),
-            key,
-        };
-        match cmd::GetHistory::run(&state, &caller, input).await {
-            Ok(c) => changes.extend(
-                c.into_iter()
-                    .filter(|c| !all || rules.iter().all(|r| r.key != c.key))
-                    .take(20),
-            ),
-            Err(e) => return oops(&e),
-        }
-    }
-    let tz = crate::auth::tz_for(&state, &headers);
-    let mut reading = false;
-    let drafts = if q.drafts.is_some() {
-        let (kept, runs) = crate::rule_drafts::get(&state, &p, zone(&tz));
-        reading = runs;
-        let now = chrono::Utc::now().timestamp();
-        // Before the first read, the stored ones alone.
-        let kept = kept.unwrap_or_default();
-        match kept.shown(&state, &p.id, q.dismissed.is_some(), now) {
-            Ok(d) => Some(d),
-            Err(e) => return oops(&e),
-        }
-    } else {
-        None
-    };
     let view = RulesPage {
-        rules: &rules,
-        unreadable: &unreadable,
-        changes: &changes,
-        drafts: drafts.as_ref(),
-        reading,
-        declined: declined.as_ref(),
-        stopped: openlens_engine::rules::upgrade::to_review(&state.meta, &p.id),
-        dismissed: q.dismissed.is_some(),
-        admin: crate::auth::viewer(&state, &headers).is_some_and(|v| v.admin),
-        tz: &tz,
         done: q.done.as_deref(),
+        ..read.view()
     };
     html_page(StatusCode::OK, openlens_ui::rules_page(&info(&p), &view))
 }
 
-/// The rule's fields as `rules.set` takes them, from the form: every one
-/// is sent, an empty one clears it.
-fn fields_of(f: &Fields) -> Map<String, Value> {
-    let text = |k: &str| {
-        f.get(k)
-            .map(|v| v.trim())
-            .filter(|v| !v.is_empty())
-            .map(str::to_owned)
-    };
-    // What is not a number is sent as typed: the command says what is
-    // wrong with it.
-    let number = |k: &str| {
-        text(k).map_or(Value::Null, |v| {
-            serde_json::from_str::<serde_json::Number>(&v).map_or(json!(v), Value::Number)
-        })
-    };
-    let mut out = Map::new();
-    for k in ["measure", "subject", "condition", "against", "state"] {
-        out.insert(k.into(), text(k).map_or(Value::Null, Value::String));
-    }
-    for k in [
-        "value",
-        "window_minutes",
-        "min_sample",
-        "wait_minutes",
-        "from_hour",
-        "to_hour",
-    ] {
-        out.insert(k.into(), number(k));
-    }
-    let days: Vec<&str> = DAYS
-        .iter()
-        .copied()
-        .filter(|d| f.contains_key(&format!("day_{d}")))
-        .collect();
-    // The zone means something with hours or days only.
-    let timed = !days.is_empty() || text("from_hour").is_some() || text("to_hour").is_some();
-    let tz = text("tz").filter(|_| timed);
-    out.insert("tz".into(), tz.map_or(Value::Null, Value::String));
-    out.insert("days".into(), json!(days));
-    out.insert("urgent".into(), json!(f.contains_key("urgent")));
-    out
-}
-
-/// The rule of `fields`, leaving out what cannot be read, to fill the form
-/// again.
-fn lenient(fields: &Map<String, Value>) -> Rule {
-    let mut rule = Rule::default();
-    for (k, x) in fields.iter().filter(|(_, x)| !x.is_null()) {
-        let Ok(Value::Object(mut v)) = serde_json::to_value(&rule) else {
-            continue;
-        };
-        v.insert(k.clone(), x.clone());
-        if let Ok(r) = serde_json::from_value(Value::Object(v)) {
-            rule = r;
-        }
-    }
-    rule
-}
-
-/// `GET /p/{id}/rules/edit`: a new rule; `?key=` a stored one, `?fields=`
-/// a draft's (JSON); with `?try=1`, the form's own fields and how often
-/// the rule would have fired.
-async fn edit(
-    _: crate::access::ProjectWrite,
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Path(id): Path<String>,
-    Query(f): Query<Fields>,
+/// The page with the dialog of a rule open. What was typed shows whatever
+/// cannot be read behind it.
+pub(crate) async fn with_form(
+    state: &AppState,
+    headers: &HeaderMap,
+    p: &Project,
+    status: StatusCode,
+    form: &RuleForm<'_>,
 ) -> Response {
-    let Some(p) = Host::project(&state, &id).await else {
-        return missing();
+    let read = Loaded::read(state, headers, p, &PageQuery::default()).await;
+    let read = read.unwrap_or_else(|e| Loaded {
+        lost: Some(e.to_string()),
+        ..Loaded::default()
+    });
+    let view = RulesPage {
+        form: Some(form),
+        ..read.view()
     };
-    let caller = crate::commands::caller(&state, &headers);
-    let tz = crate::auth::tz_for(&state, &headers);
-    let get = |k: &str| f.get(k).map(String::as_str).unwrap_or_default();
-    let mut form = RuleForm {
-        key: get("key"),
-        known: !get("key").is_empty(),
-        reason: get("reason"),
-        tz: &tz,
-        ..RuleForm::default()
-    };
-    if get("try") == "1" {
-        form.known = f.contains_key("known");
-        let mut fields = fields_of(&f);
-        fields.remove("state");
-        form.rule = lenient(&fields);
-        let input = ReplayInput {
-            project: p.id.clone(),
-            key: None,
-            fields,
-            tz: None,
-        };
-        return match cmd::GetReplay::run(&state, &caller, input).await {
-            Ok(r) => {
-                form.tried = Some(&r);
-                html_page(StatusCode::OK, openlens_ui::rule_form(&info(&p), &form))
-            }
-            Err(e) => refused(&p, form, &e),
-        };
-    }
-    if !get("fields").is_empty() {
-        let raw = get("fields");
-        match serde_json::from_str::<Rule>(raw) {
-            Ok(r) if raw.len() <= MAX_FIELDS => form.rule = r,
-            _ => return oops(&Error::Invalid("This draft cannot be read.".into())),
-        }
-    } else if form.known {
-        let list = ListInput {
-            project: p.id.clone(),
-        };
-        let stored = match cmd::List::run(&state, &caller, list).await {
-            Ok(r) => r.rules.into_iter().find(|r| r.key == form.key),
-            Err(e) => return oops(&e),
-        };
-        match stored {
-            Some(r) => form.rule = r.rule,
-            None => return oops(&Error::Invalid("There is no such rule.".into())),
-        }
-    }
-    html_page(StatusCode::OK, openlens_ui::rule_form(&info(&p), &form))
-}
-
-/// The form again, with what was typed and why it was refused.
-fn refused(p: &Project, form: RuleForm<'_>, e: &Error) -> Response {
-    let why = e.to_string();
-    let form = RuleForm {
-        error: Some(&why),
-        ..form
-    };
-    html_page(
-        StatusCode::UNPROCESSABLE_ENTITY,
-        openlens_ui::rule_form(&info(p), &form),
-    )
-}
-
-/// `POST /p/{id}/rules`: `rules.set` with every field of the form.
-async fn save(
-    _: crate::access::ProjectWrite,
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Path(id): Path<String>,
-    Form(f): Form<Fields>,
-) -> Response {
-    let Some(p) = Host::project(&state, &id).await else {
-        return missing();
-    };
-    let get = |k: &str| f.get(k).map(String::as_str).unwrap_or_default();
-    let fields = fields_of(&f);
-    let tz = crate::auth::tz_for(&state, &headers);
-    let form = RuleForm {
-        key: get("key"),
-        known: f.contains_key("known"),
-        rule: lenient(&fields),
-        reason: get("reason"),
-        tz: &tz,
-        ..RuleForm::default()
-    };
-    if !form.known {
-        // A name already taken would change that rule without a word.
-        let taken = match state.meta.alert_rules(&p.id) {
-            Ok(all) => all.iter().any(|r| r.key == form.key.trim()),
-            Err(err) => {
-                let e = Error::Unavailable(format!(
-                    "The rules could not be read now, so nothing was saved: {err}"
-                ));
-                return refused(&p, form, &e);
-            }
-        };
-        if taken {
-            let e =
-                Error::Invalid("A rule already has this short name: choose another one.".into());
-            return refused(&p, form, &e);
-        }
-    }
-    let input = SetInput {
-        project: p.id.clone(),
-        key: form.key.to_owned(),
-        fields,
-        reason: form.reason.to_owned(),
-        by: crate::findings::author(&state, &headers),
-    };
-    match set(&state, &headers, &p.id, input).await {
-        Ok(()) => back(&p.id, "saved"),
-        Err(e) => refused(&p, form, &e),
-    }
+    html_page(status, openlens_ui::rules_page(&info(p), &view))
 }
 
 /// `rules.set` with its audit entry.
-async fn set(
+pub(crate) async fn set(
     state: &AppState,
     headers: &HeaderMap,
     project: &str,

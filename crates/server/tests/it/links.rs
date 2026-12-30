@@ -269,6 +269,9 @@ async fn the_uptime_refresh_keeps_the_page_of_incidents() {
         "{}",
         refresh(&older)
     );
+    // *More* stays as it is (#1373).
+    let more = get(&h, "/p/default/uptime?more=1", Some(&cookie), false).await;
+    assert!(refresh(&more).ends_with("/p/default/uptime?more=1"));
     // And on the period of the response times (#1154), never on an
     // unknown one.
     let period = |r: &axum::response::Response| {

@@ -24,12 +24,17 @@
         opener.focus();
       }
     });
+    // A dialog over its page (`.scrim`) closes by going back to it: its
+    // cross is a link, which works without this script.
+    var scrim = d.closest(".scrim"), back = scrim && scrim.querySelector("a[data-close]");
     function shut() {
-      if (d.matches(":popover-open")) d.hidePopover();
+      if (back) back.click();
+      else if (d.matches(":popover-open")) d.hidePopover();
       else if (d.open) d.close();
       if (opener) opener.focus();
     }
-    d.addEventListener("keydown", function (e) {
+    if (back) scrim.addEventListener("click", function (e) { if (e.target === scrim) shut(); });
+    (back ? document : d).addEventListener("keydown", function (e) {
       if (e.key === "Escape" && d.open && !d.matches(":popover-open")) {
         e.preventDefault();
         shut();
