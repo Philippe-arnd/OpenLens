@@ -79,7 +79,7 @@ pub(super) async fn events(
         last_days(&mut f, days);
     }
     // The last days up to now; the period of the bar once one is chosen.
-    let days = matches!(f.window, Window::Whole { .. }).then_some(DAYS);
+    let days = (f.window == Window::DEFAULT_PAGE).then_some(DAYS);
     let eq = openlens_engine::EventQuery {
         event: some(&q.b.f.event),
         family: some(&q.family),
@@ -160,11 +160,11 @@ pub(super) async fn events(
 }
 
 /// `days` of an older link (`?days=90`): that many days and today, as the
-/// filter bar chooses them.
+/// filter bar chooses them. A period of the bar comes first.
 fn last_days(f: &mut Filters, days: i64) {
     let zone: chrono_tz::Tz = f.tz.parse().unwrap_or(chrono_tz::UTC);
     let to = chrono::Utc::now().with_timezone(&zone).date_naive();
-    if matches!(f.window, Window::Whole { .. }) {
+    if f.window == Window::DEFAULT_PAGE {
         let from = to - chrono::Duration::days(days.clamp(1, 90));
         f.window = Window::Range { from, to };
     }
