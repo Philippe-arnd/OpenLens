@@ -38,9 +38,15 @@ pub(crate) struct FeedbackQuery {
     /// Texts listed (1 to 200, default 20).
     #[serde(default)]
     limit: Option<usize>,
+    /// One theme of the feature, by its id.
+    #[serde(default)]
+    theme: Option<String>,
+    /// `next` of the answer before.
+    #[serde(default)]
+    cursor: Option<String>,
 }
 
-/// `GET /api/projects/{id}/feedback[?feature=][&days=][&env=][&limit=]`
+/// `GET /api/projects/{id}/feedback[?feature=][&days=][&env=][&limit=][&theme=][&cursor=]`
 /// (bearer): `feedback.list`, texts included.
 pub(crate) async fn api(
     State(state): State<AppState>,
@@ -57,6 +63,8 @@ pub(crate) async fn api(
         days: q.days,
         environment: q.env,
         limit: q.limit,
+        theme: q.theme,
+        cursor: q.cursor,
     };
     let caller = Caller {
         detail: true,
@@ -122,6 +130,7 @@ pub(crate) async fn page(
         days: q.days,
         environment: q.env,
         limit: None,
+        ..ListInput::default()
     };
     let caller = crate::commands::caller(&state, &headers);
     // How people feel is a number of Home (#1317), over its period.

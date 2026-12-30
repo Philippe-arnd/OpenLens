@@ -328,7 +328,7 @@ impl<A: Api> OpenLensTools<A> {
             ToolSpec {
                 name: "flags",
                 effect: Effect::ReadOnly,
-                description: "The project's feature flags (key, enabled, rollout %, target roles, accounts it is always on for, property rules, variants), each with the `mark` of what it says now.",
+                description: "The project's feature flags (key, enabled, rollout %, target roles, accounts it is always on for, property rules, variants), each with the `mark` of what it says now and, when known, `first_on_at` (or `never_on`), `switched_at` (on or off) and `everyone_since`. A flag older than 0.21 has no date until it changes: do not guess one.",
                 input_schema: json!({"type":"object","properties":proj}),
             },
             ToolSpec {
@@ -404,10 +404,13 @@ impl<A: Api> OpenLensTools<A> {
         tools.extend(crate::mcp_orders::specs());
         // Product memory (#1092).
         tools.extend(crate::mcp_learnings::specs());
+        tools.extend(crate::mcp_history::specs());
         // The S3 destination (#1227).
         tools.extend(crate::mcp_storage::specs());
         // The audit log (#1414).
         tools.extend(crate::mcp_audit::specs());
+        // The lists of UI v4 (#1388).
+        tools.extend(crate::mcp_lists::specs());
         tools.extend(crate::agent_kit::specs(&proj));
         tools
     }
@@ -974,8 +977,10 @@ impl<A: Api> Tools for OpenLensTools<A> {
                 .or_else(|| crate::mcp_alert_rules::call(c, name, args))
                 .or_else(|| crate::mcp_orders::call(c, name, args))
                 .or_else(|| crate::mcp_learnings::call(c, name, args))
+                .or_else(|| crate::mcp_history::call(c, name, args))
                 .or_else(|| crate::mcp_storage::call(c, name, args))
                 .or_else(|| crate::mcp_audit::call(c, name, args))
+                .or_else(|| crate::mcp_lists::call(c, name, args))
                 .unwrap_or_else(|| Err(format!("unknown tool {name}"))),
         }
     }

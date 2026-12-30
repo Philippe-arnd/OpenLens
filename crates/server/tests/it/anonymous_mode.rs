@@ -350,6 +350,7 @@ const NOBODY: &[&str] = &[
     "feature-map/suggestions",
     "feature-map/versions",
     "findings",
+    "flag-effects",
     "flags",
     "forms",
     "frictions",
@@ -361,6 +362,7 @@ const NOBODY: &[&str] = &[
     "maintenance",
     "mood",
     "orders",
+    "recordings",
     "replays",
     "runtime",
     "setup/activity",
@@ -438,4 +440,9 @@ async fn every_answer_with_numbers_of_people_says_whom_they_count() {
     let known: Vec<_> = with.iter().filter(|rest| NOBODY.contains(rest)).collect();
     assert!(known.is_empty(), "they say it, and are listed: {known:?}");
     assert!(with.len() >= 20, "{with:?}");
+
+    // One page's map needs its path (#1438).
+    let map = read(&h, "/api/projects/default/pages/map?path=/").await;
+    assert!(says(&map["population"], &said), "{map}");
+    assert_eq!(map["scroll"]["people"], 1, "{map}");
 }

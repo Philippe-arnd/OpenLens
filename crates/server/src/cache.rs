@@ -255,9 +255,6 @@ pub struct Caches {
     /// The handbook (#1081, D-174): every feature's health per project,
     /// environment and map version, read in the background (an hour).
     pub(crate) handbook: Bounded<String, std::sync::Arc<openlens_engine::handbook::Read>>,
-    /// The decisions that wait for a person, per project, as last counted
-    /// by a request that listed them (#1305): the menu's badge (a day).
-    pub(crate) waiting: Bounded<String, usize>,
     /// The newest production release per project, as the last board computed
     /// knew it (#1306): a line of the palette (a day).
     pub(crate) latest_release: Bounded<String, String>,
@@ -341,7 +338,6 @@ impl Default for Caches {
                 openlens_engine::capacity::window::DEFAULT_WINDOW_S.unsigned_abs(),
             ),
             handbook: Bounded::new(1_000, 60 * MIN),
-            waiting: Bounded::new(1_000, 24 * 60 * MIN),
             latest_release: Bounded::new(1_000, 24 * 60 * MIN),
             handbook_reading: Bounded::new(1_000, 30 * MIN),
             rule_drafts: Bounded::new(100, 7 * 24 * 60 * MIN),
@@ -379,7 +375,6 @@ impl Caches {
         self.release_seen.remove_where(its);
         self.anonymous_users_seen.remove_where(its);
         self.handbook.remove_where(its);
-        self.waiting.remove_where(its);
         self.latest_release.remove_where(its);
         self.forget_drafts(project);
         self.erased_until.remove_where(its);
@@ -467,7 +462,6 @@ impl Caches {
             ("board_jobs", n(self.board_jobs.len())),
             ("otlp_series", n(self.otlp_series.len())),
             ("handbook", n(self.handbook.len())),
-            ("waiting", n(self.waiting.len())),
             ("latest_release", n(self.latest_release.len())),
             ("handbook_reading", n(self.handbook_reading.len())),
             ("rule_drafts", n(self.rule_drafts.len())),

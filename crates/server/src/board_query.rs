@@ -60,6 +60,14 @@ impl BoardQuery {
         self.m.as_deref()
     }
 
+    /// `from` and `to`, taken out when they are not days: the feature flow
+    /// names a feature and an end with them, and had them first (#224).
+    pub(crate) fn take_ends(&mut self) -> (Option<String>, Option<String>) {
+        let named =
+            |v: &mut Option<String>| v.take_if(|v| v.trim().parse::<chrono::NaiveDate>().is_err());
+        (named(&mut self.from), named(&mut self.to))
+    }
+
     /// Whether the query confirms a long window (`confirm=1`).
     pub(crate) fn confirmed(&self) -> bool {
         matches!(

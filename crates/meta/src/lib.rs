@@ -74,6 +74,7 @@ mod collab;
 mod collected;
 use collected::{COLLECTED, SET_UP};
 mod config;
+pub use config::FlagDates;
 mod copies;
 pub use collab::{AuditFind, AuditRow};
 pub use copies::copy_store;
@@ -423,6 +424,7 @@ fn migrate(c: &Connection) -> rusqlite::Result<()> {
     collab::migrate(c)?;
     // Deploys: a release recorded twice by its deploy step is one row (#1003).
     deploys::migrate(c)?;
+    config::migrate(c)?;
     // Users: name, time zone, disabled, last sign-in (#215, #216).
     for (col, ddl) in [
         ("name", "ALTER TABLE users ADD COLUMN name TEXT"),

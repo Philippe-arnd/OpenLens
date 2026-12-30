@@ -62,6 +62,7 @@ pub mod candidates;
 pub mod capacity;
 /// The share of the pages served that a browser reported (#1099, D-241).
 pub mod capture_coverage;
+pub mod card_curves;
 pub mod churn;
 /// How much a share varies between people (#1095, D-243).
 pub mod clusters;
@@ -103,6 +104,7 @@ pub mod feedback_themes;
 mod filters;
 /// Findings: the conclusions the agent and the owner record (#1144, D-209).
 pub mod findings;
+pub mod first_success;
 pub mod flows;
 pub mod forms;
 /// The session digest's friction moments grouped across recorded
@@ -116,6 +118,7 @@ pub mod impact;
 pub mod inforce;
 mod insights;
 mod keylist;
+mod latest_release;
 /// The lifecycle: visitor → account → activated → paid → retained (#708, D-111).
 pub mod lifecycle;
 mod long;
@@ -242,14 +245,15 @@ pub use filters::*;
 pub use flows::{Flow, FlowLink, FlowQuery, flows};
 pub use inforce::{History, MapAt};
 pub use insights::{CohortStats, FlagCohort, Funnel, FunnelStep, Journey, Readiness};
+pub use latest_release::LatestRelease;
 pub use long::{Long, new_release};
 pub use mapdays::feature_relations;
 pub use maphealth::{FeatureContext, MapHealth, feature_context, map_health, map_health_in};
 pub use page_period::PagePeriod;
 pub use pages::{
-    ClickMap, DESKTOP_FROM, Hotspot, MAP_CELLS, MAP_COLUMNS, MAP_ROW, PageStats, SurveyResults,
-    TABLET_FROM, Viewport, ViewportClicks, click_map, page_elements, pages, sessions_on_path,
-    survey_results,
+    ClickMap, DESKTOP_FROM, Element, Hotspot, MAP_CELLS, MAP_COLUMNS, MAP_ROW, PageStats,
+    SurveyResults, TABLET_FROM, Viewport, ViewportClicks, click_map, page_elements, pages,
+    sessions_on_path, survey_results,
 };
 pub use people::*;
 pub use period::{Today, Window};

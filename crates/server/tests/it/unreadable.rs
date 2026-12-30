@@ -216,6 +216,7 @@ async fn tickets_that_cannot_be_read_are_not_a_project_without_tickets() {
         }
         for read in [
             "next-actions",
+            "next-actions/history",
             "tickets/draft?kind=finding&subject=1",
             "learnings",
             "handbook",

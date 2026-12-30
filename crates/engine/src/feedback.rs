@@ -21,7 +21,7 @@
 //! rating in no count or mean, and read from `raw_events`, since the
 //! `events` view leaves it out.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use openlens_event::feedback::{ABOUT, NO_PERSON, RATING, SOURCE, TEXT, TEXT_DAYS};
 use openlens_event::names::{FEEDBACK, FEEDBACK_RECORDED, MOOD};
@@ -120,6 +120,10 @@ pub struct FeedbackGroup {
     pub not_great: i64,
     /// What agents recorded (#1130).
     pub recorded: i64,
+    /// Of all of these, those since [`FeedbackReport::release`] came
+    /// (#1400); absent without one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub since_release: Option<i64>,
     /// Its latest texts, newest first, at most [`GROUP_LATEST`] (empty
     /// when the caller may not read them).
     pub latest: Vec<FeedbackItem>,
@@ -138,6 +142,17 @@ pub struct FeedbackReport {
     pub environment: String,
     /// The feature asked for; none: every feedback.
     pub feature: Option<String>,
+    /// The theme asked for, by its id in the feature (#1400): only its texts
+    /// are counted and listed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub theme: Option<String>,
+    /// The latest release of the environment, when it came in the period
+    /// (#1400).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub release: Option<crate::latest_release::LatestRelease>,
+    /// The releases could not be read: one may have come.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub release_unread: bool,
     /// Feedbacks in the period.
     pub total: i64,
     /// `(rating, feedbacks)` for each rating from 1 to 5.
@@ -172,6 +187,76 @@ pub struct FeedbackReport {
     pub texts: bool,
     /// The latest feedbacks, newest first (empty when `texts` is false).
     pub latest: Vec<FeedbackItem>,
+    /// The `cursor` for the texts after these; absent at the end.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub next: Option<String>,
+}
+
+/// Where the texts of a page start: after the one sent at this time, with
+/// this event id.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct After {
+    at: String,
+    uuid: String,
+}
+
+impl After {
+    fn of(i: &FeedbackItem) -> Self {
+        Self {
+            at: i.at.clone(),
+            uuid: i.uuid.clone(),
+        }
+    }
+
+    /// The one that [`FeedbackReport::next`] says.
+    #[must_use]
+    pub fn parse(s: &str) -> Option<Self> {
+        let (at, uuid) = s.split_once('_')?;
+        chrono::NaiveDateTime::parse_from_str(at, "%Y-%m-%dT%H:%M:%S").ok()?;
+        (!uuid.is_empty()).then(|| Self {
+            at: at.to_owned(),
+            uuid: uuid.to_owned(),
+        })
+    }
+
+    /// How many of `items` (newest first) come before the page. When its
+    /// text is gone, the page starts at the first one as old: seen twice
+    /// rather than never.
+    fn skips(&self, items: &[FeedbackItem]) -> usize {
+        items
+            .iter()
+            .position(|i| i.uuid == self.uuid)
+            .map(|n| n + 1)
+            .or_else(|| items.iter().position(|i| i.at <= self.at))
+            .unwrap_or(items.len())
+    }
+}
+
+impl std::fmt::Display for After {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}_{}", self.at, self.uuid)
+    }
+}
+
+/// What a report is asked for.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Ask<'a> {
+    /// One feature, by its current key; none: all.
+    pub feature: Option<&'a str>,
+    /// Days read, 1 to [`MAX_DAYS`].
+    pub days: i64,
+    /// The caller may read the texts.
+    pub texts: bool,
+    /// Texts listed, at most [`MAX_LATEST`].
+    pub latest: usize,
+    /// Those after this one.
+    pub after: Option<&'a After>,
+    /// The project's themes (#1127), with the texts only.
+    pub themes: Option<&'a crate::feedback_themes::Store>,
+    /// Only the texts of this theme of the feature, with the texts only.
+    pub theme: Option<&'a crate::feedback_themes::Theme>,
+    /// The latest release of the period, to count what came since.
+    pub release: Option<&'a crate::latest_release::LatestRelease>,
 }
 
 /// The feature a feedback names in its properties, as SQL.
@@ -216,7 +301,7 @@ fn rows_sql(src: &str, f: &Filters, days: i64) -> Result<String> {
         "SELECT {said} FROM {src} WHERE {w} AND (event = '{FEEDBACK}' \
            OR (event = '{MOOD}' AND {level} = 1 AND strpos(properties, '\"{TEXT}\":') > 0)) \
          UNION ALL SELECT {heard} FROM raw_events WHERE {w} AND event = '{FEEDBACK_RECORDED}' \
-         ORDER BY t DESC LIMIT {limit}",
+         ORDER BY t DESC, uuid DESC LIMIT {limit}",
         said = cols("feature"),
         heard = cols("CAST(NULL AS VARCHAR)"),
         level = crate::mood_score::level(),
@@ -342,28 +427,37 @@ pub async fn read_items(
     Ok((items, capped))
 }
 
-/// Feedback of the last `days` (1 to [`MAX_DAYS`]), for one feature (its
-/// current key) or all, grouped by feature with `map` (#1126); the latest
-/// `latest` texts when `texts` (the caller may read them), with each
-/// group's `themes` (#1127).
-#[allow(clippy::too_many_arguments)]
+/// The feedback that `ask` asks for, grouped by feature with `map` (#1126);
+/// the texts, and each group's themes (#1127), only when the caller may read
+/// them.
 pub async fn feedback(
     q: &QueryEngine,
     project: &str,
     map: Option<&FeatureMap>,
     f: &Filters,
-    feature: Option<&str>,
-    days: i64,
-    texts: bool,
-    latest: usize,
-    themes: Option<&crate::feedback_themes::Store>,
+    ask: &Ask<'_>,
 ) -> Result<FeedbackReport> {
+    let &Ask {
+        feature,
+        days,
+        texts,
+        latest,
+        themes,
+        ..
+    } = ask;
+    // Viewers see no theme, so they cannot ask for one either.
+    let theme = ask.theme.filter(|_| texts);
+    let in_theme: Option<BTreeSet<&str>> =
+        theme.map(|t| t.texts.iter().map(|r| r.uuid.as_str()).collect());
+    let since = ask.release.map(|r| r.from.as_str());
     let (items, capped) = read_items(q, project, map, f, days).await?;
     let ratings = || (1..=5).map(|r| (r, 0)).collect::<Vec<(i64, i64)>>();
     let mut out = FeedbackReport {
         days,
         environment: f.environment.clone(),
         feature: feature.map(str::to_owned),
+        theme: theme.map(|t| t.id.clone()),
+        release: ask.release.cloned(),
         by_rating: ratings(),
         capped,
         texts,
@@ -374,10 +468,24 @@ pub async fn feedback(
     let mut features: BTreeMap<String, i64> = BTreeMap::new();
     // The texts each group holds, for its themes.
     let mut held: BTreeMap<Option<String>, Vec<FeedbackItem>> = BTreeMap::new();
+    let items: Vec<FeedbackItem> = items
+        .into_iter()
+        .filter(|i| feature.is_none_or(|k| i.feature.as_deref() == Some(k)))
+        .filter(|i| {
+            in_theme
+                .as_ref()
+                .is_none_or(|t| t.contains(i.uuid.as_str()))
+        })
+        .collect();
+    if texts {
+        let skipped = ask.after.map_or(0, |a| a.skips(&items));
+        let page = items.get(skipped..).unwrap_or_default();
+        out.latest = page.iter().take(latest).cloned().collect();
+        out.next = (page.len() > latest)
+            .then(|| out.latest.last().map(|i| After::of(i).to_string()))
+            .flatten();
+    }
     for i in items {
-        if feature.is_some_and(|k| i.feature.as_deref() != Some(k)) {
-            continue;
-        }
         if texts && themes.is_some() && !i.text.trim().is_empty() {
             held.entry(i.feature.clone()).or_default().push(i.clone());
         }
@@ -386,8 +494,15 @@ pub async fn feedback(
             .or_insert_with(|| FeedbackGroup {
                 feature: i.feature.clone(),
                 by_rating: ratings(),
+                since_release: since.map(|_| 0),
                 ..FeedbackGroup::default()
             });
+        if let (Some(n), true) = (
+            g.since_release.as_mut(),
+            since.is_some_and(|from| i.at.as_str() >= from),
+        ) {
+            *n += 1;
+        }
         match i.source {
             s if s.recorded() => {
                 out.recorded += 1;
@@ -408,10 +523,7 @@ pub async fn feedback(
             }
         }
         if texts && g.latest.len() < GROUP_LATEST {
-            g.latest.push(i.clone());
-        }
-        if texts && out.latest.len() < latest {
-            out.latest.push(i);
+            g.latest.push(i);
         }
     }
     let rated: i64 = out.by_rating.iter().map(|x| x.1).sum();
@@ -432,7 +544,7 @@ pub async fn feedback(
                 continue;
             };
             if let Some(ft) = store.features.get(k) {
-                g.themes = crate::feedback_themes::views(ft, list, &middle);
+                g.themes = crate::feedback_themes::views(ft, list, &middle, since);
             }
         }
         // How each theme's people behaved (#1128).
@@ -551,5 +663,129 @@ mod tests {
                 .unwrap();
             assert_eq!((items.len(), capped), (read, cut));
         }
+    }
+
+    fn said(uuid: &str, at: &str) -> FeedbackItem {
+        FeedbackItem {
+            uuid: uuid.into(),
+            at: at.into(),
+            text: "said".into(),
+            ..FeedbackItem::default()
+        }
+    }
+
+    #[test]
+    fn a_page_of_texts_goes_on_after_the_last_one_even_when_it_is_gone() {
+        let all = [
+            said("c", "2026-12-20T10:00:00"),
+            said("b", "2026-12-20T10:00:00"),
+            said("a", "2026-12-19T10:00:00"),
+        ];
+        let after = After::parse(&After::of(&all[1]).to_string()).unwrap();
+        assert_eq!(after.skips(&all), 2);
+        // Erased since: none of the others is lost.
+        assert_eq!(after.skips(&[all[0].clone(), all[2].clone()]), 0);
+        assert_eq!(after.skips(&all[2..]), 0);
+        for bad in ["", "x", "2026-12-20_c", "2026-12-20T10:00:00_"] {
+            assert_eq!(After::parse(bad), None, "{bad}");
+        }
+    }
+
+    /// Texts since the release, by feature and by theme; the pages of one
+    /// theme; and a caller who may not read them.
+    #[tokio::test]
+    async fn the_texts_since_a_release_are_counted_and_a_theme_has_its_pages() {
+        use crate::feedback_themes::{FeatureThemes, Ref, Store, Theme};
+        use crate::whole::tests::{engine, event};
+        let now = chrono::Utc::now();
+        let all: Vec<_> = (0..6)
+            .map(|i| {
+                let mut e = event(&format!("u{i}"), &format!("s{i}"), FEEDBACK);
+                e.uuid = format!("text-{i}");
+                e.timestamp = now - chrono::Duration::days(i + 1);
+                let about = if i < 5 { "editor" } else { "export" };
+                e.properties = format!(r#"{{"$about":"{about}","$text":"words of {i}"}}"#);
+                e
+            })
+            .collect();
+        let (_dir, q) = engine(&all, 1_000);
+        let theme = Theme {
+            id: "t1".into(),
+            name: "Slow to open".into(),
+            texts: [0, 1, 4]
+                .iter()
+                .map(|i| Ref {
+                    uuid: format!("text-{i}"),
+                    day: String::new(),
+                })
+                .collect(),
+        };
+        let mut store = Store::default();
+        let kept = FeatureThemes {
+            themes: vec![theme.clone()],
+            ..FeatureThemes::default()
+        };
+        store.features.insert("editor".into(), kept);
+        let at = now - chrono::Duration::hours(60);
+        let release = crate::latest_release::LatestRelease {
+            release: "v2".into(),
+            from: at.format("%Y-%m-%dT%H:%M:%S").to_string(),
+            at,
+        };
+        let f = Filters::default();
+        let ask = Ask {
+            days: 30,
+            texts: true,
+            latest: 2,
+            themes: Some(&store),
+            release: Some(&release),
+            ..Ask::default()
+        };
+        let read = async |ask: Ask<'_>| feedback(&q, "p", None, &f, &ask).await.unwrap();
+        let since = |r: &FeedbackReport| -> Vec<(i64, Option<i64>)> {
+            r.groups
+                .iter()
+                .map(|g| (g.total, g.since_release))
+                .collect()
+        };
+        let whole = read(ask).await;
+        assert_eq!(since(&whole), [(5, Some(2)), (1, Some(0))]);
+        assert_eq!(whole.groups[0].themes[0].since_release, Some(2));
+        // No release in the period: nothing is said, not zero.
+        let none = read(Ask {
+            release: None,
+            ..ask
+        })
+        .await;
+        assert_eq!(since(&none), [(5, None), (1, None)]);
+        assert_eq!(none.groups[0].themes[0].since_release, None);
+
+        let of_theme = Ask {
+            feature: Some("editor"),
+            theme: Some(&theme),
+            ..ask
+        };
+        let first = read(of_theme).await;
+        assert_eq!((first.total, first.latest.len()), (3, 2));
+        let after = After::parse(first.next.as_deref().unwrap()).unwrap();
+        let second = read(Ask {
+            after: Some(&after),
+            ..of_theme
+        })
+        .await;
+        assert_eq!(second.total, 3, "the counts do not follow the page");
+        assert_eq!(second.latest[0].uuid, "text-4");
+        assert!(second.latest.len() == 1 && second.next.is_none());
+
+        let viewer = read(Ask {
+            texts: false,
+            after: Some(&after),
+            ..of_theme
+        })
+        .await;
+        assert_eq!(since(&viewer), [(5, Some(2))], "the feature's counts");
+        assert!(viewer.latest.is_empty() && viewer.next.is_none() && viewer.theme.is_none());
+        let json = serde_json::to_string(&viewer).unwrap();
+        assert!(!json.contains("words of") && !json.contains("Slow to open"));
     }
 }

@@ -90,6 +90,7 @@ fn calibration_gives_the_score_with_how_many_it_rests_on() {
             .unwrap()
     };
     assert_eq!(agents(&all).judged, JUDGED - 1);
+    assert_eq!(agents(&all).right, JUDGED - 2, "one got worse");
     assert!(close(
         agents(&all).brier.unwrap(),
         1.0 / (JUDGED - 1) as f64

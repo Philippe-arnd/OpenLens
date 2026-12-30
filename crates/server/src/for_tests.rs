@@ -80,6 +80,13 @@ pub async fn feedback_themes_now(state: &AppState) {
     feedback_themes::pass(state).await;
 }
 
+/// Read the new recordings now (tests; the server does it every 10 minutes
+/// by itself).
+#[doc(hidden)]
+pub async fn read_replays_now(state: &AppState) {
+    replay_reading::pass(state, &mut replay_reading::Tried::new()).await;
+}
+
 /// Read the follow-up questions' cohorts now (tests; the server does it
 /// every 10 minutes by itself).
 #[doc(hidden)]
