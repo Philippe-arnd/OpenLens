@@ -69,7 +69,11 @@ slsa-verifier verify-image "ghcr.io/philippe-arnd/openlens@$DIGEST" \
   --source-uri github.com/Philippe-arnd/OpenLens
 ```
 
-To check the ref too, add `--source-branch main` for a build release or a release cut by the release train, or `--source-tag vX.Y.Z` for a tag pushed by hand and for the image of a tag. Releases before 0.6 are not signed, and 0.6.0 is the first with level 3.
+To check the ref too, add `--source-branch main` for a build release or a release cut by the release train, or `--source-tag vX.Y.Z` for a tag pushed by hand.
+
+**The image of a release** is, from 0.22 on, the image of its build release: the same commit, tested, then tagged `vX.Y.Z` without a new build. Its provenance names the tag it was built for, `vX.Y.Z-YYMMDD-sha` (listed with the [tags](https://github.com/Philippe-arnd/OpenLens/tags)), so that is the one to give to `--source-tag`. The signature is made for both tags. An image that was built for the release itself (a hotfix, the monthly rebuild, a release before 0.22) names `vX.Y.Z`.
+
+Releases before 0.6 are not signed, and 0.6.0 is the first with level 3.
 
 ## Updates without anyone
 - **Safety net, built in:** when the version changes, OpenLens copies its data to `backups/upgrade/` at start, in a folder named after the time and the version the data comes from. It refuses data written in a newer format. To undo an update, go back to the previous tag and restore the copy of that version: going back deletes no copy, the next upgrade keeps only its own.
