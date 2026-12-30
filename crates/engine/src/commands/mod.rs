@@ -461,6 +461,12 @@ pub trait Host: Sync {
     fn compare_releases(&self, project: &str, environment: &str) {
         let _ = (project, environment);
     }
+    /// The decisions that wait for a person in this project were just
+    /// counted, by a caller that listed them: a host may keep the count for
+    /// its menu (#1305). Nothing by default.
+    fn decisions_counted(&self, project: &str, waiting: usize) {
+        let _ = (project, waiting);
+    }
     /// The alert level of one of the project's environments (`notify` or
     /// `log`, #410), from the rules the host keeps.
     fn alert_level(&self, project: &str, env: &str) -> String;

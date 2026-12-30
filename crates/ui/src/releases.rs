@@ -64,7 +64,7 @@ fn hook_card(p: &ProjectInfo<'_>, r: &Releases, h: &HookView<'_>) -> Markup {
     let page = format!("/p/{}/releases", p.id);
     let post = format!("{page}/hook");
     html! {
-        section.card.wide {
+        section.card.wide id="deploy-hook" {
             h2 { "Deploy hook" }
             // The how-to is for making it; once it runs, one line is enough.
             @if !made || h.new_url.is_some() {

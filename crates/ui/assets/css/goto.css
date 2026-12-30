@@ -1,6 +1,5 @@
 /* Go to… (#541) */
 @layer components {
-  html[data-nav="collapsed"] .side form.goto { display: none; }
   ul.goto-results { margin: 8px 0 16px; padding-left: 20px; line-height: 1.8; }
 
   /* Uptime drawings (D-199): a state has its own shape too. */
