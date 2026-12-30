@@ -497,7 +497,7 @@ class OpenLens:
         time zone) is when the account was created: its signup, so a user who
         signed up before the wiring is not counted as new. ``seats`` is how
         many the account pays. ``display_name`` is the name that the pages show
-        instead of the id: only when you give it, and never an email address."""
+        beside the id: only when you give it, and never an email address."""
         p: dict[str, Any] = {k: v for k, v in (("$role", role), ("$account", account), ("$plan", plan)) if v}
         if created_at:
             p["$created_at"] = _moment(created_at)

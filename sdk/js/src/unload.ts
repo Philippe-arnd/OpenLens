@@ -53,9 +53,15 @@ function read(store: Store, now: number): Parked[] {
   }
 }
 
+/** `body` without the names of people (D-451): what waits in the browser holds
+ * none. The server ignores a null; an empty name, which takes one away, stays. */
+export const nameless = (body: string): string =>
+  body.replace(/("\$display_name":)"(?:[^"\\]|\\.)+"/g, "$1null");
+
 /** Keep `item` for the next visit, within [`PARK_CAP`] bytes: the chunks of
  * a recording (`/r`) make room for the events, and the oldest go first. */
 export function park(store: Store, item: Parked): void {
+  item.body = nameless(item.body);
   if (bytes(item.body) > PARK_CAP) return;
   const list = read(store, item.at);
   list.push(item);

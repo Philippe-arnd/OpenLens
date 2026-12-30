@@ -95,3 +95,20 @@ test("sizes are counted in bytes, not characters", () => {
   assert.ok(bytes("é") > "é".length);
   assert.equal(takeParked({ getItem: () => "not json", setItem: () => {}, removeItem: () => {} }, 0).length, 0);
 });
+
+test("a name of a person does not wait in the browser", () => {
+  const store = memStore();
+  const { s } = sender({ beacon: false, store });
+  const quoted = 'a "$display_name":"x" typed by somebody';
+  const batch = [
+    { event: "$identify", properties: { $role: "admin", $display_name: 'Lena "the\\" Fischer' } },
+    { event: "$identify", properties: { $display_name: "" } },
+    { event: "$feedback", properties: { $text: quoted } },
+  ];
+  new UnloadBudget().send(s, "https://h/capture", JSON.stringify({ batch }));
+  assert.ok(![...store.data.values()].join().includes("Lena"));
+  const back = JSON.parse(takeParked(store, 1_000_001)[0]!.body).batch;
+  assert.deepEqual(back[0].properties, { $role: "admin", $display_name: null });
+  assert.equal(back[1].properties.$display_name, "", "an empty name takes the stored one away");
+  assert.equal(back[2].properties.$text, quoted);
+});

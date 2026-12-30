@@ -102,10 +102,12 @@ test("a name goes on $identify only when it is given, and is never kept on the d
   p.sdk.init(CONFIG);
   p.sdk.identify("user-1", { role: "admin", name: "Not sent" } as Parameters<typeof p.sdk.identify>[1]);
   p.sdk.identify("user-1", { role: "admin", display_name: "Lena Fischer" });
+  p.sdk.identify("user-1", { role: "admin" });
+  p.sdk.identify("user-1", { role: "admin", display_name: "" });
   p.sdk.track("used");
   const sent = await p.events();
   const given = sent.filter((e) => e.event === "$identify").map((e) => e.properties.$display_name);
-  assert.deepEqual(given, [undefined, "Lena Fischer"]);
+  assert.deepEqual(given, [undefined, "Lena Fischer", undefined, ""], "an empty one takes the name away");
   assert.doesNotMatch(JSON.stringify(sent.filter((e) => e.event !== "$identify")), /Lena/);
   assert.doesNotMatch(JSON.stringify(p.kept), /Lena/);
   assert.doesNotMatch(JSON.stringify(sent), /Not sent/);
