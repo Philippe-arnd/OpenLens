@@ -79,7 +79,7 @@ fn list(s: &S3Holdings, all: &[Leftover]) -> Markup {
                     td { code { (l.project) } @if l.reused { br; span.small.muted { "older than the project that has this id now" } } }
                     td.num { (l.days) }
                     td.num { (l.objects) }
-                    td.num { (crate::settings::bytes(l.bytes)) }
+                    td.num { (crate::admin_storage::bytes(l.bytes)) }
                     td { @if let (Some(a), Some(b)) = (&l.first_day, &l.last_day) { (a) " to " (b) } @else { "—" } }
                     td { @if s.running.is_none() { a.btn.ghost href=(confirm_item_href(READ, Confirm::Delete, &l.project)) { "Delete…" } } }
                 }

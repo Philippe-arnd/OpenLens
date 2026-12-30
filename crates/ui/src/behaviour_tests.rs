@@ -121,7 +121,7 @@ fn pages_rows_link_to_their_heatmap_and_more_views_draw_a_wider_bar() {
     .into_string();
     clean(&html);
     for pg in &list {
-        let href = crate::manage::heatmap_href("d", &pg.path, &Filters::default());
+        let href = crate::heatmap::heatmap_href("d", &pg.path, &Filters::default());
         let href = format!("href=\"{}\"", href.replace('&', "&amp;"));
         assert_eq!(html.matches(&href).count(), 1, "{href}");
     }

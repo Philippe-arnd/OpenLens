@@ -8,30 +8,30 @@ The numbers quoted from the mockups are invented: never code them.
 
 | Ticket | Issue | Depends on |
 |---|---|---|
-| UI4-0.1 · Colours with one meaning, and the missing icons |  | none |
-| UI4-0.2 · The default period is 28 whole days |  | none |
-| UI4-0.3 · One period for every page that has a filter bar |  | UI4-0.2 |
-| UI4-0.4 · Page header and filter bar |  | UI4-0.1, UI4-0.3 |
-| UI4-0.5 · How a value stands against its goal |  | none |
-| UI4-0.6 · Measure tile, small curve and big chart |  | UI4-0.1, UI4-0.5 |
-| UI4-0.7 · Feature line, ring, trend arrow and breakdown row |  | UI4-0.1 |
-| UI4-0.8 · Range line, day squares and small day bars |  | UI4-0.1, UI4-0.5 |
-| UI4-0.9 · Rows: a line that opens in place, a setting row, choices |  | UI4-0.1 |
-| UI4-0.10 · ⓘ bubble, dialog and sheet |  | UI4-0.1 |
-| UI4-0.11 · Menu: desktop, narrow rail and phone |  | UI4-0.1 |
-| UI4-0.12 · Search and do: the Ctrl K palette |  | UI4-0.11 |
-| UI4-0.13 · The names people read |  | UI4-0.11 |
-| UI4-0.14 · Other charts: above and below zero, steps, paths, limits |  | UI4-0.1 |
-| UI4-1.1 · Performance: the share of visits that do well, by day |  | none |
-| UI4-1.2 · Churn for each day, and where people were last seen |  | UI4-0.2 |
-| UI4-1.3 · New, back and left: what makes the number of people change |  | UI4-0.2 |
-| UI4-1.4 · Features: what changed, and is it clear |  | UI4-0.2 |
-| UI4-1.5 · The three most frequent errors of the period |  | UI4-0.3 |
-| UI4-1.6 · Home: four measures and one chart |  | UI4-0.4, UI4-0.6, UI4-0.7, UI4-0.10, UI4-1.1, UI4-1.2, UI4-1.3, UI4-1.5 |
-| UI4-1.7 · Home: what people use |  | UI4-0.7, UI4-1.4, UI4-1.6 |
-| UI4-1.8 · Home: first days, missing parts, no feature map, the agent line |  | UI4-0.9, UI4-1.6, UI4-1.7 |
-| UI4-1.9 · The blocks that leave Home get their place |  | UI4-0.11, UI4-1.6 |
-| UI4-1.10 · Home computes only what it shows |  | UI4-1.6, UI4-1.7, UI4-1.8, UI4-1.9 |
+| UI4-0.1 · Colours with one meaning, and the missing icons | #1295 | none |
+| UI4-0.2 · The default period is 28 whole days | #1296 | none |
+| UI4-0.3 · One period for every page that has a filter bar | #1297 | UI4-0.2 |
+| UI4-0.4 · Page header and filter bar | #1298 | UI4-0.1, UI4-0.3 |
+| UI4-0.5 · How a value stands against its goal | #1299 | none |
+| UI4-0.6 · Measure tile, small curve and big chart | #1300 | UI4-0.1, UI4-0.5 |
+| UI4-0.7 · Feature line, ring, trend arrow and breakdown row | #1301 | UI4-0.1 |
+| UI4-0.8 · Range line, day squares and small day bars | #1302 | UI4-0.1, UI4-0.5 |
+| UI4-0.9 · Rows: a line that opens in place, a setting row, choices | #1303 | UI4-0.1 |
+| UI4-0.10 · ⓘ bubble, dialog and sheet | #1304 | UI4-0.1 |
+| UI4-0.11 · Menu: desktop, narrow rail and phone | #1305 | UI4-0.1 |
+| UI4-0.12 · Search and do: the Ctrl K palette | #1306 | UI4-0.11 |
+| UI4-0.13 · The names people read | #1307 | UI4-0.11 |
+| UI4-0.14 · Other charts: above and below zero, steps, paths, limits | #1308 | UI4-0.1 |
+| UI4-1.1 · Performance: the share of visits that do well, by day | #1309 | none |
+| UI4-1.2 · Churn for each day, and where people were last seen | #1310 | UI4-0.2 |
+| UI4-1.3 · New, back and left: what makes the number of people change | #1311 | UI4-0.2 |
+| UI4-1.4 · Features: what changed, and is it clear | #1312 | UI4-0.2 |
+| UI4-1.5 · The three most frequent errors of the period | #1313 | UI4-0.3 |
+| UI4-1.6 · Home: four measures and one chart | #1314 | UI4-0.4, UI4-0.6, UI4-0.7, UI4-0.10, UI4-1.1, UI4-1.2, UI4-1.3, UI4-1.5 |
+| UI4-1.7 · Home: what people use | #1315 | UI4-0.7, UI4-1.4, UI4-1.6 |
+| UI4-1.8 · Home: first days, missing parts, no feature map, the agent line | #1316 | UI4-0.9, UI4-1.6, UI4-1.7 |
+| UI4-1.9 · The blocks that leave Home get their place | #1317 | UI4-0.11, UI4-1.6 |
+| UI4-1.10 · Home computes only what it shows | #1318 | UI4-1.6, UI4-1.7, UI4-1.8, UI4-1.9 |
 
 ### UI4-0.1 · Colours with one meaning, and the missing icons
 
@@ -808,25 +808,25 @@ The first part of the board stops reading mood, plans, lifecycle, visitors, flag
 
 | Ticket | Issue | Depends on |
 |---|---|---|
-| UI4-2.1 · Undo a decision on a next action |  | none |
-| UI4-2.2 · A proposal says its title, its work and what it expects |  | none |
-| UI4-2.3 · Facts and curve of a card as numbers |  | none |
-| UI4-2.4 · A proposal can ask to remove a feature |  | UI4-2.2 |
-| UI4-2.5 · A cheap count of the decisions waiting |  | none |
-| UI4-2.6 · History of what was expected and what happened |  | UI4-2.1, UI4-2.2 |
-| UI4-2.7 · A person records their own prediction after approving |  | none |
-| UI4-2.8 · A goal has a range and one reading against its target |  | none |
-| UI4-2.9 · Goals on churn and on performance |  | UI4-2.8, UI4-1.1 |
-| UI4-2.10 · Change a goal, and keep past goals |  | UI4-2.8 |
-| UI4-2.11 · Next actions as cards |  | UI4-2.2, UI4-2.3, UI4-0.6, UI4-0.9, UI4-0.10 |
-| UI4-2.12 · Why you dismiss, and undo |  | UI4-2.1, UI4-2.11 |
-| UI4-2.13 · The page of one recommendation |  | UI4-2.1, UI4-2.6, UI4-2.7, UI4-2.11 |
-| UI4-2.14 · History tab of Next actions |  | UI4-2.6, UI4-2.13, UI4-0.8, UI4-0.9 |
-| UI4-2.15 · The Tickets page goes away |  | UI4-2.14, UI4-0.11, UI4-5.13 |
-| UI4-2.17 · Goals page |  | UI4-2.8, UI4-2.10, UI4-0.8, UI4-0.9 |
-| UI4-2.18 · Dialog to set or change a goal |  | UI4-2.9, UI4-2.10, UI4-2.17 |
-| UI4-2.19 · Objectives in the new look |  | UI4-2.17 |
-| UI4-2.20 · Decisions, names and screenshots for this lot |  | UI4-2.1, UI4-2.2, UI4-2.3, UI4-2.4, UI4-2.5, UI4-2.6, UI4-2.7, UI4-2.8, UI4-2.9, UI4-2.10, UI4-2.11, UI4-2.12, UI4-2.13, UI4-2.14, UI4-2.15, UI4-2.17, UI4-2.18, UI4-2.19 |
+| UI4-2.1 · Undo a decision on a next action | #1319 | none |
+| UI4-2.2 · A proposal says its title, its work and what it expects | #1320 | none |
+| UI4-2.3 · Facts and curve of a card as numbers | #1321 | none |
+| UI4-2.4 · A proposal can ask to remove a feature | #1322 | UI4-2.2 |
+| UI4-2.5 · A cheap count of the decisions waiting | #1323 | none |
+| UI4-2.6 · History of what was expected and what happened | #1324 | UI4-2.1, UI4-2.2 |
+| UI4-2.7 · A person records their own prediction after approving | #1325 | none |
+| UI4-2.8 · A goal has a range and one reading against its target | #1326 | none |
+| UI4-2.9 · Goals on churn and on performance | #1327 | UI4-2.8, UI4-1.1 |
+| UI4-2.10 · Change a goal, and keep past goals | #1328 | UI4-2.8 |
+| UI4-2.11 · Next actions as cards | #1329 | UI4-2.2, UI4-2.3, UI4-0.6, UI4-0.9, UI4-0.10 |
+| UI4-2.12 · Why you dismiss, and undo | #1330 | UI4-2.1, UI4-2.11 |
+| UI4-2.13 · The page of one recommendation | #1331 | UI4-2.1, UI4-2.6, UI4-2.7, UI4-2.11 |
+| UI4-2.14 · History tab of Next actions | #1332 | UI4-2.6, UI4-2.13, UI4-0.8, UI4-0.9 |
+| UI4-2.15 · The Tickets page goes away | #1336 | UI4-2.14, UI4-0.11, UI4-5.13 |
+| UI4-2.17 · Goals page | #1337 | UI4-2.8, UI4-2.10, UI4-0.8, UI4-0.9 |
+| UI4-2.18 · Dialog to set or change a goal | #1338 | UI4-2.9, UI4-2.10, UI4-2.17 |
+| UI4-2.19 · Objectives in the new look | #1339 | UI4-2.17 |
+| UI4-2.20 · Decisions, names and screenshots for this lot | #1340 | UI4-2.1, UI4-2.2, UI4-2.3, UI4-2.4, UI4-2.5, UI4-2.6, UI4-2.7, UI4-2.8, UI4-2.9, UI4-2.10, UI4-2.11, UI4-2.12, UI4-2.13, UI4-2.14, UI4-2.15, UI4-2.17, UI4-2.18, UI4-2.19 |
 
 ### UI4-2.1 · Undo a decision on a next action
 
@@ -1418,24 +1418,24 @@ Screens: all
 
 | Ticket | Issue | Depends on |
 |---|---|---|
-| UI4-3.1 · Errors: a command that gives the page its lists |  | none |
-| UI4-3.2 · Errors: browsers, three sessions to watch and a text for the agent |  | UI4-3.1 |
-| UI4-3.3 · Errors page: the curve, what still happens, what was not seen since the release |  | UI4-3.1, UI4-3.2, UI4-0.6, UI4-0.9 |
-| UI4-3.4 · Errors page: failed requests and dependencies, folded at the end |  | UI4-3.3 |
-| UI4-3.5 · People: a list with the days each one was active |  | UI4-3.6 |
-| UI4-3.6 · Shape of use: twelve weeks, and a period the reader picks |  | none |
-| UI4-3.7 · Audience: who came, who left, how often |  | UI4-3.5, UI4-3.6, UI4-3.8, UI4-3.9, UI4-0.8, UI4-0.9, UI4-0.14 |
-| UI4-3.8 · All visitors: the map, devices and languages on their own page |  | UI4-0.4 |
-| UI4-3.9 · Accounts: one line per account, with its team |  | UI4-0.9 |
-| UI4-3.10 · Retention: three questions |  | UI4-3.7, UI4-0.8 |
-| UI4-3.12 · Churn: the comparisons once a day, with the closed days |  | UI4-1.2 |
-| UI4-3.13 · Churn page: the curve, when they leave, what differs |  | UI4-1.2, UI4-3.12, UI4-0.6 |
-| UI4-3.14 · Churn page: going quiet, the flag for them, and the rest |  | UI4-3.13, UI4-3.5, UI4-0.8, UI4-0.10 |
-| UI4-3.15 · Acquisition: the four steps, the first page and the names behind a channel |  | none |
-| UI4-3.16 · Acquisition page: from a visit to a habit, and where they come from |  | UI4-3.15, UI4-0.7, UI4-0.9 |
-| UI4-3.17 · Revenue: why an account moved, and whether the app has payments |  | none |
-| UI4-3.18 · Revenue page: the month, what moved it, the accounts that moved |  | UI4-3.17, UI4-0.9, UI4-0.14 |
-| UI4-3.19 · Lifecycle: every step, as a view of Acquisition |  | UI4-3.16 |
+| UI4-3.1 · Errors: a command that gives the page its lists | #1341 | none |
+| UI4-3.2 · Errors: browsers, three sessions to watch and a text for the agent | #1342 | UI4-3.1 |
+| UI4-3.3 · Errors page: the curve, what still happens, what was not seen since the release | #1343 | UI4-3.1, UI4-3.2, UI4-0.6, UI4-0.9 |
+| UI4-3.4 · Errors page: failed requests and dependencies, folded at the end | #1344 | UI4-3.3 |
+| UI4-3.5 · People: a list with the days each one was active | #1346 | UI4-3.6 |
+| UI4-3.6 · Shape of use: twelve weeks, and a period the reader picks | #1345 | none |
+| UI4-3.7 · Audience: who came, who left, how often | #1349 | UI4-3.5, UI4-3.6, UI4-3.8, UI4-3.9, UI4-0.8, UI4-0.9, UI4-0.14 |
+| UI4-3.8 · All visitors: the map, devices and languages on their own page | #1347 | UI4-0.4 |
+| UI4-3.9 · Accounts: one line per account, with its team | #1348 | UI4-0.9 |
+| UI4-3.10 · Retention: three questions | #1350 | UI4-3.7, UI4-0.8 |
+| UI4-3.12 · Churn: the comparisons once a day, with the closed days | #1351 | UI4-1.2 |
+| UI4-3.13 · Churn page: the curve, when they leave, what differs | #1352 | UI4-1.2, UI4-3.12, UI4-0.6 |
+| UI4-3.14 · Churn page: going quiet, the flag for them, and the rest | #1353 | UI4-3.13, UI4-3.5, UI4-0.8, UI4-0.10 |
+| UI4-3.15 · Acquisition: the four steps, the first page and the names behind a channel | #1354 | none |
+| UI4-3.16 · Acquisition page: from a visit to a habit, and where they come from | #1355 | UI4-3.15, UI4-0.7, UI4-0.9 |
+| UI4-3.17 · Revenue: why an account moved, and whether the app has payments | #1356 | none |
+| UI4-3.18 · Revenue page: the month, what moved it, the accounts that moved | #1357 | UI4-3.17, UI4-0.9, UI4-0.14 |
+| UI4-3.19 · Lifecycle: every step, as a view of Acquisition | #1358 | UI4-3.16 |
 
 ### UI4-3.1 · Errors: a command that gives the page its lists
 
@@ -1921,30 +1921,30 @@ Screens: none (today a block of the board)
 
 | Ticket | Issue | Depends on |
 |---|---|---|
-| UI4-3.20 · Changes per feature over a chosen period, in one light read |  | none |
-| UI4-3.21 · The feature map gets its own page |  | none |
-| UI4-3.22 · Features: what each one costs and gives, then the list |  | UI4-3.20, UI4-3.21, UI4-0.7, UI4-1.4 |
-| UI4-3.23 · A feature's measures per day, with the period before |  | none |
-| UI4-3.24 · Performance of a feature and of its pages |  | UI4-1.1 |
-| UI4-3.25 · Feature page: "More about it" in place of the tabs |  | none |
-| UI4-3.26 · Feature page: four measures, frictions, pages, people |  | UI4-3.23, UI4-3.24, UI4-3.25, UI4-0.6 |
-| UI4-3.27 · Release comparison: direction, clear changes, use and errors per feature |  | UI4-1.1 |
-| UI4-3.28 · Better and worse counts for each release of the list |  | UI4-3.27 |
-| UI4-3.29 · Releases: what is better, what is worse, then every release |  | UI4-3.27, UI4-3.28 |
-| UI4-3.30 · The deploy hook moves to Project settings, Install |  | UI4-5.13 |
-| UI4-3.31 · Live: people per minute, people today, where the errors are |  | none |
-| UI4-3.32 · Live: one number, one curve, three checks |  | UI4-3.31 |
-| UI4-3.33 · Incidents say when the users were told |  | none |
-| UI4-3.34 · Uptime: is it up, and how much is left |  | UI4-3.33 |
-| UI4-3.35 · A rule says how close it is to its limit |  | none |
-| UI4-3.36 · Suggestions kept for the day, and the days of a replay |  | none |
-| UI4-3.37 · Alert rules: the state and the distance to the limit |  | UI4-3.35, UI4-3.36 |
-| UI4-3.38 · Add or edit a rule in a dialog, with what it would have done |  | UI4-3.36, UI4-3.37 |
-| UI4-3.39 · Standing orders move to Alert rules |  | UI4-3.37 |
-| UI4-3.40 · Timeline entries with a link, an end and the releases |  | UI4-3.28 |
-| UI4-3.41 · Timeline: the curve, then what changed |  | UI4-3.40, UI4-0.6 |
-| UI4-3.42 · Sessions with the same error: what they used, how they ended |  | none |
-| UI4-3.43 · Replay: facts in grey, the error in red |  | UI4-3.42 |
+| UI4-3.20 · Changes per feature over a chosen period, in one light read | #1359 | none |
+| UI4-3.21 · The feature map gets its own page | #1360 | none |
+| UI4-3.22 · Features: what each one costs and gives, then the list | #1361 | UI4-3.20, UI4-3.21, UI4-0.7, UI4-1.4 |
+| UI4-3.23 · A feature's measures per day, with the period before | #1362 | none |
+| UI4-3.24 · Performance of a feature and of its pages | #1363 | UI4-1.1 |
+| UI4-3.25 · Feature page: "More about it" in place of the tabs | #1364 | none |
+| UI4-3.26 · Feature page: four measures, frictions, pages, people | #1365 | UI4-3.23, UI4-3.24, UI4-3.25, UI4-0.6 |
+| UI4-3.27 · Release comparison: direction, clear changes, use and errors per feature | #1366 | UI4-1.1 |
+| UI4-3.28 · Better and worse counts for each release of the list | #1367 | UI4-3.27 |
+| UI4-3.29 · Releases: what is better, what is worse, then every release | #1368 | UI4-3.27, UI4-3.28 |
+| UI4-3.30 · The deploy hook moves to Project settings, Install | #1369 | UI4-5.13 |
+| UI4-3.31 · Live: people per minute, people today, where the errors are | #1370 | none |
+| UI4-3.32 · Live: one number, one curve, three checks | #1371 | UI4-3.31 |
+| UI4-3.33 · Incidents say when the users were told | #1372 | none |
+| UI4-3.34 · Uptime: is it up, and how much is left | #1373 | UI4-3.33 |
+| UI4-3.35 · A rule says how close it is to its limit | #1374 | none |
+| UI4-3.36 · Suggestions kept for the day, and the days of a replay | #1375 | none |
+| UI4-3.37 · Alert rules: the state and the distance to the limit | #1377 | UI4-3.35, UI4-3.36 |
+| UI4-3.38 · Add or edit a rule in a dialog, with what it would have done | #1378 | UI4-3.36, UI4-3.37 |
+| UI4-3.39 · Standing orders move to Alert rules | #1379 | UI4-3.37 |
+| UI4-3.40 · Timeline entries with a link, an end and the releases | #1380 | UI4-3.28 |
+| UI4-3.41 · Timeline: the curve, then what changed | #1381 | UI4-3.40, UI4-0.6 |
+| UI4-3.42 · Sessions with the same error: what they used, how they ended | #1382 | none |
+| UI4-3.43 · Replay: facts in grey, the error in red | #1383 | UI4-3.42 |
 
 ### UI4-3.20 · Changes per feature over a chosen period, in one light read
 
@@ -2462,27 +2462,27 @@ Screens: Replay, ReplayPhone
 
 | Ticket | Issue | Depends on |
 |---|---|---|
-| UI4-4.1 · Give each list page its own UI file |  | none |
-| UI4-4.2 · Say whether the time of a route really changed |  | none |
-| UI4-4.3 · Routes as a list |  | UI4-4.2, UI4-0.4, UI4-0.9 |
-| UI4-4.4 · A command that lists sessions with their moments |  | none |
-| UI4-4.5 · What a session used, and whether it finished |  | UI4-4.4 |
-| UI4-4.6 · Replays draw what happened |  | UI4-4.1, UI4-4.4, UI4-4.5, UI4-0.4, UI4-0.9 |
-| UI4-4.7 · Pages: total, search, fast visits, clicks without effect |  | UI4-0.3, UI4-1.1 |
-| UI4-4.8 · Pages as a list |  | UI4-4.1, UI4-4.7, UI4-0.4, UI4-0.9 |
-| UI4-4.9 · Fields of a form in their order |  | UI4-0.3 |
-| UI4-4.10 · Forms show where they lose |  | UI4-4.1, UI4-4.9, UI4-0.4, UI4-0.9 |
-| UI4-4.11 · Effect of every flag |  | none |
-| UI4-4.12 · Remember since when a flag reaches everyone |  | none |
-| UI4-4.13 · Flags with their effect |  | UI4-4.1, UI4-4.11, UI4-4.12, UI4-0.4, UI4-0.9 |
-| UI4-4.15 · A command that lists surveys, and their texts in Feedback |  | UI4-0.3 |
-| UI4-4.16 · Surveys as a list |  | UI4-4.1, UI4-4.15, UI4-0.4, UI4-0.9 |
-| UI4-4.17 · Feedback since a release, and every text of a group |  | none |
-| UI4-4.18 · Feedback: what comes back, then the latest |  | UI4-4.15, UI4-4.17, UI4-0.4, UI4-0.9 |
-| UI4-4.19 · Total and daily count of the filtered events |  | UI4-0.3 |
-| UI4-4.20 · Events: the curve, then the lines |  | UI4-4.19, UI4-0.4, UI4-0.9 |
-| UI4-4.21 · A person's days, errors and change per feature |  | UI4-0.3 |
-| UI4-4.22 · Person: facts, 28 squares, erasure one click away |  | UI4-4.21, UI4-0.4, UI4-0.9 |
+| UI4-4.1 · Give each list page its own UI file | #1385 | none |
+| UI4-4.2 · Say whether the time of a route really changed | #1386 | none |
+| UI4-4.3 · Routes as a list | #1387 | UI4-4.2, UI4-0.4, UI4-0.9 |
+| UI4-4.4 · A command that lists sessions with their moments | #1388 | none |
+| UI4-4.5 · What a session used, and whether it finished | #1389 | UI4-4.4 |
+| UI4-4.6 · Replays draw what happened | #1390 | UI4-4.1, UI4-4.4, UI4-4.5, UI4-0.4, UI4-0.9 |
+| UI4-4.7 · Pages: total, search, fast visits, clicks without effect | #1391 | UI4-0.3, UI4-1.1 |
+| UI4-4.8 · Pages as a list | #1392 | UI4-4.1, UI4-4.7, UI4-0.4, UI4-0.9 |
+| UI4-4.9 · Fields of a form in their order | #1393 | UI4-0.3 |
+| UI4-4.10 · Forms show where they lose | #1394 | UI4-4.1, UI4-4.9, UI4-0.4, UI4-0.9 |
+| UI4-4.11 · Effect of every flag | #1395 | none |
+| UI4-4.12 · Remember since when a flag reaches everyone | #1396 | none |
+| UI4-4.13 · Flags with their effect | #1397 | UI4-4.1, UI4-4.11, UI4-4.12, UI4-0.4, UI4-0.9 |
+| UI4-4.15 · A command that lists surveys, and their texts in Feedback | #1398 | UI4-0.3 |
+| UI4-4.16 · Surveys as a list | #1399 | UI4-4.1, UI4-4.15, UI4-0.4, UI4-0.9 |
+| UI4-4.17 · Feedback since a release, and every text of a group | #1400 | none |
+| UI4-4.18 · Feedback: what comes back, then the latest | #1401 | UI4-4.15, UI4-4.17, UI4-0.4, UI4-0.9 |
+| UI4-4.19 · Total and daily count of the filtered events | #1402 | UI4-0.3 |
+| UI4-4.20 · Events: the curve, then the lines | #1403 | UI4-4.19, UI4-0.4, UI4-0.9 |
+| UI4-4.21 · A person's days, errors and change per feature | #1404 | UI4-0.3 |
+| UI4-4.22 · Person: facts, 28 squares, erasure one click away | #1405 | UI4-4.21, UI4-0.4, UI4-0.9 |
 
 ### UI4-4.1 · Give each list page its own UI file
 
@@ -2875,32 +2875,32 @@ Screens: Person
 
 | Ticket | Issue | Depends on |
 |---|---|---|
-| UI4-5.1 · Settings: one file per page, moved as is |  | none |
-| UI4-5.2 · Engine: what arrives, by kind, with its last time |  | none |
-| UI4-5.3 · Engine: change the churn window without rewriting the map |  | none |
-| UI4-5.4 · Alerts: the emails sent are logged like the other channels |  | none |
-| UI4-5.5 · Share links: a note, and the link shown on the page |  | UI4-5.1 |
-| UI4-5.6 · Engine: environments over 28 days, with first event and state |  | none |
-| UI4-5.7 · Erase what a project collected and keep the project |  | none |
-| UI4-5.8 · Engine: how long before the disk is full |  | none |
-| UI4-5.9 · Audit log: say what changed, search it, export it |  | UI4-5.1 |
-| UI4-5.10 · The update check says when it ran and whether it worked |  | none |
-| UI4-5.11 · Fix: an App maintainer sees the forms they may use |  | UI4-5.1 |
-| UI4-5.12 · Project settings: General |  | UI4-5.1, UI4-5.3, UI4-0.9, UI4-0.4, UI4-0.10 |
-| UI4-5.13 · Project settings: Install |  | UI4-5.1, UI4-5.2, UI4-0.9, UI4-0.4 |
-| UI4-5.14 · Alert channels: the list, and Administration › Alerts |  | UI4-5.1, UI4-5.9, UI4-0.9, UI4-0.4, UI4-0.10 |
-| UI4-5.15 · Project settings: Alerts |  | UI4-5.4, UI4-5.14, UI4-0.9 |
-| UI4-5.16 · Project settings: Sharing |  | UI4-5.1, UI4-5.5, UI4-0.9, UI4-0.10 |
-| UI4-5.17 · Project settings: Environments |  | UI4-5.6, UI4-5.11, UI4-0.9, UI4-0.10 |
-| UI4-5.18 · Project settings: Data |  | UI4-5.1, UI4-5.7, UI4-0.9 |
-| UI4-5.19 · Administration: Team and its invite dialog |  | UI4-5.1, UI4-5.9, UI4-0.9, UI4-0.4, UI4-0.10 |
-| UI4-5.20 · Administration: API tokens |  | UI4-5.1, UI4-0.9, UI4-0.4, UI4-0.10 |
-| UI4-5.21 · Administration: AI |  | UI4-5.1, UI4-5.9, UI4-0.9, UI4-0.4 |
-| UI4-5.22 · Administration: Status page |  | UI4-5.1, UI4-0.9, UI4-0.4 |
-| UI4-5.23 · Administration: Storage |  | UI4-5.1, UI4-5.8, UI4-5.9, UI4-0.9, UI4-0.4 |
-| UI4-5.24 · Administration: Audit log in sentences |  | UI4-5.9, UI4-0.4 |
-| UI4-5.25 · Administration: About |  | UI4-5.1, UI4-5.10, UI4-0.9, UI4-0.4 |
-| UI4-5.26 · Settings: documentation, pictures and one pass on every page |  | UI4-5.12, UI4-5.25, UI4-5.13, UI4-5.14, UI4-5.15, UI4-5.16, UI4-5.17, UI4-5.18, UI4-5.19, UI4-5.20, UI4-5.21, UI4-5.22, UI4-5.23, UI4-5.24 |
+| UI4-5.1 · Settings: one file per page, moved as is | #1333 | none |
+| UI4-5.2 · Engine: what arrives, by kind, with its last time | #1334 | none |
+| UI4-5.3 · Engine: change the churn window without rewriting the map | #1406 | none |
+| UI4-5.4 · Alerts: the emails sent are logged like the other channels | #1407 | none |
+| UI4-5.5 · Share links: a note, and the link shown on the page | #1408 | UI4-5.1 |
+| UI4-5.6 · Engine: environments over 28 days, with first event and state | #1411 | none |
+| UI4-5.7 · Erase what a project collected and keep the project | #1412 | none |
+| UI4-5.8 · Engine: how long before the disk is full | #1413 | none |
+| UI4-5.9 · Audit log: say what changed, search it, export it | #1414 | UI4-5.1 |
+| UI4-5.10 · The update check says when it ran and whether it worked | #1415 | none |
+| UI4-5.11 · Fix: an App maintainer sees the forms they may use | #1416 | UI4-5.1 |
+| UI4-5.12 · Project settings: General | #1417 | UI4-5.1, UI4-5.3, UI4-0.9, UI4-0.4, UI4-0.10 |
+| UI4-5.13 · Project settings: Install | #1335 | UI4-5.1, UI4-5.2, UI4-0.9, UI4-0.4 |
+| UI4-5.14 · Alert channels: the list, and Administration › Alerts | #1418 | UI4-5.1, UI4-5.9, UI4-0.9, UI4-0.4, UI4-0.10 |
+| UI4-5.15 · Project settings: Alerts | #1420 | UI4-5.4, UI4-5.14, UI4-0.9 |
+| UI4-5.16 · Project settings: Sharing | #1421 | UI4-5.1, UI4-5.5, UI4-0.9, UI4-0.10 |
+| UI4-5.17 · Project settings: Environments | #1422 | UI4-5.6, UI4-5.11, UI4-0.9, UI4-0.10 |
+| UI4-5.18 · Project settings: Data | #1423 | UI4-5.1, UI4-5.7, UI4-0.9 |
+| UI4-5.19 · Administration: Team and its invite dialog | #1424 | UI4-5.1, UI4-5.9, UI4-0.9, UI4-0.4, UI4-0.10 |
+| UI4-5.20 · Administration: API tokens | #1425 | UI4-5.1, UI4-0.9, UI4-0.4, UI4-0.10 |
+| UI4-5.21 · Administration: AI | #1426 | UI4-5.1, UI4-5.9, UI4-0.9, UI4-0.4 |
+| UI4-5.22 · Administration: Status page | #1428 | UI4-5.1, UI4-0.9, UI4-0.4 |
+| UI4-5.23 · Administration: Storage | #1429 | UI4-5.1, UI4-5.8, UI4-5.9, UI4-0.9, UI4-0.4 |
+| UI4-5.24 · Administration: Audit log in sentences | #1430 | UI4-5.9, UI4-0.4 |
+| UI4-5.25 · Administration: About | #1431 | UI4-5.1, UI4-5.10, UI4-0.9, UI4-0.4 |
+| UI4-5.26 · Settings: documentation, pictures and one pass on every page | #1432 | UI4-5.12, UI4-5.25, UI4-5.13, UI4-5.14, UI4-5.15, UI4-5.16, UI4-5.17, UI4-5.18, UI4-5.19, UI4-5.20, UI4-5.21, UI4-5.22, UI4-5.23, UI4-5.24 |
 
 ### UI4-5.1 · Settings: one file per page, moved as is
 
@@ -3424,21 +3424,21 @@ Screens: all of the lot
 
 | Ticket | Issue | Depends on |
 |---|---|---|
-| UI4-6.1 · Move the heatmap, the digest page and Feature flow to their own files |  | none |
-| UI4-6.2 · Ask: the facts behind an answer, written by the server |  | none |
-| UI4-6.3 · Ask: three lookups, a daily curve, the clicks of a page, the feedback counts |  | UI4-6.2 |
-| UI4-6.4 · Ask: the page, its proposals and the earlier questions |  | UI4-6.1, UI4-0.4, UI4-0.10 |
-| UI4-6.5 · Ask: the answer card, with its curve and its sources |  | UI4-6.3, UI4-6.4, UI4-0.6 |
-| UI4-6.6 · Heatmap: people per element, clicks without effect, and how far by tenth |  | UI4-0.3 |
-| UI4-6.7 · Heatmap: three views on a sketch of the page |  | UI4-6.1, UI4-6.6, UI4-0.9, UI4-0.14, UI4-0.14 |
-| UI4-6.8 · Feature flow: whole paths, and the way to a first success |  | UI4-0.3 |
-| UI4-6.9 · Feature flow: a lighter drawing, a list on a phone |  | UI4-6.1, UI4-6.8, UI4-0.14 |
-| UI4-6.10 · Handbook: the pages, goals and waiting decisions of each feature |  | UI4-1.4 |
-| UI4-6.11 · Handbook: one line per feature that opens in place |  | UI4-6.10, UI4-0.7, UI4-0.9, UI4-0.14 |
-| UI4-6.12 · Digest: a calendar week, four measures with their range |  | UI4-1.1, UI4-2.9 |
-| UI4-6.13 · Digest: the page, and what a share link shows |  | UI4-6.1, UI4-6.12 |
-| UI4-6.14 · Digest: each person chooses to receive it |  | UI4-6.13, UI4-0.9 |
-| UI4-6.15 · Digest: the email looks like the page |  | UI4-6.13, UI4-6.14 |
+| UI4-6.1 · Move the heatmap, the digest page and Feature flow to their own files | #1433 | none |
+| UI4-6.2 · Ask: the facts behind an answer, written by the server | #1434 | none |
+| UI4-6.3 · Ask: three lookups, a daily curve, the clicks of a page, the feedback counts | #1435 | UI4-6.2 |
+| UI4-6.4 · Ask: the page, its proposals and the earlier questions | #1436 | UI4-6.1, UI4-0.4, UI4-0.10 |
+| UI4-6.5 · Ask: the answer card, with its curve and its sources | #1437 | UI4-6.3, UI4-6.4, UI4-0.6 |
+| UI4-6.6 · Heatmap: people per element, clicks without effect, and how far by tenth | #1438 | UI4-0.3 |
+| UI4-6.7 · Heatmap: three views on a sketch of the page | #1439 | UI4-6.1, UI4-6.6, UI4-0.9, UI4-0.14, UI4-0.14 |
+| UI4-6.8 · Feature flow: whole paths, and the way to a first success | #1440 | UI4-0.3 |
+| UI4-6.9 · Feature flow: a lighter drawing, a list on a phone | #1441 | UI4-6.1, UI4-6.8, UI4-0.14 |
+| UI4-6.10 · Handbook: the pages, goals and waiting decisions of each feature | #1442 | UI4-1.4 |
+| UI4-6.11 · Handbook: one line per feature that opens in place | #1443 | UI4-6.10, UI4-0.7, UI4-0.9, UI4-0.14 |
+| UI4-6.12 · Digest: a calendar week, four measures with their range | #1444 | UI4-1.1, UI4-2.9 |
+| UI4-6.13 · Digest: the page, and what a share link shows | #1445 | UI4-6.1, UI4-6.12 |
+| UI4-6.14 · Digest: each person chooses to receive it | #1446 | UI4-6.13, UI4-0.9 |
+| UI4-6.15 · Digest: the email looks like the page | #1447 | UI4-6.13, UI4-6.14 |
 
 ### UI4-6.1 · Move the heatmap, the digest page and Feature flow to their own files
 
