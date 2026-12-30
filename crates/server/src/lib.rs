@@ -399,6 +399,7 @@ async fn run_jobs(state: AppState, digest: Job, digest_first: Duration) {
     // boards are computed ahead only after the start-up work, so the two
     // do not add up in memory (D-074).
     let (started, mut started_rx) = tokio::sync::watch::channel(false);
+    churn_daily::spawn(state.clone(), started.subscribe());
     let every = |first: Duration, period: Duration| {
         let mut t = interval_at(tokio::time::Instant::now() + first, period);
         t.set_missed_tick_behavior(MissedTickBehavior::Delay);

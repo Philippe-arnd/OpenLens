@@ -282,9 +282,16 @@ pub(super) async fn reasons(
     f: &Filters,
     now: DateTime<Utc>,
 ) -> Result<ChurnReport> {
-    let eligible = light::people(q, project, map, f, (now, At::midnight(now)), Quiet::default())
-        .await?
-        .eligible();
+    let eligible = light::people(
+        q,
+        project,
+        map,
+        f,
+        (now, At::midnight(now)),
+        Quiet::default(),
+    )
+    .await?
+    .eligible();
     let q = &q.with_params(&f.params()?);
     let s = Scope::of(map, f, now)?;
     let run = |sql: String| async move { q.sql(project, &sql).await };

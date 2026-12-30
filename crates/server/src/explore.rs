@@ -491,11 +491,17 @@ pub(crate) async fn churn(
         filters: Some(f.clone()),
         quiet: quiet_of(&raw),
     };
-    let caller = Caller::default();
     let (b, c) = tokio::join!(
         filter_bar(&state, &p.id, &f, map.as_ref().map(|(m, _)| m)),
-        cmd::Churn::run(&state, &caller, input)
+        cmd::churn_at_once(&state, input)
     );
+    let c = c.map(|(report, start)| {
+        if start {
+            let map = map.as_ref().map(|(m, _)| m.clone());
+            crate::churn_daily::start(&state, p.id.clone(), map, f.clone());
+        }
+        report
+    });
     let info = openlens_ui::ProjectInfo {
         id: &p.id,
         name: &p.name,

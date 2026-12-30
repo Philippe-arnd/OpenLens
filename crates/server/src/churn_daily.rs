@@ -2,10 +2,62 @@
 //! pass of the daily tables, for every project whose numbers are not kept.
 //! That is once per UTC day, after a start, and after an erasure, which
 //! forgets them. A page only reads what is kept.
+//!
+//! What people did before they left (D-390) comes next, on a task of its own
+//! ([`spawn`]): it reads the events of 90 days, and neither a compaction nor
+//! the boards wait for it.
 
-use openlens_engine::churn::count_days;
+use openlens_engine::Filters;
+use openlens_engine::churn::{count_days, count_reasons};
+use openlens_featuremap::FeatureMap;
 
 use crate::AppState;
+
+/// After each pass of the daily tables, which `passed` tells, count what
+/// people did before they left where it is not kept.
+pub(crate) fn spawn(state: AppState, mut passed: tokio::sync::watch::Receiver<bool>) {
+    tokio::spawn(async move {
+        while passed.changed().await.is_ok() {
+            crate::rounds::caught("churn reasons", reasons(&state)).await;
+        }
+    });
+}
+
+/// Count what people did before they left, for every project that lacks it,
+/// one after the other. A project that fails is tried again at the next
+/// pass.
+///
+/// Returns how many projects were counted.
+pub(crate) async fn reasons(state: &AppState) -> usize {
+    let projects = match state.meta.projects() {
+        Ok(projects) => projects,
+        Err(err) => {
+            tracing::warn!(%err, "churn reasons: the projects could not be read");
+            return 0;
+        }
+    };
+    let mut counted = 0;
+    for p in projects {
+        let map = crate::load_map(state, &p.id).await;
+        let map = map.as_ref().map(|(m, _)| m);
+        let q = state.query.patient();
+        match count_reasons(&q, &p.id, map, &Filters::default()).await {
+            Ok(done) => counted += usize::from(done),
+            Err(err) => tracing::warn!(project = %p.id, %err, "churn reasons: not counted"),
+        }
+    }
+    counted
+}
+
+/// Count them for the filters `f` that somebody asks for, behind the pages.
+pub(crate) fn start(state: &AppState, project: String, map: Option<FeatureMap>, f: Filters) {
+    let q = state.query.behind_pages().patient();
+    tokio::spawn(async move {
+        if let Err(err) = count_reasons(&q, &project, map.as_ref(), &f).await {
+            tracing::warn!(%project, %err, "churn reasons: not counted");
+        }
+    });
+}
 
 /// Count the days of every project that lacks them, one project after the
 /// other. A project that fails is tried again at the next pass.
@@ -41,7 +93,7 @@ mod tests {
     use chrono::{Duration, Utc};
     use openlens_engine::churn::State;
 
-    use super::pass;
+    use super::{pass, reasons};
     use crate::AppState;
     use crate::jobs_tests::server_with;
 
@@ -50,6 +102,21 @@ mod tests {
         let b = openlens_engine::board(&state.query, project, &Default::default(), None).await;
         let daily = b.unwrap().home.churn.unwrap().daily.unwrap();
         (daily.state, daily.days.last().map_or(0, |d| d.churned))
+    }
+
+    /// A new day, a start and an erasure have the reasons counted once.
+    #[tokio::test]
+    async fn the_reasons_are_counted_once_and_again_after_an_erasure() {
+        let dir = tempfile::tempdir().unwrap();
+        let day = Utc::now().date_naive() - Duration::days(20);
+        let (state, project) = server_with(dir.path(), &[day]).await;
+        let state = AppState {
+            query: state.query.clone().keeping_long(),
+            ..state
+        };
+        assert_eq!([reasons(&state).await, reasons(&state).await], [1, 0]);
+        crate::privacy::erased(&state, &project);
+        assert_eq!([reasons(&state).await, reasons(&state).await], [1, 0]);
     }
 
     /// Home never counts the days: it says that they are being counted until

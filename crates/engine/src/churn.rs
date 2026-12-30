@@ -8,9 +8,8 @@
 //! stay, friction on the last day, the release they arrived on, survival
 //! by role), and what brought back the users who returned.
 //!
-//! What is about now is counted when asked ([`light`]). What reads every
-//! event of 90 days covers the days that are over and is kept for a day
-//! ([`whole`], D-390).
+//! What is about now is counted when asked. What reads every event of 90
+//! days covers the days that are over and is kept for a day (D-390).
 //!
 //! No rule says who is at risk nor why people leave (D-217): the caller
 //! filters the quiet users by idle time and drop, and `comparisons` gives

@@ -171,6 +171,44 @@ fn churn_with(
     ))
 }
 
+/// Numbers that are still being counted are said to be, in each card they
+/// are for: an empty one would read as nobody (D-390).
+#[test]
+fn numbers_being_counted_are_not_shown_as_none() {
+    use openlens_engine::churn::Counting;
+    let page = |counting, counted_to: Option<&str>| {
+        let c = ChurnReport {
+            window: 30,
+            counting,
+            counted_to: counted_to.map(Into::into),
+            ..ChurnReport::default()
+        };
+        let x = ChurnExtras {
+            admin: false,
+            churn_event: None,
+            exit: Some(Vec::new()),
+            audiences: Some(Vec::new()),
+        };
+        let f = Filters::default();
+        render(churn(&project(), &Board::default(), &f, &c, &x))
+    };
+    let said = "These numbers are being counted";
+    let since = chrono::DateTime::from_timestamp(1_780_000_000, 0);
+    let html = page(Some(Counting { since }), None);
+    assert_eq!(html.matches(said).count(), 4, "{html}");
+    assert!(html.contains("counted since "), "{html}");
+    for none in ["Nothing to compare yet", "Nobody came back"] {
+        assert!(!html.contains(none), "{none}: {html}");
+    }
+    let waits = page(Some(Counting { since: None }), None);
+    assert!(waits.contains("being counted.") && !waits.contains("counted since"));
+    let there = page(None, Some("2026-12-29"));
+    assert!(
+        !there.contains(said) && there.contains("up to 2026-12-29"),
+        "{there}"
+    );
+}
+
 /// The chart says to a screen reader what it draws.
 #[test]
 fn the_churn_chart_is_named_after_what_it_counts() {

@@ -317,9 +317,7 @@ pub(super) async fn people(
             id,
             role: row.text(2),
             days: &days,
-            first_seen: row
-                .int(3)
-                .map(|t| at.today - t.div_euclid(DAY * 1_000_000)),
+            first_seen: row.int(3).map(|t| at.today - t.div_euclid(DAY * 1_000_000)),
             cancelled: row.int(4) == Some(1),
         };
         people.add(&person, c, quiet);

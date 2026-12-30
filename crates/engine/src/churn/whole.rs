@@ -202,7 +202,7 @@ mod tests {
         for (who, days) in of {
             for ago in *days {
                 let mut e = event(who, &format!("{who}-{ago}"), "$pageview");
-                e.timestamp -= Duration::days(*ago);
+                e.timestamp = Utc::now() - Duration::days(*ago);
                 e.path = Some("/page".into());
                 all.push(e);
             }
@@ -225,14 +225,17 @@ mod tests {
     #[tokio::test]
     async fn an_event_of_today_does_not_count_the_kept_part_again_and_a_new_day_does() {
         let dir = tempfile::tempdir().unwrap();
-        write(dir.path(), &visits(&[("ann", &[60, 40]), ("bob", &[50, 3])]));
+        write(
+            dir.path(),
+            &visits(&[("ann", &[60, 40]), ("bob", &[50, 3])]),
+        );
         let q = server(dir.path());
         let f = Filters::default();
-        let of = |q: QueryEngine| async move {
-            let r = churn(&q, "p", None, &Filters::default(), Quiet::default());
+        let of = async |q: &QueryEngine| {
+            let r = churn(q, "p", None, &f, Quiet::default());
             r.await.unwrap()
         };
-        let first = of(q.clone()).await;
+        let first = of(&q).await;
         let yesterday = Utc::now().date_naive() - Duration::days(1);
         assert_eq!(first.counted_to, Some(yesterday.to_string()));
         assert_eq!((first.users, first.last_place[0].1), (2, 1));
@@ -240,7 +243,7 @@ mod tests {
         write(dir.path(), &visits(&[("ann", &[0]), ("eve", &[0])]));
         // The queries of the kept part cannot run any more.
         let broken = q.failing_for_tests(&["AS all_c", "AS adopters"]);
-        let again = of(broken.clone()).await;
+        let again = of(&broken).await;
         assert_eq!((again.users, again.last_place[0].1), (3, 1));
 
         let anyone = crate::any_person(&broken, "p").await.unwrap();
@@ -266,9 +269,12 @@ mod tests {
     #[tokio::test]
     async fn a_page_has_the_numbers_of_now_when_the_kept_part_is_not_there() {
         let dir = tempfile::tempdir().unwrap();
-        write(dir.path(), &visits(&[("ann", &[60, 40]), ("bob", &[50, 3])]));
+        write(
+            dir.path(),
+            &visits(&[("ann", &[60, 40]), ("bob", &[50, 3])]),
+        );
         let q = server(dir.path());
-        let staging = Filters {
+        let team = Filters {
             internal: true,
             ..Filters::default()
         };
@@ -282,7 +288,7 @@ mod tests {
         };
         let all = Filters::default();
         assert_eq!(page(all.clone()).await, (2, true, false), "the server does");
-        assert_eq!(page(staging.clone()).await, (2, true, true));
+        assert_eq!(page(team).await, (2, true, true));
 
         let broken = q.failing_for_tests(&["AS all_c"]);
         assert!(count_reasons(&broken, "p", None, &all).await.is_err());
@@ -305,7 +311,9 @@ mod tests {
             let (now, kept) = (Utc::now(), q.kept());
             let scan = async {
                 kept.forget("p");
-                people::reasons(&q, "p", None, &all, now).await.map(Arc::new)
+                people::reasons(&q, "p", None, &all, now)
+                    .await
+                    .map(Arc::new)
             };
             let made = kept.get("p", REASONS, of.key(now), |_| KEPT, scan);
             made.await.map(|made| made.value.counted_to.is_some())
