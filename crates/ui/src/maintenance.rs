@@ -71,8 +71,16 @@ pub fn maintenance_card(project: &str, v: &MaintenanceView) -> Markup {
                 } }
             }
         }
+    }
+}
+
+/// The dialog that plans a window, for an admin: the page's header has its
+/// button.
+pub(crate) fn plan_dialog(project: &str, v: &MaintenanceView) -> Markup {
+    let base = format!("/p/{project}/uptime/maintenance");
+    html! {
         @if v.admin {
-            (crate::components::action_dialog(
+            (crate::components::dialog_box(
                 &crate::components::ActionDialog {
                     id: "plan-maintenance",
                     icon: "clock",
@@ -103,6 +111,7 @@ pub fn maintenance_card(project: &str, v: &MaintenanceView) -> Markup {
                     }
                     label.check { input type="checkbox" name="announce"; " Announce it once on the alert channels" }
                 },
+                html! {},
             ))
         }
     }

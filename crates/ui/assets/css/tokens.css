@@ -33,6 +33,7 @@
     --info:    light-dark(oklch(52% 0.14 245),    oklch(75% 0.11 245));
     /* Fills of bars and dots (#1157): >= 3:1 on a card; text keeps the tones above. */
     --fill-up: light-dark(#16a34a, #22c55e); --fill-partial: light-dark(#d97706, #facc15); --fill-down: light-dark(#dc2626, #ef4444);
+    --fill-calm: light-dark(#85838f, #7d7b88); /* an ordinary day on Uptime: nothing to look at */
     --tint: 11%;
     --r-l: 16px; --r: 12px; --r-s: 8px; --r-pill: 999px;
     --mono: ui-monospace, SFMono-Regular, "JetBrains Mono", "Cascadia Mono", Menlo, Consolas, "DejaVu Sans Mono", monospace;

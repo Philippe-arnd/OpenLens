@@ -81,28 +81,8 @@ pub(crate) const KPI: &[(&str, &str)] = &[
         "Median time from a failed change to the rollback or the next change that did not fail. Failures not restored yet are counted apart.",
     ),
     (
-        "Active now",
-        "Distinct users (identified people) with an event in the last 5 minutes; all visitors adds the people not logged in.",
-    ),
-    (
-        "Last 30 minutes",
-        "Distinct users (identified people) with an event in the last 30 minutes; all visitors adds the people not logged in.",
-    ),
-    (
         "Errors",
         "Errors captured in the last 30 minutes, for everyone.",
-    ),
-    (
-        "Last 24 hours",
-        "Time up over time measured in the last 24 hours, as in the Availability section. Shown once half the window is measured.",
-    ),
-    (
-        "Last 7 days",
-        "Time up over time measured in the last 7 days, as in the Availability section. Shown once half the window is measured.",
-    ),
-    (
-        "Response time",
-        "Median (p50) response time of the uptime checks, last 24 hours.",
     ),
     (
         "Active accounts",
@@ -549,7 +529,7 @@ mod tests {
             include_str!("board/charts.rs"),
             include_str!("vitals.rs"),
             include_str!("events.rs"),
-            include_str!("audience.rs"),
+            include_str!("uptime_page.rs"),
             include_str!("flow.rs"),
             include_str!("admin_ai.rs"),
             include_str!("admin_storage.rs"),
@@ -592,23 +572,6 @@ mod tests {
         ];
         let mut seen = 0;
         for src in sources {
-            // tile_to(&detail_url(.., "/path", f), "accent", "glyph", "Label", …)
-            for call in src.split("tile_to(").skip(1) {
-                let lits: Vec<&str> = call
-                    .split('"')
-                    .skip(1)
-                    .step_by(2)
-                    .filter(|l| !l.starts_with('/') && !l.starts_with('#'))
-                    .take(3)
-                    .collect();
-                if let Some(label) = lits.get(2) {
-                    seen += 1;
-                    assert!(
-                        super::definition(label).is_some(),
-                        "tile {label:?} has no glossary entry"
-                    );
-                }
-            }
             // (kpi_to(&detail_url(.., "/path", f), "Label", "Question", k, curve)): the board (#543, #616)
             for call in src.split("(kpi_to(").skip(1) {
                 let label = call
@@ -656,7 +619,7 @@ mod tests {
                 );
             }
         }
-        assert!(seen >= 17, "found {seen} tiles");
+        assert!(seen >= 14, "found {seen} tiles");
     }
 
     /// No literal numeric header is left without a definition, and every
@@ -670,7 +633,7 @@ mod tests {
             include_str!("board/charts.rs"),
             include_str!("vitals.rs"),
             include_str!("events.rs"),
-            include_str!("audience.rs"),
+            include_str!("uptime_page.rs"),
             include_str!("flow.rs"),
             include_str!("admin_ai.rs"),
             include_str!("admin_storage.rs"),

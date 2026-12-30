@@ -104,12 +104,11 @@ fn mark_sql(key: &str, answer: &str, surveys: &[Survey], params: &mut Params) ->
         whens.push_str(&format!(" WHEN {key} IN ({}) THEN false", texts.join(", ")));
     }
     let any = MARKS.map(|m| format!("'{m}'")).join(", ");
-    let is_mark = format!("{answer} IN ({any})");
     if whens.is_empty() {
-        // No survey in the project: a CASE without a WHEN is no SQL.
-        return Ok(is_mark);
+        // `CASE` takes one condition at least: a project without a survey.
+        return Ok(format!("{answer} IN ({any})"));
     }
-    Ok(format!("CASE{whens} ELSE {is_mark} END"))
+    Ok(format!("CASE{whens} ELSE {answer} IN ({any}) END"))
 }
 
 /// Whether an event of `$survey` holds a free answer, as SQL over its

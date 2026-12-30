@@ -72,6 +72,14 @@ pub(crate) fn more_menu(id: &str, label: &str, items: Markup) -> Markup {
     }
 }
 
+/// A part folded by a link: the page loads again by itself, so what is open
+/// is in its address (`href` holds the other state).
+pub(crate) fn fold_link(href: &str, label: &str, open: bool) -> Markup {
+    html! {
+        a.fold-link href=(href) aria-expanded=(open) { (icon("chev")) (label) }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
