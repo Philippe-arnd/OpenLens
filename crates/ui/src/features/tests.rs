@@ -326,7 +326,7 @@ fn the_storage_page_never_prints_the_full_data_path() {
     assert!(html.contains("openlens-data"));
     // A path elsewhere shows by its last component only.
     assert_eq!(
-        crate::settings::shown_path("/home/alice/backups", dir),
+        crate::admin_storage::shown_path("/home/alice/backups", dir),
         "…/backups"
     );
 }

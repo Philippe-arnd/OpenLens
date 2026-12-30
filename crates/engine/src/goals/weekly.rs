@@ -198,6 +198,7 @@ pub(crate) async fn weekly_of(
     }
     if let (Some(weeks), Some(last30), Some(month)) = (aw?, a30?, month?) {
         let month = month.rows.first().map_or(0, |r| int(r, "n"));
+        out.adoption_of = month;
         // The latest weeks first: a cut read has whole weeks, fewer of them.
         let (weeks, cut) = whole::whole(weeks, "wk");
         let read_from = weeks.last().and_then(|r| text(r, "wk")).filter(|_| cut);
