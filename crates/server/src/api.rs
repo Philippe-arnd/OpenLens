@@ -18,6 +18,7 @@ mod evidence;
 mod feature_map;
 mod feature_trend;
 pub(crate) mod limits;
+mod lists;
 mod mood;
 mod projects;
 mod reads;
@@ -164,6 +165,7 @@ pub(crate) fn routes() -> Router<AppState> {
             axum::routing::delete(delete_user).patch(update_user),
         )
         .merge(actions::routes())
+        .merge(lists::routes())
         .merge(board::routes())
         .merge(signals::routes())
         .merge(uptime::routes())

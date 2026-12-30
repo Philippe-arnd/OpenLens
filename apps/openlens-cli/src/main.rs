@@ -40,6 +40,7 @@ mod pages;
 mod people;
 mod recurring;
 mod release;
+mod replays;
 mod session_digest;
 mod status_page;
 mod storage;
@@ -214,6 +215,7 @@ fn run(cli: Cli) -> Result<bool, String> {
         Command::Insights(args) => views::insights(&client()?, args),
         Command::Pages(args) => pages::run(&client()?, args),
         Command::SessionDigest(args) => session_digest::run(&client()?, args),
+        Command::Replays(args) => replays::run(&client()?, args),
         Command::Frictions(args) => frictions::run(&client()?, args),
         Command::FeatureHealth(args) => frictions::health(&client()?, args),
         Command::FeatureTrend(args) => frictions::trend(&client()?, args),

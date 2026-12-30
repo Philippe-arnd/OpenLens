@@ -1,0 +1,73 @@
+//! The lists of UI v4 through the API: each route runs its engine command.
+
+use axum::Router;
+use axum::extract::{Path, Query, State};
+use axum::http::{HeaderMap, StatusCode};
+use axum::response::Response;
+use axum::routing::get;
+use openlens_engine::commands::{Caller, Command, replays};
+use serde::Deserialize;
+
+use super::actions::{answer, open};
+use super::err;
+use crate::AppState;
+
+pub(super) fn routes() -> Router<AppState> {
+    Router::new().route("/api/projects/{project}/recordings", get(recordings))
+}
+
+/// The number in `raw`, none when it is absent or empty: a query takes no
+/// numbers.
+fn number<T: std::str::FromStr>(raw: Option<&str>, name: &str) -> Result<Option<T>, Box<Response>> {
+    raw.map(str::trim)
+        .filter(|v| !v.is_empty())
+        .map(|v| {
+            v.parse().map_err(|_| {
+                Box::new(err(
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    &format!("{name} must be a whole number"),
+                ))
+            })
+        })
+        .transpose()
+}
+
+#[derive(Deserialize)]
+struct RecordingsQuery {
+    days: Option<String>,
+    show: Option<String>,
+    search: Option<String>,
+    env: Option<String>,
+    limit: Option<String>,
+    cursor: Option<String>,
+}
+
+/// `GET /api/projects/{id}/recordings`: `replays.list` (#1388).
+async fn recordings(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Query(q): Query<RecordingsQuery>,
+) -> Response {
+    let p = match open(&state, &headers, &id).await {
+        Ok(p) => p,
+        Err(r) => return *r,
+    };
+    let (days, limit) = match (
+        number(q.days.as_deref(), "days"),
+        number(q.limit.as_deref(), "limit"),
+    ) {
+        (Ok(d), Ok(l)) => (d, l),
+        (Err(r), _) | (_, Err(r)) => return *r,
+    };
+    let input = replays::ListInput {
+        project: p.id,
+        days,
+        show: q.show,
+        search: q.search,
+        environment: q.env,
+        limit,
+        cursor: q.cursor,
+    };
+    answer(replays::List::run(&state, &Caller::default(), input).await)
+}

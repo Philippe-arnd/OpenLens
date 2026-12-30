@@ -321,6 +321,9 @@ pub(super) enum Command {
     /// One recorded session as a short timeline of moments (#961, JSON):
     /// pages, clicks, dead and rage clicks, fields, idle, errors, the end.
     SessionDigest(crate::session_digest::SessionDigestArgs),
+    /// The recorded sessions of the last days (#1388, JSON), each with its
+    /// person, browser, moments, features used and how they ended.
+    Replays(crate::replays::ReplaysArgs),
     /// Where people struggle across recorded sessions (#961, JSON): dead
     /// and rage clicks, U-turns, corrected fields, idle, errors and failed
     /// requests grouped by page and element, with example sessions.

@@ -49,7 +49,7 @@ pub(crate) fn query(args: &Value, tail: &str, keys: &[&str]) -> String {
 }
 
 /// [`query`], with the numbers `nums` of `args` too.
-fn numbered(args: &Value, tail: &str, keys: &[&str], nums: &[&str]) -> String {
+pub(crate) fn numbered(args: &Value, tail: &str, keys: &[&str], nums: &[&str]) -> String {
     let mut path = query(args, tail, keys);
     add_numbers(&mut path, args, nums);
     path

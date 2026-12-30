@@ -22,6 +22,7 @@ mod mcp_files;
 mod mcp_findings;
 mod mcp_goals;
 mod mcp_learnings;
+mod mcp_lists;
 mod mcp_maintenance;
 mod mcp_map;
 mod mcp_orders;

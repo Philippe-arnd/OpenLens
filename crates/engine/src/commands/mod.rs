@@ -327,6 +327,7 @@ pub const REGISTRY: &[Spec] = &[
     spec::<pages::List>(),
     spec::<pages::GetClickMap>(),
     // One recorded session as moments (#961).
+    spec::<replays::List>(),
     spec::<replays::Digest>(),
     // Frictions across recorded sessions (#961).
     spec::<frictions::List>(),
