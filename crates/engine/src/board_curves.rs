@@ -136,8 +136,8 @@ pub(crate) struct Reads<'a> {
 /// window's last day, and as many days before. None for a window longer
 /// than [`MAX_DAYS`].
 pub(crate) struct Plan {
-    days: Vec<NaiveDate>,
-    both: Span,
+    pub days: Vec<NaiveDate>,
+    pub both: Span,
     current: Span,
     previous: Span,
 }
@@ -181,7 +181,10 @@ impl Plan {
     }
 
     /// Each day's row of `rows` (by its `date` column), in the plan's order.
-    fn by_day<'r>(&self, rows: &'r [Map<String, Value>]) -> Vec<Option<&'r Map<String, Value>>> {
+    pub(crate) fn by_day<'r>(
+        &self,
+        rows: &'r [Map<String, Value>],
+    ) -> Vec<Option<&'r Map<String, Value>>> {
         self.days
             .iter()
             .map(|d| {
