@@ -25,7 +25,7 @@ pub(crate) struct RhythmArgs {
 }
 
 /// `path` with the given values as its query.
-fn with_query(path: String, values: &[(&str, Option<&String>)]) -> String {
+pub(crate) fn with_query(path: String, values: &[(&str, Option<&String>)]) -> String {
     let q: Vec<String> = values
         .iter()
         .filter_map(|(k, v)| v.map(|v| format!("{k}={}", query_value(v))))

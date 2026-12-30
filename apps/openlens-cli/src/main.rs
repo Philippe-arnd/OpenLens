@@ -22,6 +22,7 @@ mod alert_rules;
 mod brief;
 mod client;
 mod commands;
+mod errors;
 mod evidence;
 mod export;
 mod findings;
@@ -36,6 +37,7 @@ mod learnings;
 mod maintenance;
 mod orders;
 mod pages;
+mod people;
 mod recurring;
 mod release;
 mod session_digest;
@@ -92,6 +94,21 @@ fn run(cli: Cli) -> Result<bool, String> {
                 ),
                 None,
             )?;
+            out(&v);
+            Ok(status == 200)
+        }
+        Command::EraseData { id, confirm } => {
+            let c = client()?;
+            let name = match confirm {
+                Some(name) => name.clone(),
+                None => asked_name(id)?,
+            };
+            let path = format!(
+                "/api/projects/{}/data?confirm={}",
+                query_value(id),
+                query_value(name.trim())
+            );
+            let (status, v) = c.call("DELETE", &path, None)?;
             out(&v);
             Ok(status == 200)
         }
@@ -165,6 +182,23 @@ fn run(cli: Cli) -> Result<bool, String> {
             Ok(status == 200)
         }
         Command::Features {
+            action:
+                FeaturesCmd::ChurnWindow {
+                    days,
+                    seen,
+                    project,
+                },
+        } => {
+            let path = format!(
+                "/api/projects/{}/feature-map/churn-window",
+                query_value(project)
+            );
+            let body = json!({ "days": days, "seen": seen });
+            let (status, v) = client()?.call("PUT", &path, Some(Body::Json(body)))?;
+            out(&v);
+            Ok(status == 200)
+        }
+        Command::Features {
             action: FeaturesCmd::Context { key, project },
         } => {
             let (status, v) = client()?.call(
@@ -204,8 +238,10 @@ fn run(cli: Cli) -> Result<bool, String> {
         Command::AgentVisitors(args) => agent_visitors::run(&client()?, args),
         Command::Brief(args) => brief::run(&client()?, args),
         Command::Evidence { action } => evidence::run(&client()?, action),
+        Command::Errors(args) => errors::run(&client()?, args),
         Command::Rhythm(args) => usage::rhythm(&client()?, args),
         Command::UseShape(args) => usage::shape(&client()?, args),
+        Command::People(args) => people::run(&client()?, args),
         Command::Impact(args) => impact::run(&client()?, args),
         Command::Journeys(args) => journeys::run(&client()?, args),
         Command::KpiReport {
@@ -405,6 +441,12 @@ fn run(cli: Cli) -> Result<bool, String> {
             *limit,
         ),
         Command::RecurringRevenue(args) => recurring::run(&client()?, args),
+        Command::Arrivals { project } => {
+            let path = format!("/api/projects/{}/setup/arrivals", query_value(project));
+            let (status, v) = client()?.call("GET", &path, None)?;
+            out(&v);
+            Ok(status == 200)
+        }
         Command::Status { project } => {
             let (status, v) = client()?.call(
                 "GET",
@@ -497,8 +539,12 @@ fn run(cli: Cli) -> Result<bool, String> {
             project,
             from,
             to_success,
+            window,
         } => {
             let mut q = Vec::new();
+            if let Some(w) = window {
+                q.push(format!("window={}", query_value(w)));
+            }
             if let Some(f) = from {
                 q.push(format!("from={}", query_value(f)));
             }
@@ -692,6 +738,22 @@ fn run(cli: Cli) -> Result<bool, String> {
             Ok(true)
         }
     }
+}
+
+/// The project's name, typed by who asks to erase what `id` collected.
+fn asked_name(id: &str) -> Result<String, String> {
+    eprintln!(
+        "This erases everything that `{id}` collected: events, recordings, people. \
+         There is no undo. Type the project's name to go on:"
+    );
+    let mut name = String::new();
+    std::io::stdin()
+        .read_line(&mut name)
+        .map_err(|e| format!("the name could not be read: {e}"))?;
+    if name.trim().is_empty() {
+        return Err("nothing was erased: no name was given".to_owned());
+    }
+    Ok(name)
 }
 
 fn main() -> ExitCode {

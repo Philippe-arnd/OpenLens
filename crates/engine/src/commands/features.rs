@@ -21,6 +21,8 @@
 //! `features.brief` (#1088, D-188) is the change brief: what a coding
 //! agent reads before it touches a feature or a set of files. Written in
 //! [`crate::brief`].
+//!
+//! `features.set_churn_window` (D-420) changes one value of the map.
 
 use serde::{Deserialize, Serialize};
 
@@ -33,6 +35,9 @@ use crate::frictions::Filter;
 use crate::mapdays::MapDays;
 use crate::maphealth::route_for;
 use crate::session_digest::Kind;
+
+mod churn_window;
+pub use churn_window::{ChurnWindow, ChurnWindowInput, SetChurnWindow};
 
 /// The longest key or environment taken, in bytes.
 const MAX_TEXT: usize = 200;
@@ -384,12 +389,17 @@ impl Command for Handbook {
         let history = crate::inforce::History::load(host.meta(), &p.id, &env);
         let users = host.meta().users().unwrap_or_default();
         let findings = crate::analysed::on_features(host.meta(), &p.id, chrono::Utc::now());
+        // Each part that cannot be read says so, and the rest answers.
+        let goals = super::goals::open(host.meta(), &p.id).ok();
+        let waiting = super::actions::waiting_on_features(host.meta(), &p.id, &map).ok();
         Ok(crate::handbook::build(&crate::handbook::Sources {
             project: &p.id,
             environment: &env,
             map: &map,
             version,
             health: health.as_ref(),
+            goals: goals.as_deref(),
+            waiting: waiting.as_ref(),
             tickets: &tickets,
             findings: &findings,
             history: &history,

@@ -63,9 +63,45 @@ async fn an_unknown_name_lists_nothing_and_stays() {
         "the page says what was typed"
     );
     assert!(
-        html.contains("id=\"goto-list\""),
-        "the page keeps the sidebar and its field"
+        html.contains("class=\"search-link\"")
+            && html.contains("name=\"q\" value=\"zzqx-nowhere\""),
+        "the page keeps the sidebar, and a field to try again"
     );
+}
+
+/// #1306: with nothing typed, the page lists the places of the palette, for
+/// a browser without a script: only the projects the reader may open, and
+/// the administration for admins only.
+#[tokio::test]
+async fn the_page_with_no_name_lists_what_the_reader_may_open() {
+    let h = harness();
+    h.state.meta.create_project("Journal", None).unwrap();
+    h.state.meta.create_project("Secret plans", None).unwrap();
+    let main =
+        |html: String| html[html.find("<main").unwrap()..html.find("</main>").unwrap()].to_owned();
+    let owner = login_cookie(&h).await;
+    let r = get(&h, "/p/default/go", Some(&owner), false).await;
+    assert_eq!(r.status(), StatusCode::OK);
+    let html = main(body_text(r).await);
+    for href in [
+        "/p/default/errors",
+        "/p/journal",
+        "/settings/storage",
+        "/users#invite",
+    ] {
+        assert!(html.contains(&format!("href=\"{href}\"")), "{href}: {html}");
+    }
+    let viewer = invite(
+        &h,
+        serde_json::json!({"email": format!("ana{}example.com", '\u{40}'), "role": "viewer", "projects": ["default", "journal"]}),
+    )
+    .await;
+    let r = get(&h, "/p/default/go?q=", Some(&viewer), false).await;
+    let html = body_text(r).await;
+    assert!(html.contains("href=\"/p/journal\""), "{html}");
+    for hidden in ["Secret plans", "/settings/storage", "/users#invite"] {
+        assert!(!html.contains(hidden), "{hidden}: {html}");
+    }
 }
 
 #[tokio::test]

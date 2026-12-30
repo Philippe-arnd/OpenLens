@@ -14,11 +14,12 @@ use serde_json::json;
 
 use super::{Access, Caller, Command, Error, Host};
 use crate::churn::Quiet;
+use crate::first_success::{FirstSuccess, first_success};
 use crate::forms::FormStats;
 use crate::keylist::held;
 use crate::{
-    AcquisitionRow, Audience, BreakdownRow, ChurnReport, EngineError, EventRow, Filters, Flow,
-    FlowQuery, Live, QuietUser, Touch, VitalReport,
+    AcquisitionReport, Audience, BreakdownRow, ChurnReport, EngineError, EventRow, Filters, Flow,
+    FlowQuery, Live, PagePeriod, QuietUser, Touch, VitalReport,
 };
 
 /// The query the SQL page opens with.
@@ -259,7 +260,8 @@ pub struct AcquisitionInput {
     pub project: String,
     /// The board filters.
     pub filters: Filters,
-    /// `channel` (default), `source`, `campaign` or `referrer`.
+    /// `channel` (default), `source`, `campaign`, `referrer` or `page` (the
+    /// first page).
     #[serde(default)]
     pub by: Option<String>,
     /// `first` (default) or `last`.
@@ -270,26 +272,27 @@ pub struct AcquisitionInput {
 /// The acquisition table, with what it is grouped by.
 #[derive(Debug, Clone, Serialize)]
 pub struct Acquisition {
-    /// `channel`, `source`, `campaign` or `referrer`.
+    /// `channel`, `source`, `campaign`, `referrer` or `page`.
     pub by: &'static str,
     /// Grouped by the last touch rather than the first.
     pub last: bool,
-    /// The rows.
-    pub rows: Vec<AcquisitionRow>,
+    /// The rows, and the steps of the whole project.
+    #[serde(flatten)]
+    pub report: AcquisitionReport,
 }
 
-/// What an acquisition table is grouped by: `source`, `campaign` or
-/// `referrer` when asked, `channel` otherwise.
+/// What an acquisition table is grouped by: `source`, `campaign`, `referrer`
+/// or `page` when asked, `channel` otherwise.
 #[must_use]
 pub fn acquisition_by(by: Option<&str>) -> &'static str {
-    ["source", "campaign", "referrer"]
+    ["source", "campaign", "referrer", "page"]
         .into_iter()
         .find(|b| by == Some(*b))
         .unwrap_or("channel")
 }
 
-/// `explore.acquisition`: users per channel, source, campaign or referrer
-/// (#226).
+/// `explore.acquisition`: users per channel, source, campaign, referrer
+/// or first page (#226), and the steps from a visit to a habit (#1354).
 pub struct GetAcquisition;
 
 impl Command for GetAcquisition {
@@ -308,10 +311,11 @@ impl Command for GetAcquisition {
         let last = input.touch.as_deref() == Some("last");
         let touch = if last { Touch::Last } else { Touch::First };
         let map = map(host, &p.id).await;
-        let rows = crate::acquisition(host.query(), &p.id, map.as_ref(), &input.filters, by, touch)
-            .await
-            .map_err(unavailable)?;
-        Ok(Acquisition { by, last, rows })
+        let report =
+            crate::acquisition_report(host.query(), &p.id, map.as_ref(), &input.filters, by, touch)
+                .await
+                .map_err(unavailable)?;
+        Ok(Acquisition { by, last, report })
     }
 }
 
@@ -809,7 +813,29 @@ pub struct FlowsInput {
     /// `success`: only sessions that reached a success event.
     #[serde(default)]
     pub to: Option<String>,
+    /// Leave `first_success` out, for a page that does not show it.
+    #[serde(default)]
+    pub flow_only: bool,
 }
+
+/// How sessions move between features, and how people get to a first success.
+#[derive(Debug, Clone, Serialize)]
+pub struct FlowReport {
+    /// The steps, the links and the starts of the sessions of the period.
+    #[serde(flatten)]
+    pub flow: Flow,
+    /// The days of the flow, 30 at most: it is read from the events.
+    pub period: PagePeriod,
+    /// The people who finished a feature for the first time, over 90 days
+    /// whatever the period, and what they did just before.
+    pub first_success: Option<FirstSuccess>,
+    /// Why there is no `first_success`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub first_success_note: Option<String>,
+}
+
+/// The most days a flow reads: more is cut, and `period` says so.
+const FLOW_DAYS: i64 = 30;
 
 /// The flow query of `from` (blank: none) and `to` (`success` or not).
 #[must_use]
@@ -820,22 +846,51 @@ pub fn flow_query(from: Option<&str>, to: Option<&str>) -> FlowQuery {
     }
 }
 
-/// `explore.flows`: how sessions move between features (#224).
+/// `explore.flows`: how sessions move between features (#224), and the way
+/// to a first success (#1440).
 pub struct Flows;
 
 impl Command for Flows {
     const NAME: &'static str = "explore.flows";
     const ACCESS: Access = Access::Read;
     type Input = FlowsInput;
-    type Output = Flow;
+    type Output = FlowReport;
 
-    async fn run<H: Host>(host: &H, _: &Caller, input: FlowsInput) -> Result<Flow, Error> {
+    async fn run<H: Host>(host: &H, _: &Caller, input: FlowsInput) -> Result<FlowReport, Error> {
         let p = project(host, &input.project).await?;
         let fq = flow_query(input.from.as_deref(), input.to.as_deref());
-        let map = map(host, &p.id).await;
-        crate::flows(host.query(), &p.id, map.as_ref(), &input.filters, &fq)
-            .await
-            .map_err(unavailable)
+        let map = host.feature_map(&p.id).await;
+        let (q, f) = (host.query(), &input.filters);
+        let period = f.period(q, &p.id, FLOW_DAYS).await.map_err(unavailable)?;
+        let period = period.at_most(FLOW_DAYS);
+        // The days of the period: those of UTC with anonymous users.
+        let daily = q.daily(&p.id).await.map_err(|e| unavailable(e.into()))?;
+        let on_days = f.on_days_of(daily);
+        let first = async {
+            let (map, version) = map.as_ref().filter(|_| !input.flow_only)?;
+            Some(first_success(q, &p.id, (map, *version), f).await)
+        };
+        let (flow, first) = futures::join!(
+            crate::flows(
+                q,
+                &p.id,
+                map.as_ref().map(|(m, _)| m),
+                (&on_days, &period),
+                &fq
+            ),
+            first,
+        );
+        let (first_success, why) = match first {
+            Some(Ok(Some(first))) => (Some(first), None),
+            Some(Err(_)) => (None, Some("The way to a first success could not be read.")),
+            Some(Ok(None)) | None => (None, Some("The feature map declares no success event.")),
+        };
+        Ok(FlowReport {
+            flow: flow.map_err(unavailable)?,
+            period,
+            first_success,
+            first_success_note: why.filter(|_| !input.flow_only).map(str::to_owned),
+        })
     }
 }
 
@@ -877,6 +932,7 @@ mod tests {
         assert_eq!(acquisition_by(None), "channel");
         assert_eq!(acquisition_by(Some("source")), "source");
         assert_eq!(acquisition_by(Some("referrer")), "referrer");
+        assert_eq!(acquisition_by(Some("page")), "page");
         assert_eq!(acquisition_by(Some("nope")), "channel");
     }
 

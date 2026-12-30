@@ -57,6 +57,7 @@ mod digest_story;
 pub mod draw;
 pub mod feature_line;
 mod feedback_page;
+mod filter_bar;
 mod filters_script;
 mod flags_page;
 mod flow;
@@ -81,6 +82,7 @@ pub mod measure;
 mod replay_story;
 pub use replay_story::ReplayView;
 mod my_tokens;
+mod nav_drawer;
 mod next_actions;
 mod orders;
 mod product_memory;
@@ -101,6 +103,8 @@ pub use player_assets::{
     PLAYER_CSS, PLAYER_JS, player_css_file, player_css_href, player_js_file, player_js_src,
 };
 pub use toast_script::{TOAST_JS, toast_file, toast_src, toast_tag};
+mod page_head;
+pub use page_head::{PageHead, days_read, list_sentence, page_head, shown_of};
 mod pages_page;
 mod people;
 mod portfolio;
@@ -176,7 +180,7 @@ pub use forms_page::*;
 pub use get_started::*;
 pub(crate) use glossary::{th_def, th_num, vital_info};
 pub use goals::*;
-pub use goto::{GotoPlace, goto_results, goto_sections};
+pub use goto::{GotoPlace, goto_all, goto_results, goto_sections, set_latest_release_source};
 pub use heatmap::*;
 pub use icons::icon;
 pub use live::live;
@@ -198,8 +202,9 @@ pub use rules_page::{RuleForm, RulesPage, rule_form, rules_page};
 pub use s3_holdings::S3Holdings;
 pub(crate) use shell::{Crumbs, NAV, layout, layout_in, layout_with, population_note};
 pub use shell::{
-    FILTERS_END, FILTERS_START, NavProject, set_admin_source, set_icon_source, set_name_source,
-    set_nav_project_source, set_population_source, set_portfolio_source, set_signed_source,
+    FILTERS_END, FILTERS_START, MenuProject, NavProject, set_admin_source, set_icon_source,
+    set_name_source, set_nav_project_source, set_population_source, set_portfolio_source,
+    set_projects_source, set_signed_source, set_waiting_source,
 };
 pub use slo::{AvailabilityView, availability_card};
 pub use status_page::{
@@ -264,18 +269,40 @@ pub struct Update {
     pub security: bool,
 }
 
-static UPDATE: std::sync::RwLock<Option<Update>> = std::sync::RwLock::new(None);
+/// Where the daily check for a newer release stands (#1415).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct UpdateCheck {
+    /// The checks are turned off (`OPENLENS_UPDATE_CHECK=off`).
+    pub off: bool,
+    /// The newer release, when one is known.
+    pub newer: Option<Update>,
+    /// When GitHub last answered, since the server started (Unix seconds).
+    pub checked_at: Option<i64>,
+    /// The last try got no answer.
+    pub failed: bool,
+}
 
-/// Record the newest release when it is newer than this one (the server
-/// checks once a day), so every page's footer can say so.
-pub fn set_update_available(update: Option<Update>) {
+static UPDATE: std::sync::RwLock<UpdateCheck> = std::sync::RwLock::new(UpdateCheck {
+    off: false,
+    newer: None,
+    checked_at: None,
+    failed: false,
+});
+
+/// Record where the check for a newer release stands (the server runs it
+/// once a day), for the footer of every page and the About page.
+pub fn set_update_check(check: UpdateCheck) {
     if let Ok(mut u) = UPDATE.write() {
-        *u = update;
+        *u = check;
     }
 }
 
+fn update_check() -> UpdateCheck {
+    UPDATE.read().map(|u| u.clone()).unwrap_or_default()
+}
+
 fn update_available() -> Option<Update> {
-    UPDATE.read().ok().and_then(|u| u.clone())
+    update_check().newer
 }
 
 /// The footer's update notice: louder for a security release.

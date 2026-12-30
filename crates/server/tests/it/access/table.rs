@@ -30,6 +30,7 @@ pub(super) const ROUTES: &[(&str, &str, Access)] = &[
     ("GET", "/api/projects", Api),
     ("GET", "/api/openapi.json", Public),
     ("DELETE", "/api/projects/{project}", Api),
+    ("DELETE", "/api/projects/{project}/data", Api),
     ("DELETE", "/api/projects/{project}/people/{who}/forget", Api),
     ("DELETE", "/api/users/{id}", Api),
     (
@@ -49,9 +50,15 @@ pub(super) const ROUTES: &[(&str, &str, Access)] = &[
     ("GET", "/api/projects/{project}/breakdown", Api),
     ("GET", "/api/projects/{project}/insights", Api),
     ("GET", "/api/projects/{project}/kpi-report", Api),
+    ("GET", "/api/projects/{project}/people", Api),
     ("GET", "/api/projects/{project}/people/{distinct_id}", Api),
     ("GET", "/api/projects/{project}/feature-map", Api),
     ("PUT", "/api/projects/{project}/feature-map", Api),
+    (
+        "PUT",
+        "/api/projects/{project}/feature-map/churn-window",
+        Api,
+    ),
     ("GET", "/api/projects/{project}/feature-map/health", Api),
     ("GET", "/api/projects/{project}/feature-map/relations", Api),
     ("GET", "/api/projects/{project}/feature-map/overview", Api),
@@ -276,6 +283,7 @@ pub(super) const ROUTES: &[(&str, &str, Access)] = &[
     // What the agent did, and its status lines (#805).
     ("GET", "/api/projects/{project}/setup/activity", Api),
     ("POST", "/api/projects/{project}/setup/note", Api),
+    ("GET", "/api/projects/{project}/setup/arrivals", Api),
     // MCP over HTTP (#780): API tokens only.
     ("POST", "/mcp", Api),
     ("GET", "/mcp", Api),

@@ -305,7 +305,7 @@ async fn page_at(
             Err(e) => return unread(&e),
         }
     } else {
-        (Vec::new(), None)
+        (None, None)
     };
     let (shares, releases) = if sharing {
         match state.meta.share_links(&p.id) {
@@ -440,7 +440,7 @@ async fn page_at(
                 app_url: app_url.as_deref(),
                 detected_url: detected.as_deref(),
                 host: &host,
-                checks: &checks,
+                checks: checks.as_deref(),
                 map_version,
                 admin: viewer.admin,
                 wire: viewer.can_wire(),

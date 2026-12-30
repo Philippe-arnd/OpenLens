@@ -340,8 +340,8 @@ fn active(digests: &[&openlens_engine::Digest]) -> String {
     let users = openlens_engine::population::whole(digests.iter().map(each).sum());
     let daily = digests.iter().filter(|d| d.population.is_some()).count();
     match daily {
-        0 => format!(" ({users} active users)"),
-        n if n == digests.len() => format!(" ({users} active users a day)"),
+        0 => format!(" ({users} active people)"),
+        n if n == digests.len() => format!(" ({users} active people a day)"),
         _ => String::new(),
     }
 }
@@ -497,6 +497,51 @@ pub(crate) fn login_mail() -> Option<(String, String)> {
     Some((url, from))
 }
 
+/// Why an email was not sent.
+#[derive(Debug)]
+pub(crate) struct MailError {
+    /// Why, in words that hold no address: what can be stored and shown.
+    pub(crate) reason: String,
+    /// What the mail server answered.
+    pub(crate) status: Option<u16>,
+    /// The whole error, for the server's own output. It can name an address.
+    full: String,
+}
+
+impl MailError {
+    fn new(reason: &str, full: impl std::fmt::Display) -> Self {
+        Self {
+            reason: reason.to_owned(),
+            status: None,
+            full: full.to_string(),
+        }
+    }
+
+    fn sending(e: &lettre::transport::smtp::Error) -> Self {
+        let status = e.status().and_then(|c| c.to_string().parse().ok());
+        let reason = if let Some(code) = status {
+            format!("The mail server refused it ({code}).")
+        } else if e.is_timeout() {
+            "The mail server did not answer in time.".to_owned()
+        } else if e.is_tls() {
+            "The secure connection to the mail server failed.".to_owned()
+        } else {
+            "The mail server could not be reached, or its answer was not understood.".to_owned()
+        };
+        Self {
+            reason,
+            status,
+            full: e.to_string(),
+        }
+    }
+}
+
+impl std::fmt::Display for MailError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.full)
+    }
+}
+
 /// Send a plain-text email.
 pub(crate) async fn send_mail(
     url: &str,
@@ -504,29 +549,42 @@ pub(crate) async fn send_mail(
     to: &[String],
     subject: &str,
     body: &str,
-) -> Result<(), String> {
-    use lettre::message::header::ContentType;
+) -> Result<(), MailError> {
+    use lettre::message::{Mailbox, header::ContentType};
     use lettre::{Message, SmtpTransport, Transport};
+    let from = from
+        .parse::<Mailbox>()
+        .map_err(|e| MailError::new("The sender's address is not valid.", format!("from: {e}")))?;
     let mut b = Message::builder()
-        .from(from.parse().map_err(|e| format!("from: {e}"))?)
+        .from(from)
         .subject(subject)
         .header(ContentType::TEXT_PLAIN);
     for t in to {
-        b = b.to(t.parse().map_err(|e| format!("to: {e}"))?);
+        b = b.to(t.parse::<Mailbox>().map_err(|e| {
+            MailError::new(
+                "The address of a recipient is not valid.",
+                format!("to: {e}"),
+            )
+        })?);
     }
-    let msg = b.body(body.to_owned()).map_err(|e| e.to_string())?;
+    let msg = b
+        .body(body.to_owned())
+        .map_err(|e| MailError::new("The email could not be written.", e))?;
     let url = url.to_owned();
     tokio::task::spawn_blocking(move || {
         // A server that accepts and never answers gives up after 30 s,
         // instead of holding a blocking thread for lettre's default (#311).
         let transport = SmtpTransport::from_url(&url)
-            .map_err(|e| e.to_string())?
+            .map_err(|e| MailError::new("The address of the mail server is not valid.", e))?
             .timeout(Some(std::time::Duration::from_secs(30)))
             .build();
-        transport.send(&msg).map(|_| ()).map_err(|e| e.to_string())
+        transport
+            .send(&msg)
+            .map(|_| ())
+            .map_err(|e| MailError::sending(&e))
     })
     .await
-    .map_err(|e| e.to_string())?
+    .map_err(|e| MailError::new("The server stopped while it sent the email.", e))?
 }
 
 #[cfg(test)]
@@ -569,7 +627,7 @@ mod tests {
         let (subject, _) = letter(&[row(), row(), row()], "https://x").unwrap();
         assert_eq!(
             subject,
-            "Your week across 3 projects (2 active users a day)"
+            "Your week across 3 projects (2 active people a day)"
         );
     }
 
@@ -588,14 +646,14 @@ mod tests {
             (project("Shop"), Some((d, String::new())))
         };
         let subject = |rows: &[Row]| letter(rows, "https://x").unwrap().0;
-        assert_eq!(subject(&[shop(false)]), "Shop: your week (7 active users)");
+        assert_eq!(subject(&[shop(false)]), "Shop: your week (7 active people)");
         assert_eq!(
             subject(&[shop(true)]),
-            "Shop: your week (7 active users a day)"
+            "Shop: your week (7 active people a day)"
         );
         assert_eq!(
             subject(&[shop(true), shop(true)]),
-            "Your week across 2 projects (14 active users a day)"
+            "Your week across 2 projects (14 active people a day)"
         );
         assert_eq!(
             subject(&[shop(true), shop(false)]),

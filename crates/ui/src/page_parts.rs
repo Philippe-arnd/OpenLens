@@ -4,6 +4,7 @@
 
 use crate::components::{ActionDialog, dialog_box};
 use crate::icon;
+use crate::page_head::{PageHead, page_head};
 use maud::{Markup, html};
 
 /// A form behind a summary card's *Edit* (v3 B6, #1028): the dialog,
@@ -48,14 +49,14 @@ pub(crate) fn summary_card(
 
 /// A page's header (v3 B6, #1028): its title, one muted sentence, and on
 /// the right what stays visible of its actions (one primary at most; a
-/// [`more_menu`] for the rest).
+/// [`more_menu`] for the rest). With a long explanation, [`page_head`].
 pub(crate) fn page_header(title: &str, line: Markup, actions: Markup) -> Markup {
-    html! {
-        div.heading {
-            div { h1 { (title) } @if !line.0.is_empty() { p.muted { (line) } } }
-            @if !actions.0.is_empty() { div.actions { (actions) } }
-        }
-    }
+    page_head(&PageHead {
+        title,
+        about: None,
+        line,
+        actions,
+    })
 }
 
 /// The ⋯ menu of a page header (v3 B6, #1028): a quiet icon button and

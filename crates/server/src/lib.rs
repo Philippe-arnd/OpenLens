@@ -77,6 +77,7 @@ mod openapi;
 mod orders;
 mod otlp;
 mod password;
+mod people_api;
 mod population;
 mod portfolio;
 mod privacy;
@@ -186,8 +187,9 @@ pub use capture::disk_space;
 pub use flush::flush_now;
 pub(crate) use flush::{flush, flush_for};
 pub use for_tests::{
-    alert_tick, cohorts_now, digest_for_tests, feedback_themes_now, flags_for_tests,
-    freeze_client_rate_limits, network_for_tests, probe_for_tests, stop_judged_alerts,
+    alert_email_for_tests, alert_tick, cohorts_now, digest_for_tests, feedback_themes_now,
+    flags_for_tests, freeze_client_rate_limits, network_for_tests, probe_for_tests,
+    stop_judged_alerts,
 };
 pub use jobs::background;
 pub(crate) use maps::{
@@ -209,6 +211,9 @@ pub fn router(state: AppState) -> Router {
     openlens_ui::set_nav_project_source(web::current_nav_project);
     openlens_ui::set_admin_source(web::current_admin);
     openlens_ui::set_portfolio_source(web::current_portfolio);
+    openlens_ui::set_projects_source(web::current_projects);
+    openlens_ui::set_waiting_source(web::current_waiting);
+    openlens_ui::set_latest_release_source(web::current_latest_release);
     openlens_ui::set_signed_source(web::current_signed);
     openlens_ui::set_name_source(web::current_name);
     openlens_ui::set_icon_source(icon::current_has_icon);
@@ -273,6 +278,7 @@ pub fn router(state: AppState) -> Router {
         .merge(feedback::routes())
         .merge(findings::routes())
         .merge(accounts::routes())
+        .merge(people_api::routes())
         .merge(subscriptions::routes())
         // What the framework refuses under /api answers JSON too (#1188),
         // before it is compressed.

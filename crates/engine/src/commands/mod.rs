@@ -33,6 +33,7 @@ pub mod delivery;
 pub mod dependencies;
 pub mod deploys;
 pub mod documents;
+pub mod errors;
 pub mod evidence;
 pub mod explore;
 pub mod features;
@@ -54,7 +55,9 @@ pub mod maintenance;
 pub mod mood;
 pub mod orders;
 pub mod pages;
+pub mod people;
 pub mod portfolio;
+pub mod projects;
 pub mod release_notes;
 pub mod releases;
 pub mod replays;
@@ -281,8 +284,12 @@ pub const REGISTRY: &[Spec] = &[
     spec::<storage::Get>(),
     spec::<storage::DeleteLeftovers>(),
     spec::<storage::BringBack>(),
+    // What a project collected, erased (#1412).
+    spec::<projects::EraseData>(),
     // The portfolio across projects (#717).
     spec::<portfolio::Get>(),
+    // The errors of a period.
+    spec::<errors::List>(),
     // What users say (#718).
     spec::<feedback::List>(),
     spec::<feedback::Record>(),
@@ -300,6 +307,7 @@ pub const REGISTRY: &[Spec] = &[
     // What the agent did on a project, and its status lines (#805).
     spec::<setup::GetActivity>(),
     spec::<setup::Note>(),
+    spec::<setup::GetArrivals>(),
     // API tokens belong to a team member (#807, D-127).
     spec::<tokens::List>(),
     spec::<tokens::Create>(),
@@ -332,6 +340,8 @@ pub const REGISTRY: &[Spec] = &[
     spec::<features::Subtraction>(),
     // The change brief (#1088).
     spec::<features::Brief>(),
+    // One value of the map (D-420).
+    spec::<features::SetChurnWindow>(),
     // What the data allow to say (#1095).
     spec::<evidence::Compare>(),
     spec::<evidence::Chart>(),
@@ -340,6 +350,8 @@ pub const REGISTRY: &[Spec] = &[
     spec::<usage::Rhythm>(),
     // The shape of use (#1105).
     spec::<usage::Shape>(),
+    // The people of a period.
+    spec::<people::List>(),
     // The journeys people really take, as a test spec (#1093).
     spec::<journeys::Export>(),
 ];
@@ -445,6 +457,19 @@ pub trait Host: Sync {
     /// What happened in the project over the last `days` (releases first
     /// seen, changes, alerts, notes).
     fn changes(&self, project: &str, releases: &[(String, String)], days: i64) -> Vec<Change>;
+    /// The decisions that wait for a person in this project were just
+    /// counted, by a caller that listed them: a host may keep the count for
+    /// its menu (#1305). Nothing by default.
+    fn decisions_counted(&self, project: &str, waiting: usize) {
+        let _ = (project, waiting);
+    }
+    /// Compare the newest releases of the environment that are not compared
+    /// yet, without waiting for them: the next `releases.list` has their
+    /// better and worse counts (#1367). A host that does no work behind its
+    /// pages leaves them out.
+    fn compare_releases(&self, project: &str, environment: &str) {
+        let _ = (project, environment);
+    }
     /// The alert level of one of the project's environments (`notify` or
     /// `log`, #410), from the rules the host keeps.
     fn alert_level(&self, project: &str, env: &str) -> String;
@@ -551,6 +576,14 @@ pub trait Host: Sync {
         &self,
     ) -> impl Future<Output = Result<storage::ColdDays, Error>> + Send {
         async { Err(Error::Invalid(NO_S3.to_owned())) }
+    }
+    /// Erase what a project collected and keep the project (#1412).
+    fn erase_collected(
+        &self,
+        project: &str,
+    ) -> impl Future<Output = Result<projects::Erased, Error>> + Send {
+        let _ = project;
+        async { Err(Error::Invalid("this host stores no events".to_owned())) }
     }
     /// Who receives the weekly digest by email (#1113): the handbook says
     /// which owners do. Nobody by default.

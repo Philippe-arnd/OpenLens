@@ -192,7 +192,7 @@ pub struct ReleaseRow {
     pub value: TaskValue,
 }
 
-/// What the Focus board shows on its page. The rest of the board is
+/// What Home shows on its page. The rest of the board is
 /// computed on demand ([`FullBoard`], #1198): it has no field here, so a
 /// caller that needs it cannot take "not read" for "nothing there".
 #[derive(Debug, Clone, Default, Serialize)]

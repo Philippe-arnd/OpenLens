@@ -144,7 +144,7 @@ async fn ask_answers_with_evidence_and_only_proposes_changes() {
         page.contains("Writing held steady")
             && page.contains("Proposed change")
             && page.contains("What about errors?")
-            && page.contains("Focus board")
+            && page.contains("<a href=\"/p/default\">Home</a>")
             && !page.contains("sk-test-secret")
             && !page.contains(" style="),
         "{page}"

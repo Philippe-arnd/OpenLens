@@ -491,6 +491,18 @@ async fn the_feature_flow_page_and_api() {
     let api = body_text(get(&h, "/api/projects/default/flows", None, true).await).await;
     let v: serde_json::Value = serde_json::from_str(&api).unwrap();
     assert!(v["sessions"].as_i64().unwrap() <= 1, "{api}");
+    // Nothing is a success in this map: the flow is there, and says it.
+    assert!(v["first_success"].is_null() && v["first_success_note"].is_string());
+
+    // `from` and `to` are also the days of the period: the feature then has
+    // another name (#1440).
+    let today = chrono::Utc::now().date_naive();
+    let first = today - chrono::Duration::days(1);
+    let days = format!("/api/projects/default/flows?from={first}&to={today}&after=cart");
+    let v = body_text(get(&h, &days, None, true).await).await;
+    let v: serde_json::Value = serde_json::from_str(&v).unwrap();
+    assert_eq!(v["period"]["from"], first.to_string(), "{v}");
+    assert_eq!(v["steps"][0][0][0], "cart", "{v}");
 }
 
 #[tokio::test]
@@ -779,7 +791,7 @@ async fn the_churn_page_and_api() {
     openlens_server::flush_now(&h.state).unwrap();
     let owner = login_cookie(&h).await;
     let page = body_text(get(&h, "/p/default/churn", Some(&owner), false).await).await;
-    assert!(page.contains("Churn rate") && !page.contains(" style="));
+    assert!(page.contains("Definition: Churn\"") && !page.contains(" style="));
     // How long they stay is on People › Retention (#619), with the cohorts.
     let page = body_text(get(&h, "/p/default/retention", Some(&owner), false).await).await;
     assert!(

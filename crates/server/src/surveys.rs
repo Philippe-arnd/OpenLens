@@ -91,9 +91,13 @@ async fn project(state: &AppState, id: &str) -> Option<openlens_meta::Project> {
 
 /// The answers of every survey, or why they cannot be read, in words for
 /// anyone who may open the page: the error itself is for the server's log.
+/// What somebody wrote comes with them when `texts`, as in the feedback
+/// (D-116); else only how many wrote.
 pub(crate) async fn results(
     state: &AppState,
     project: &str,
+    surveys: &[Survey],
+    texts: bool,
 ) -> Result<Vec<openlens_engine::SurveyResults>, String> {
     let map = crate::load_map(state, project).await;
     let src = openlens_engine::source(map.as_ref().map(|(m, _)| m));
@@ -104,10 +108,40 @@ pub(crate) async fn results(
         &openlens_engine::Filters::default(),
     )
     .await
+    .map(|mut all| {
+        for r in all.iter_mut().filter(|_| !texts) {
+            let asked = surveys.iter().find(|s| s.key == r.key);
+            without_texts(r, asked);
+        }
+        all
+    })
     .map_err(|err| {
         tracing::warn!(project, %err, "the answers of the surveys could not be read");
         openlens_engine::UnreadReason::of(&err).words().to_owned()
     })
+}
+
+/// What stands for the answers in words that the reader is not given.
+const IN_WORDS: &str = "In words (only admins read them)";
+
+/// Keep of `r` the answers that the question `asked` offers, and the count
+/// of the others.
+fn without_texts(r: &mut openlens_engine::SurveyResults, asked: Option<&Survey>) {
+    let offered = |a: &str| {
+        asked.is_some_and(|s| match s.kind.as_str() {
+            "rating" => matches!(a, "1" | "2" | "3" | "4" | "5"),
+            "yes_no" => matches!(a, "yes" | "no"),
+            "choice" => s.choices.iter().any(|c| c == a),
+            _ => false,
+        })
+    };
+    let before: i64 = r.answers.iter().map(|a| a.1).sum();
+    r.answers.retain(|(a, _)| offered(a));
+    let written = before - r.answers.iter().map(|a| a.1).sum::<i64>();
+    if written > 0 {
+        r.answers.push((IN_WORDS.to_owned(), written));
+    }
+    r.latest_text.retain(|a| offered(a));
 }
 
 async fn admin_list(
@@ -124,7 +158,7 @@ async fn admin_list(
     };
     // The surveys are known without their answers: `results` is then left
     // out, never an empty list.
-    let body = match results(&state, &id).await {
+    let body = match results(&state, &id, &surveys, true).await {
         Ok(r) => json!({ "surveys": surveys, "results": r }),
         Err(e) => json!({ "surveys": surveys, "results_unread": e }),
     };
@@ -198,11 +232,11 @@ async fn page(
         Ok(s) => s,
         Err(e) => return unread(&e),
     };
-    let res = results(&state, &p.id).await;
-    let res = res.as_deref().map_err(String::as_str);
-    let sizes = crate::cohorts::sizes(&state, &p.id, &surveys).await;
     let viewer = auth::viewer(&state, &headers);
     let admin = viewer.as_ref().is_some_and(|v| v.admin);
+    let res = results(&state, &p.id, &surveys, admin).await;
+    let res = res.as_deref().map_err(String::as_str);
+    let sizes = crate::cohorts::sizes(&state, &p.id, &surveys).await;
     let may_change = viewer.is_some_and(|v| v.can_wire());
     let info = openlens_ui::ProjectInfo {
         id: &p.id,

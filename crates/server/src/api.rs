@@ -18,6 +18,8 @@ mod evidence;
 mod feature_map;
 mod feature_trend;
 pub(crate) mod limits;
+mod mood;
+mod pages;
 mod projects;
 mod reads;
 pub(crate) mod signals;
@@ -38,6 +40,10 @@ pub(crate) fn routes() -> Router<AppState> {
         .route(
             "/api/projects/{project}",
             axum::routing::delete(delete_project).patch(update_project),
+        )
+        .route(
+            "/api/projects/{project}/data",
+            axum::routing::delete(erase_data),
         )
         .route("/api/projects/{project}/sql", post(sql))
         .route(
@@ -64,6 +70,10 @@ pub(crate) fn routes() -> Router<AppState> {
         .route(
             "/api/projects/{project}/feature-map",
             get(get_map).put(put_map),
+        )
+        .route(
+            "/api/projects/{project}/feature-map/churn-window",
+            axum::routing::put(put_churn_window),
         )
         .route(
             "/api/projects/{project}/feature-map/health",
@@ -164,6 +174,8 @@ pub(crate) fn routes() -> Router<AppState> {
         .merge(uptime::routes())
         .merge(evidence::routes())
         .merge(feature_trend::routes())
+        .merge(pages::routes())
+        .merge(mood::routes())
 }
 
 /// Largest import chunk, in bytes (the CLI sends ~5,000 lines per chunk).
@@ -242,12 +254,14 @@ impl FilterQuery {
 }
 
 /// The filters and the period of the error groups, as the board's (D-373),
-/// and their origin (#624): `browser`, `server`, or every group.
+/// their origin (#624): `browser`, `server`, or every group, and their order,
+/// which the API alone reads.
 #[derive(Deserialize, Default)]
 pub(crate) struct ErrorsQuery {
     #[serde(flatten)]
     pub(crate) board: crate::board_query::BoardQuery,
     pub(crate) origin: Option<String>,
+    pub(crate) sort: Option<String>,
 }
 
 impl ErrorsQuery {

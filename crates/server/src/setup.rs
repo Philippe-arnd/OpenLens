@@ -1,6 +1,6 @@
 //! *Get started* (#777): the engine's `setup.status` as the card on `/`
 //! (before the first project) and `/setup`, the compact line atop the
-//! projects and the Focus board, and `/setup/agent`, which makes the
+//! projects and Home, and `/setup/agent`, which makes the
 //! coding agent's `write` token (#776) and shows the one block to paste
 //! into the agent (#799). Admins of every project only: the steps are the
 //! instance's. For agents, the REST routes of `setup.activity` and
@@ -37,6 +37,7 @@ pub(crate) fn routes() -> Router<AppState> {
         .route("/api/setup", get(api))
         .route("/api/projects/{project}/setup/activity", get(api_activity))
         .route("/api/projects/{project}/setup/note", post(api_note))
+        .route("/api/projects/{project}/setup/arrivals", get(api_arrivals))
 }
 
 /// Only an admin of every project sees *Get started*.
@@ -125,6 +126,28 @@ async fn api_activity(
     let caller = crate::commands::caller(&state, &headers);
     let input = ActivityInput { project: p.id };
     match GetActivity::run(&state, &caller, input).await {
+        Ok(a) => axum::Json(a).into_response(),
+        Err(e) => failed(e),
+    }
+}
+
+/// `GET /api/projects/{id}/setup/arrivals` (#1334): `setup.arrivals`, what
+/// arrived in the last 24 hours.
+async fn api_arrivals(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Response {
+    if let Some(r) = crate::api::guard(&state, &headers) {
+        return r;
+    }
+    let p = match crate::api::known_project(&state, &id).await {
+        Ok(p) => p,
+        Err(r) => return *r,
+    };
+    let caller = crate::commands::caller(&state, &headers);
+    let input = openlens_engine::commands::alerts::ProjectInput { project: p.id };
+    match openlens_engine::commands::setup::GetArrivals::run(&state, &caller, input).await {
         Ok(a) => axum::Json(a).into_response(),
         Err(e) => failed(e),
     }

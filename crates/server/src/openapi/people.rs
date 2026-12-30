@@ -4,6 +4,12 @@
 pub(super) const ROUTES: &[super::Route] = &[
     (
         "GET",
+        "/api/projects/{project}/people",
+        "read",
+        "The people of a period, 50 per page, the last ones active first, then by id. `period` is `week` (7 days), `month` (28, default) or `quarter` (84): whole UTC days ending yesterday. `state` keeps `all` (default: those active in the period), `new`, `back` (active again after a period or more without use) or `left` (active in the period before, not in this one). `q` keeps the people whose id starts with it, or whose account's name does, in any case (200 bytes at most); `search_cut` is true when these accounts have more than 1,000 people, and only the last ones seen were looked for. Each person has `id`, `role`, `account`, `days` (the days they were active in the period), `last_day` (today included) and `state`. An account with fewer than 3 known users is never named nor found (`small_account`). `totals` counts everyone in each state, whatever the search, as `use-shape` does. `page` goes from 1 to 200, `more` says that there is another one. `uncounted_days`: closed days in no number. `env`, `role`, `release` and `internal` filter.",
+    ),
+    (
+        "GET",
         "/api/projects/{project}/people/{distinct_id}",
         "read",
         "One person's profile and recent events.",
@@ -36,7 +42,7 @@ pub(super) const ROUTES: &[super::Route] = &[
         "GET",
         "/api/projects/{project}/recurring-revenue",
         "read",
-        "Recurring revenue (#1102) of one environment (`env`, production by default), from the recorded subscriptions: per currency (one when the map's `revenue:` rates convert them), the last 12 calendar months (UTC) with `start`, `new`, `resurrected`, `expansion`, `contraction`, `churned` and `end`, `quick_ratio`, `net_retention` and `gross_retention`; `by_account` for accounts of 3 known users or more (`limit` 1 to 500, default 50) with what each pays now, 30 days ago and at each month's end, the others together in `small`; and `behaviour`: the features used by the accounts that pay more than 90 days ago against those that pay less, in counts. Empty, with a note, without a subscription.",
+        "Recurring revenue (#1102) of one environment (`env`, production by default), from the recorded subscriptions: per currency (one when the map's `revenue:` rates convert them), the last 12 calendar months (UTC) with `start`, `new`, `resurrected`, `expansion`, `contraction`, `churned` and `end`, `quick_ratio`, `net_retention` and `gross_retention`; `by_account` for accounts of 3 known users or more (`limit` 1 to 500, default 50) with what each pays now, 30 days ago and at each month's end, the others together in `small`; and `behaviour`: the features used by the accounts that pay more than 90 days ago against those that pay less, in counts (`behaviour_unread` when the events could not be read). `moved`: the accounts of 3 known users or more whose amount changed in 30 days, the largest change first (`limit` too, `moved_more` beyond it), each with its `kind` (`new`, `back`, `more`, `less`, `left`), the date, the plan and the seats now and 30 days ago, its known `users` and those `active` in 30 days (null when not known); the others together in `moved_small`. `first_payment`: when the project's first payment was seen in production. Empty, with a note, without a subscription.",
     ),
     (
         "GET",
@@ -54,7 +60,7 @@ pub(super) const ROUTES: &[super::Route] = &[
         "GET",
         "/api/projects/{project}/acquisition",
         "read",
-        "Users, never-linked visitors, signups and signup rate per channel, source, campaign or referrer (`by`), first or last touch (`touch`). In an app with people measured anonymously, `visitors` is those of an average day, and somebody signed in anonymously is in no column.",
+        "Users, never-linked visitors, signups and signup rate per channel, source, campaign, referrer or page they landed on (`by`: `channel`, `source`, `campaign`, `referrer`, `page`), first or last touch (`touch`). `steps`: visitors, accounts created in the 90 days, and of these accounts those with a first success and those who came back on another day, for the whole project, with `accounts_without_landing` in no row. By channel, `names` are the 3 campaigns or sites that brought the most people, from 3 people on, and `others` counts the rest. By page, 200 pages at most (`more_pages`). In an app with people measured anonymously, `visitors` is those of an average day, and somebody signed in anonymously is in no column.",
     ),
     (
         "GET",
@@ -84,6 +90,6 @@ pub(super) const ROUTES: &[super::Route] = &[
         "GET",
         "/api/projects/{project}/use-shape",
         "read",
-        "The shape of use (#1105). `active_days`: how many people were active on 1, 2 … N days of the last period, and the same per role (`roles`) and feature (`features`), 12 of each at most, those with 3 people or more. `growth`: per period, oldest first, the people who are `new`, `back`, `stayed` or `left`; `change` is always `new` + `back` − `left`, and `quick_ratio` is (`new` + `back`) ÷ `left`. `accounts`: the same for the accounts, when the app sends `account`. A period is 7, 28 or 84 whole UTC days ending yesterday: the one that fits the app's rhythm (`period_from`: `rhythm`, or `default` when it is not known), or `period` = `week`, `month` or `quarter`. `feature` or `account` keeps one (422 for an account with fewer than 3 people). `unavailable_days`: closed days not counted per feature; `uncounted_days`: closed days in no number of everyone. Counts only. `env`, `role`, `release` and `internal` filter.",
+        "The shape of use (#1105). `active_days`: how many people were active on 1, 2 … N days of the last period, and the same per role (`roles`) and feature (`features`), 12 of each at most, those with 3 people or more. `growth`: per period (12 weeks, 5 times 28 days or 2 times 84), oldest first, the people who are `new`, `back`, `stayed` or `left`; `change` is always `new` + `back` − `left`, and `quick_ratio` is (`new` + `back`) ÷ `left`. `accounts`: the same for the accounts, when the app sends `account`. A period is 7, 28 or 84 whole UTC days ending yesterday: the one that fits the app's rhythm (`period_from`: `rhythm`, or `default` when it is not known), or `period` = `week`, `month` or `quarter`. `feature` or `account` keeps one (422 for an account with fewer than 3 people). `unavailable_days`: closed days not counted per feature; `uncounted_days`: closed days in no number of everyone. Counts only. `env`, `role`, `release` and `internal` filter.",
     ),
 ];

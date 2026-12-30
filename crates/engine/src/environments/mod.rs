@@ -61,8 +61,9 @@ pub const MAX_HOST: usize = 253;
 pub const MAX_ENV: usize = 64;
 /// The rule target that drops a host's events at ingestion.
 pub const IGNORE: &str = "ignore";
-/// Days of events the environment list and the upgrade seed read.
-pub const WINDOW_DAYS: i64 = 30;
+/// Days of events the environment list and the upgrade seed read: whole
+/// weeks, so each day of the week counts the same.
+pub const WINDOW_DAYS: i64 = 28;
 /// Aliases a project holds at most.
 pub const MAX_ALIASES: usize = 50;
 /// Hidden environments a project holds at most.

@@ -48,6 +48,7 @@ const TOOL_OF: &[(&str, &str)] = &[
     // What the agent did on a project, and its status lines (#805).
     ("setup.activity", "onboarding"),
     ("setup.note", "post_onboarding_note"),
+    ("setup.arrivals", "arrivals"),
     ("tickets.list", "tickets"),
     ("tickets.draft", "ticket_draft"),
     // OpenLens files no issue (D-166): the agent records the one it filed.
@@ -169,6 +170,7 @@ const TOOL_OF: &[(&str, &str)] = &[
     ("ai.outcomes", "ai_outcomes"),
     // Account health (#719).
     ("accounts.list", "accounts"),
+    ("errors.list", "errors"),
     // Recurring revenue (#1102).
     ("subscriptions.report", "recurring_revenue"),
     // API tokens and their owners (#807, D-127).
@@ -196,6 +198,8 @@ const TOOL_OF: &[(&str, &str)] = &[
     ("features.subtraction", "subtraction_review"),
     // The change brief (#1088).
     ("features.brief", "change_brief"),
+    // One value of the map (D-420).
+    ("features.set_churn_window", "set_churn_window"),
     // What the data allow to say (#1095).
     ("evidence.compare", "evidence_compare"),
     ("evidence.chart", "evidence_chart"),
@@ -204,6 +208,8 @@ const TOOL_OF: &[(&str, &str)] = &[
     ("use.rhythm", "rhythm"),
     // The shape of use (#1105).
     ("use.shape", "use_shape"),
+    // The people of a period.
+    ("people.list", "people"),
     // The impact of a change (#1089).
     ("releases.impact", "change_impact"),
     ("releases.arm", "arm_release"),
@@ -264,6 +270,9 @@ const PENDING: &[&str] = &[
     "orders.set",
     "orders.revoke",
     "orders.undo",
+    // Erases what a project collected, with no undo (#1412, D-424): a person
+    // does it with the API or the command line. No agent does.
+    "projects.erase_data",
 ];
 
 /// Tools that are not engine commands yet: their logic still sits behind
@@ -281,7 +290,6 @@ const NOT_COMMANDS: &[&str] = &[
     "verify",
     "digest",
     "run_board_job",
-    "errors",
     "sql",
     "set_flag",
     "surveys",

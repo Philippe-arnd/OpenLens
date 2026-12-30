@@ -1,6 +1,6 @@
 //! *Get started* (#777): the instance's first setup as one card with a
 //! progress bar and four numbered steps (the #403 setup component), a
-//! compact line atop the projects and the Focus board while it is not
+//! compact line atop the projects and Home while it is not
 //! done, and `/setup/agent`, which makes the coding agent's token and
 //! shows what to paste into the agent.
 
@@ -102,7 +102,7 @@ pub fn get_started_line(s: &Status) -> Markup {
     get_started_counts(Some((s.done, s.total)))
 }
 
-/// [`get_started_line`] from its counts (the Focus board keeps only them).
+/// [`get_started_line`] from its counts (Home keeps only them).
 pub(crate) fn get_started_counts(counts: Option<(usize, usize)>) -> Markup {
     let Some((done, total)) = counts.filter(|(d, t)| d < t) else {
         return html! {};

@@ -8,6 +8,7 @@
 //!
 //! Layer: L2 (see `docs/architecture.md`).
 
+mod churn_window;
 mod events;
 mod facts;
 mod help;
@@ -16,6 +17,7 @@ mod paths;
 mod resolver;
 mod routes;
 mod targets;
+pub use churn_window::with_churn_days;
 pub use events::{
     DeclaredEvent, MAX_EVENTS, MAX_FEATURE_EVENTS, MAX_PROP_CHARS, MAX_PROPS, MAX_REQUIRED,
     valid_prop,

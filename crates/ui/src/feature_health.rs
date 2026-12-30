@@ -249,7 +249,7 @@ pub(crate) fn people_and_changes(pid: &str, h: &FeatureHealth, ctx: &FeatureCont
                 } @else if h.roles.is_empty() {
                     p.empty-line { "No role known among its users in the last 30 days." }
                 } @else {
-                    table.share-bars aria-label="Share of each role's active users who used it" { tbody {
+                    table.share-bars aria-label="Share of each role's active people who used it" { tbody {
                         @for r in &h.roles {
                             @let share = r.share.unwrap_or(0.0);
                             tr {
