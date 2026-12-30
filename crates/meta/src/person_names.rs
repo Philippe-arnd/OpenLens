@@ -14,7 +14,7 @@ use crate::{Meta, Result};
 const AT_ONCE: usize = 500;
 
 /// Add the column to a store made before it.
-pub(crate) fn migrate(c: &Connection) -> Result<()> {
+pub(crate) fn migrate(c: &Connection) -> rusqlite::Result<()> {
     let there: bool = c
         .prepare("SELECT 1 FROM pragma_table_info('persons') WHERE name = 'display_name'")?
         .exists([])?;
