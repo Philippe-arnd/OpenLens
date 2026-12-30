@@ -2,6 +2,7 @@
 //! sessions to watch, the open next action about it, and the text for a
 //! coding agent, which names nobody.
 
+use openlens_engine::Window;
 use openlens_engine::commands::errors::{List, ListInput};
 use openlens_engine::commands::{Caller, Command, Host};
 use openlens_engine::errors::list::ErrorList;
@@ -151,6 +152,44 @@ async fn the_text_for_an_agent_names_nobody() {
         "/p/p/errors",
     ] {
         assert!(said.contains(part), "{part} is not in {said}");
+    }
+}
+
+/// On a long period with as many groups as a list holds, the oldest days are
+/// in the curve too: each point adds up to the sessions of the group.
+#[tokio::test]
+async fn a_long_period_keeps_its_oldest_days() {
+    const DAYS: i64 = 300;
+    // Letters only: the numbers of a message are masked in its group.
+    let names: Vec<String> = ('a'..='t').map(|c| format!("boom {c}{c}{c}")).collect();
+    let mut evs = Vec::new();
+    for day in 1..=DAYS {
+        for (n, name) in names.iter().enumerate() {
+            evs.push(error("ann", &format!("s{day}-{n}"), name, day * 24 * 60));
+        }
+    }
+    let today = Utc::now().date_naive();
+    let input = ListInput {
+        project: "p".into(),
+        filters: Filters {
+            window: Window::Range {
+                from: today - Duration::days(DAYS),
+                to: today - Duration::days(1),
+            },
+            ..Filters::default()
+        },
+        ..ListInput::default()
+    };
+    let list = List::run(&host(&evs, &[]), &Caller::default(), input)
+        .await
+        .unwrap();
+    assert!(list.unread.is_empty(), "{:?}", list.unread);
+    assert_eq!(list.groups.len(), names.len());
+    for g in &list.groups {
+        let days = g.days.as_ref().unwrap();
+        assert!(days.iter().all(|n| *n > 0), "{}: {days:?}", g.group.sample);
+        assert_eq!(days.iter().sum::<i64>(), DAYS, "{}", g.group.sample);
+        assert_eq!(g.group.sessions, DAYS);
     }
 }
 

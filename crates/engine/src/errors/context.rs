@@ -8,8 +8,9 @@ use openlens_sqlgen::Params;
 use serde::Serialize;
 
 use super::list::ListedError;
-use super::{ErrorGroup, events_sql};
+use super::{ErrorGroup, GROUPS_MAX, events_sql};
 use crate::app_text::code;
+use crate::board_range::MAX_RANGE_DAYS;
 use crate::{EngineError, Filters, PagePeriod, Result, int, text};
 
 /// Recorded sessions given per group.
@@ -17,6 +18,9 @@ pub const WATCH_MAX: usize = 3;
 /// Latest sessions of a group whose recording is looked for: each is a file
 /// check, and an app can record a part of its sessions only.
 const CANDIDATES: usize = 50;
+/// Every group on every day of the longest period, which touches one day more
+/// at an edge: under the rows that a query returns.
+const GROUP_DAYS: usize = GROUPS_MAX * (MAX_RANGE_DAYS as usize + 1);
 /// Longest text repeated from the app, in characters.
 const MAX_TEXT: usize = 300;
 /// Shortest id taken out of the text of the agent: a shorter one is in half
@@ -128,6 +132,10 @@ impl Groups<'_> {
 
     /// The sessions of each group on each day (`YYYY-MM-DD`, in the zone of
     /// `f`) it came in.
+    ///
+    /// # Errors
+    /// The days cannot be read, or not all of them: a day left out would
+    /// read as a day without an error.
     pub(super) async fn days(
         &self,
         q: &QueryEngine,
@@ -139,12 +147,17 @@ impl Groups<'_> {
                CAST(CAST({day} AS DATE) AS VARCHAR) AS day FROM g \
                WHERE session_id <> '' AND {only}) \
              SELECT fp, day, count(*) AS sessions FROM s GROUP BY fp, day \
-             ORDER BY day DESC, fp LIMIT 5000",
+             ORDER BY day DESC, fp LIMIT {limit}",
+            limit = GROUP_DAYS + 1,
             errors = events_sql(self.src, self.w),
             only = self.only,
             day = f.local("timestamp")?,
         );
         let rows = q.with_params(&self.params).sql(project, &sql).await?.rows;
+        // Only with other groups that share the start of a long name ([`only`]).
+        if rows.len() > GROUP_DAYS {
+            return Err(EngineError::Unread("every day of the errors".to_owned()));
+        }
         let mut out: HashMap<String, HashMap<String, i64>> = HashMap::new();
         for r in &rows {
             if let (Some(fp), Some(day)) = (text(r, "fp"), text(r, "day")) {

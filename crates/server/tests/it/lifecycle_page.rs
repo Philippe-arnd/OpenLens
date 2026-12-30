@@ -32,9 +32,10 @@ async fn every_step_is_a_view_of_acquisition() {
     };
     let plain = page("").await;
     assert!(!plain.contains("id=\"life-h\""), "{plain}");
+    // The data are three days old: the page says the days it counted.
     let steps = page("?view=lifecycle").await;
     assert!(
-        steps.contains("id=\"life-h\"") && steps.contains("signed up in the last 90 days"),
+        steps.contains("id=\"life-h\"") && steps.contains("signed up in the last 3 days"),
         "{steps}"
     );
     // An app without a visitor or a payment has no such step.

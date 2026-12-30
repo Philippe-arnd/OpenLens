@@ -3,10 +3,11 @@
 
 use super::*;
 
-fn visit(user: &str, days: i64) -> serde_json::Value {
+/// An `$identify` alone is not an activity: each visit has its page view.
+fn visit(name: &str, user: &str, days: i64) -> serde_json::Value {
     let at = chrono::Utc::now() - chrono::Duration::days(days) - chrono::Duration::seconds(2);
     serde_json::json!({
-        "event": "$identify", "distinct_id": user, "session_id": format!("s-{user}-{days}"),
+        "event": name, "distinct_id": user, "session_id": format!("s-{user}-{days}"),
         "timestamp": at.to_rfc3339(), "properties": { "$role": "member" },
     })
 }
@@ -22,7 +23,7 @@ async fn planted() -> Harness {
         ("bob", 0),
     ]
     .into_iter()
-    .map(|(who, days)| visit(who, days))
+    .flat_map(|(who, days)| [visit("$identify", who, days), visit("$pageview", who, days)])
     .collect();
     let body = serde_json::json!({ "key": h.key, "batch": events }).to_string();
     let (status, v) = post(&h, "/capture", body.into_bytes(), false).await;

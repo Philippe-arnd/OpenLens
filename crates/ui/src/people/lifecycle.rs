@@ -245,7 +245,7 @@ mod tests {
             stages: stages
                 .iter()
                 .map(|(key, people)| Stage {
-                    key: *key,
+                    key,
                     people: *people,
                 })
                 .collect(),

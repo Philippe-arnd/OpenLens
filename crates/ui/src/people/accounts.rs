@@ -93,7 +93,7 @@ pub fn accounts(p: &ProjectInfo<'_>, b: &Board, f: &Filters, v: &AccountsView<'_
             (page_head(&PageHead {
                 title: "Accounts",
                 about: Some(html! {
-                    "An account is the company or the team that your app sends with a person. Active: the share of its known users who used the app. The change is in points of that share, against the 30 days before. A share has its 95% range beside it: a small account can move by chance."
+                    "An account is the company or the team that your app sends with a person. Active: the share of its known users who used the app. The change is in points of that share, against the 30 days before. A share has its 95% range beside it: with few users, it can move by chance."
                 }),
                 line: html! {
                     @if let Some(x) = v.list {

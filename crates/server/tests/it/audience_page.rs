@@ -81,7 +81,10 @@ async fn a_list_that_cannot_be_read_leaves_the_drawings() {
     let mut h = harness();
     send(&h, three()).await;
     let cookie = login_cookie(&h).await;
-    h.state.query = h.state.query.failing_for_tests(&["bit_or(w0) AS w0"]);
+    h.state.query = h
+        .state
+        .query
+        .failing_for_tests(&["coalesce(bit_or(used), 0) AS used"]);
     let html = page(&h, "", &cookie).await;
     assert_eq!(html.matches("Could not be read now").count(), 1, "{html}");
     assert!(html.contains("active people, 2 before"), "{html}");
