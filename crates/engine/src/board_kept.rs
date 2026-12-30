@@ -16,6 +16,7 @@ pub struct PeriodBlocks {
     sessions: Sessions,
     dau_series: Vec<(String, i64)>,
     curves: Option<Curves>,
+    performance: Option<performance::Performance>,
     features: Vec<FeatureUse>,
     roles: Vec<RoleUsers>,
     role_gaps: Vec<(String, i64)>,
@@ -30,6 +31,7 @@ impl PeriodBlocks {
             sessions: b.sessions.clone(),
             dau_series: b.dau_series.clone(),
             curves: b.curves.clone(),
+            performance: b.performance.clone(),
             features: b.features.clone(),
             roles: b.roles.clone(),
             role_gaps: b.role_gaps.clone(),
@@ -42,6 +44,7 @@ impl PeriodBlocks {
         b.sessions = self.sessions.clone();
         b.dau_series = self.dau_series.clone();
         b.curves = self.curves.clone();
+        b.performance = self.performance.clone();
         b.features = self.features.clone();
         b.roles = self.roles.clone();
         b.role_gaps = self.role_gaps.clone();

@@ -208,6 +208,9 @@ pub struct Board {
     pub curves: Option<Curves>,
     /// Web Vitals at p75, last 7 days.
     pub vitals: Vec<Vital>,
+    /// The visits where every page did well (D-374); none without a measure.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub performance: Option<performance::Performance>,
     /// The features used in the last 30 days, the most used first, then the
     /// declared ones nobody used.
     pub features: Vec<FeatureUse>,

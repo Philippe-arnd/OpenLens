@@ -158,6 +158,53 @@ pub const SAMPLE_WEIGHT: &str = "CASE WHEN strpos(properties, '\"$sample\":') > 
      THEN least(greatest(coalesce(1.0 / nullif(CAST(regexp_match(properties, '\"\\$sample\":(0\\.[0-9]{1,20})[,}]')[1] AS DOUBLE), 0.0), 1.0), 1.0), 100000.0) \
      ELSE 1.0 END";
 
+/// A first paint this long after the first byte is a page that loaded in a
+/// background tab and painted only when shown, not a visitor waiting
+/// (#956). SDKs from before the fix still send it: LCP whose render delay
+/// (else its value, for an SDK without the parts) is longer, and FCP (no
+/// parts) longer than this are left out of every number.
+pub const PAINTED_WHEN_SHOWN_MS: f64 = 60_000.0;
+
+/// The `$vital` rows that count: not an FCP or LCP painted only when a
+/// background tab was shown ([`PAINTED_WHEN_SHOWN_MS`]). A condition on the
+/// typed columns of the events view.
+pub fn waited() -> String {
+    let ms = PAINTED_WHEN_SHOWN_MS;
+    format!(
+        "NOT coalesce((vital_name = 'LCP' AND coalesce(vital_render_delay, vital_value) > {ms}) \
+         OR (vital_name = 'FCP' AND vital_value > {ms}), false)"
+    )
+}
+
+/// The measures of Performance (D-374): each vital's name, and the column of
+/// `session_day` that holds a session's worst value of it.
+pub const VISIT_VITALS: [(&str, &str); 3] = [("LCP", "lcp"), ("INP", "inp"), ("CLS", "cls")];
+
+/// For rows grouped per visit (or per visit and page, or feature), the worst
+/// value of each of [`VISIT_VITALS`] and how many measures they come from,
+/// `vitals`. `session_day` and what is counted from the events both use it,
+/// so they agree. It reads `event` and the typed columns of the events view.
+pub fn visit_vitals_sql() -> String {
+    let counts = |name: &str| {
+        format!(
+            "event = '$vital' AND vital_name = '{name}' AND vital_value IS NOT NULL AND {}",
+            waited()
+        )
+    };
+    let worst = VISIT_VITALS.map(|(name, column)| {
+        format!(
+            "max(CASE WHEN {} THEN vital_value END) AS {column}",
+            counts(name)
+        )
+    });
+    let each = VISIT_VITALS.map(|(name, _)| format!("WHEN {} THEN 1", counts(name)));
+    format!(
+        "{}, sum(CASE {} ELSE 0 END) AS vitals",
+        worst.join(", "),
+        each.join(" ")
+    )
+}
+
 /// The `events` view with the id each event was stored with beside the
 /// merged one, for [`session_day_sql`] only.
 const STORED: &str = "events_with_stored_id";
@@ -176,8 +223,8 @@ async fn register_stored(ctx: &SessionContext) -> Result<(), QueryError> {
 
 /// `session_day` of one UTC day (#493): per session, person, environment,
 /// release and role, from the `events` view (people already merged), with
-/// how the session started that day (#1207, D-268). At the same time, an id
-/// that is no user's comes first (#1164).
+/// how the session started that day (#1207, D-268) and its worst vitals
+/// (D-374). At the same time, an id that is no user's comes first (#1164).
 fn session_day_sql(day: &str, f: &DayFeatures) -> Result<String, QueryError> {
     let (task, version) = (task_sql(f)?, version_sql(f));
     let landing = |column: &str| {
@@ -196,13 +243,15 @@ fn session_day_sql(day: &str, f: &DayFeatures) -> Result<String, QueryError> {
          first_value(stored_id ORDER BY timestamp, \
            CASE WHEN is_user(stored_id) THEN 1 ELSE 0 END, stored_id) AS first_id, \
          min(CASE WHEN event = '$pageview' THEN timestamp END) AS landing_ts, \
-         {path} AS landing_path, {channel} AS landing_channel \
+         {path} AS landing_path, {channel} AS landing_channel, {vitals} \
          FROM (SELECT session_id, distinct_id AS person, stored_id, environment, release, role, \
-               {feature} AS feature, event, timestamp, path, acq_channel, {ERROR_COUNT} AS err \
+               {feature} AS feature, event, timestamp, path, acq_channel, {ERROR_COUNT} AS err, \
+               vital_name, vital_value, vital_render_delay \
                FROM {STORED} WHERE date = '{day}' AND session_id IS NOT NULL) e \
          GROUP BY 1, 2, 3, 4, 5",
         path = landing("path"),
         channel = landing("acq_channel"),
+        vitals = visit_vitals_sql(),
         feature = f.feature
     ))
 }
