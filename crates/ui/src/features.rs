@@ -506,7 +506,7 @@ pub fn feature_map(v: &MapView<'_>) -> Markup {
                 section.card.wide {
                     h2.sun { (icon("gap")) "Roles sent that no role matches" }
                     p { @for (i, r) in v.live.unmapped_roles.iter().enumerate() { @if i > 0 { ", " } code { (r) } } }
-                    p.muted.small { "Add them to a role's " code { "match" } " list, or they count apart on the board." }
+                    p.muted.small { "Add them to a role's " code { "match" } " list, or their people count apart." }
                 }
             }
             @if !v.live.unmapped_plans.is_empty() {

@@ -46,12 +46,6 @@ impl Users {
     pub fn dau_share(&self) -> f64 {
         share(self.dau, self.known)
     }
-
-    /// Share of known users active in the last 30 days.
-    #[must_use]
-    pub fn mau_share(&self) -> f64 {
-        share(self.mau, self.known)
-    }
 }
 
 fn share(n: i64, of: i64) -> f64 {
