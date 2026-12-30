@@ -752,7 +752,7 @@ pub fn markdown() -> String {
         ));
     }
     s.push_str(
-        "\nA vital that is not good opens *Why and what to do* on the board: for LCP, INP and CLS, the pages with \
+        "\nA vital that is not good opens *Why and what to do* on the Pages page: for LCP, INP and CLS, the pages with \
          the most measurements beyond the good limit in the last 7 days, with their p75 and their count, then the \
          causes and actions below, those of the part that weighs most first. The rating is the published one \
          whatever the sample: read the number of measurements next to it. For LCP without its parts, the first \

@@ -4,7 +4,7 @@
 
 ## Turning it on
 
-Use **Settings → AI** (admins), or environment variables, which win over the page.
+Use **Administration → AI** (admins), or environment variables, which win over the page.
 
 **On the page, pick a provider and paste its key:** Anthropic, OpenAI, Google (Gemini), Mistral, OpenRouter or Ollama (default base URL `http://ollama:11434/v1`). *Save and check* tests the key, then picks the most capable model as the main one and the cheapest as the fast one. Change either under *Models*. A provider that does not list its models gets a built-in default. For OpenAI, the models that chat completions do not serve with tools (such as `-pro` and `codex`) are left out. **Custom** shows every field, for LiteLLM, vLLM, Azure OpenAI or any OpenAI-compatible gateway.
 
