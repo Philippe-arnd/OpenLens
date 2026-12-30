@@ -89,8 +89,8 @@ pub(crate) fn collect(
             }
             "feature_map.save" => {
                 let version = detail.strip_prefix("version ");
-                let to = version.map(|v| format!("features?v={}", url_enc(v)));
-                let to = page(to.as_deref().unwrap_or("features"));
+                let to = version.map(|v| format!("map?v={}", url_enc(v)));
+                let to = page(to.as_deref().unwrap_or("map"));
                 (What::Map, format!("Feature map {detail}"), to)
             }
             "goal.set" => (What::Goal, GOAL_SET.to_owned(), page("goals")),
