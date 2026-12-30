@@ -45,6 +45,7 @@ mod facts;
 mod inbox;
 pub(crate) mod noted;
 mod propose;
+pub(crate) mod removal;
 mod route;
 mod seen;
 mod settled;
@@ -57,6 +58,7 @@ pub use decide::{Approve, ApproveInput, Dismiss, DismissInput};
 pub use facts::{Fact, Tag};
 pub use inbox::{Decision, INBOX, Inbox, inbox};
 pub use propose::{Case, MAX_OPTIONS, Offer, Propose, ProposeInput, Touches};
+pub use removal::Removal;
 pub use route::from_drift;
 pub(crate) use settled::Settled;
 pub use terms::Expected;
@@ -192,6 +194,9 @@ pub struct Proposal {
     /// The value it expects of a measure, by a day.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expected: Option<Expected>,
+    /// The feature it asks to remove (D-385).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub removes: Option<Removal>,
     /// The ticket, drafted then, not filed.
     pub draft: Draft,
     /// Made with a token that only reads: one that writes may replace it
@@ -277,6 +282,10 @@ pub struct Action {
     /// The value the proposal expects of a measure, by a day.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub expected: Option<Expected>,
+    /// The feature that the proposal asks to remove, with what it cost and
+    /// what it gave that day (D-385).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub removes: Option<Removal>,
     /// The options, the advice and the reach of the proposal (#1091).
     #[serde(flatten)]
     pub case: Case,
@@ -446,6 +455,7 @@ fn action(
         proposed_title: proposal.and_then(|p| p.title.clone()),
         work: proposal.and_then(|p| p.work.clone()),
         expected: proposal.and_then(|p| p.expected.clone()),
+        removes: proposal.and_then(|p| p.removes.clone()),
         case: proposal.map(|p| p.case.clone()).unwrap_or_default(),
         asked: t
             .and_then(|t| t.asked.clone())

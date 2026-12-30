@@ -270,6 +270,7 @@ mod tests {
                 proposed_title: None,
                 work: None,
                 expected: None,
+                removes: None,
                 case: openlens_engine::commands::actions::Case {
                     recommendation: Some("<b>Ship</b> it".into()),
                     ..Default::default()

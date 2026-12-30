@@ -175,6 +175,10 @@ pub struct ProposeInput {
     /// The value expected of a measure, by a day.
     #[serde(default)]
     pub expected: Option<Expected>,
+    /// The change is to remove the feature that the finding is about: the
+    /// ticket then holds the steps of a removal (D-385).
+    #[serde(default)]
+    pub retire: bool,
     /// What the agent expects of the change (#1092, D-235).
     #[serde(default)]
     pub prediction: Option<predictions::Prediction>,
@@ -245,6 +249,11 @@ impl Command for Propose {
                     .into(),
             ));
         }
+        let leaving = if input.retire {
+            Some(removal::feature(host.meta(), &p.id, &a)?)
+        } else {
+            None
+        };
         let read = record(&a, &tracked);
         let expected = predictions::ready(
             host.meta(),
@@ -257,21 +266,25 @@ impl Command for Propose {
             predictions::keep(host.meta(), &p.id, expected.as_ref())?;
             return Ok(a);
         }
-        let draft = tickets::draft(
-            host,
-            &p,
-            &a.finding.kind,
-            &a.finding.subject,
-            &input.host,
-            None,
-        )
-        .await;
-        let draft = match (draft, &read.proposed) {
-            (Ok(d), _) => d,
+        let of = (a.finding.kind.as_str(), a.finding.subject.as_str());
+        let (draft, removes) = match &leaving {
+            Some(key) => {
+                let (d, r) = removal::drafted(host, &p, &a.id, key, &input.host).await?;
+                (Ok(d), Some(r))
+            }
+            None => {
+                let d = tickets::draft(host, &p, of.0, of.1, &input.host, None).await;
+                (d, None)
+            }
+        };
+        let (draft, removes) = match (draft, &read.proposed) {
+            (Ok(d), _) => (d, removes),
             // The finding left while the person waited for the answer.
-            (Err(_), Some(earlier)) => earlier.draft.clone(),
+            (Err(_), Some(earlier)) => (earlier.draft.clone(), earlier.removes.clone()),
             // It left before any proposal: the answer still reaches them.
-            (Err(_), None) if read.asked.is_some() => last_seen(&p.id, &a.finding, &input.host),
+            (Err(_), None) if read.asked.is_some() => {
+                (last_seen(&p.id, &a.finding, &input.host), None)
+            }
             (Err(e), None) => return Err(Error::Invalid(e)),
         };
         let case = Case {
@@ -290,6 +303,7 @@ impl Command for Propose {
             title,
             work,
             expected: value,
+            removes,
             draft,
             reader: input.reader,
             case,

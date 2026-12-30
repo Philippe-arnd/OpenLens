@@ -298,6 +298,8 @@ pub(crate) struct ProposeBody {
     #[serde(default)]
     expected: Option<Expected>,
     #[serde(default)]
+    retire: bool,
+    #[serde(default)]
     prediction: Option<Prediction>,
     #[serde(default)]
     options: Vec<Offer>,
@@ -333,6 +335,7 @@ pub(crate) async fn api_propose(
         title: body.title,
         work: body.work,
         expected: body.expected,
+        retire: body.retire,
         prediction: body.prediction,
         options: body.options,
         recommendation: body.recommendation,
