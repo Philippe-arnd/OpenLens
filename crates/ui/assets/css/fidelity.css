@@ -6,12 +6,6 @@
   table.pulse td.adopt { width: 40%; }
 }
 
-/* Events and Person fidelity (#589, #590) */
-@layer components {
-  /* Events: the page's own filters on one row, the short ones narrower. */
-  .refine label.sm { flex-basis: 110px; max-width: 150px; }
-}
-
 /* Sign-in and logo fidelity (#591, #592) */
 @layer components {
   /* The agent's login link under the "or", as on the mockup. */
