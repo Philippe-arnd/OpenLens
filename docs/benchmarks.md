@@ -327,6 +327,24 @@ The same app when 90 % of the people are measured anonymously, each with an id t
 | Capture p99, board open | ≤ 50 ms | 3.4 ms | 39.4 ms |
 | Daily tables on disk | | 197 MB | 755 MB |
 
+**With the first changes of 0.22** (D-480 to D-482, #1519), one run of each size ([run 52821782023](https://github.com/Philippe-arnd/OpenLens/actions/runs/52821782023)), beside 0.21 ([17 M](https://github.com/Philippe-arnd/OpenLens/actions/runs/52768875034), its last commit; [68 M](https://github.com/Philippe-arnd/OpenLens/actions/runs/52764687707), a few commits earlier). On the queries that both versions ran, the machine of 0.22 was slower: 1.08 times at 17 M and 1.23 times at 68 M (median).
+
+| 90 days, 1 vCPU / 1 GB | Target | 17 M, 0.21 | 17 M, 0.22 | 68 M, 0.21 | 68 M, 0.22 |
+| --- | --- | --- | --- | --- | --- |
+| Open board, one computation (median) | none | 3.5 s | 0.84 s | 4.8 s | 2.1 s |
+| Processor, board open | ≤ 50 % | 23.8 % | 11.1 % | 22.0 % | 21.1 % |
+| Age of the live numbers | ≤ 60 s | p50 19 s, p95 31 s, oldest 59 s | p50 8 s, p95 16 s, oldest 61 s | p50 26 s, **p95 144 s**, oldest 189 s | p50 11 s, **p95 219 s**, oldest 264 s |
+| Board opened during the traffic (180 loads) | ≤ 1 s | p95 0.05 s | **p95 1.4 s**, slowest 4.2 s | p95 0.04 s, slowest 0.8 s | **p95 2.2 s**, slowest 3.9 s |
+| Board filtered on a role | ≤ 15 s | 10.2 s | 8.5 s | **27.4 s** | **32.9 s** |
+| Releases page, its list | none | with the comparison | 2.6 s | with the comparison | 12.9 s |
+| Releases page, compared | ≤ 8 s | **8.05 s** | **10.2 s** | 6.1 s | **39.2 s** |
+| Peak memory | ≤ 900 MB | 365 MB | 361 MB | 735 MB | 737 MB |
+
+- **The board opened more slowly**, though each computation is lighter. It had become light enough to be served for ten seconds only, while new data lands every 10 to 12 s: some pages waited for the next one. D-483 changes that. Not measured since.
+- **The age at 68 M comes from the start.** The first board of that reader took 65 s, so it rested for four minutes. After that the age stayed near its median.
+- **The Releases page** also read the roles and the releases of a filter bar, of which it shows the environments only: about 5 s of its 12.9 s at 68 M. It no longer does. The time of the comparison includes the page that the test loaded again and again while it waited. Not measured since.
+- **Memory over every page**, at 4 M events under 1 GiB with 4 vCPU: 855 MB, for 929 MB with 0.21 ([run 52768889165](https://github.com/Philippe-arnd/OpenLens/actions/runs/52768889165)) and 912 MB on the first scheduled night ([run 52725348952](https://github.com/Philippe-arnd/OpenLens/actions/runs/52725348952)). The first two had the same processor. One run each.
+
 ## How to run
 
 ```sh
