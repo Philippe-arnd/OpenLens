@@ -19,7 +19,7 @@ use crate::forms::FormStats;
 use crate::keylist::held;
 use crate::{
     AcquisitionRow, Audience, BreakdownRow, ChurnReport, EngineError, EventRow, Filters, Flow,
-    FlowQuery, Live, PagePeriod, Touch, VitalReport,
+    FlowQuery, Live, PagePeriod, QuietUser, Touch, VitalReport,
 };
 
 /// The query the SQL page opens with.
@@ -395,16 +395,38 @@ pub struct ChurnInput {
     pub quiet: Quiet,
 }
 
-/// The churn report of `p`, with `f` or the defaults (UTC days).
-async fn churn_report<H: Host>(
+/// The report of `explore.churn` for its page, which does not wait for the
+/// numbers that take long: also whether the caller has to start counting
+/// them ([`crate::churn::count_reasons`]).
+///
+/// # Errors
+/// As [`Churn`].
+pub async fn churn_at_once<H: Host>(
     host: &H,
-    p: &Project,
-    f: Option<Filters>,
-    quiet: Quiet,
-) -> crate::Result<ChurnReport> {
-    let f = f.unwrap_or_default();
+    input: ChurnInput,
+) -> Result<(ChurnReport, bool), Error> {
+    input.quiet.check().map_err(Error::Invalid)?;
+    let p = project(host, &input.project).await?;
+    let f = input.filters.unwrap_or_default();
     let map = map(host, &p.id).await;
-    crate::churn(host.query(), &p.id, map.as_ref(), &f, quiet).await
+    crate::churn::churn_at_once(host.query(), &p.id, map.as_ref(), &f, input.quiet)
+        .await
+        .map_err(unavailable)
+}
+
+/// The people of `explore.churn` who pass its limits, without the rest of
+/// the report.
+///
+/// # Errors
+/// As [`Churn`].
+pub async fn quiet_people<H: Host>(host: &H, input: ChurnInput) -> Result<Vec<QuietUser>, Error> {
+    input.quiet.check().map_err(Error::Invalid)?;
+    let p = project(host, &input.project).await?;
+    let f = input.filters.unwrap_or_default();
+    let map = map(host, &p.id).await;
+    crate::churn::quiet_people(host.query(), &p.id, map.as_ref(), &f, input.quiet)
+        .await
+        .map_err(unavailable)
 }
 
 /// `explore.churn`: who left, what differs from those who stayed, and who is
@@ -420,7 +442,9 @@ impl Command for Churn {
     async fn run<H: Host>(host: &H, _: &Caller, input: ChurnInput) -> Result<ChurnReport, Error> {
         input.quiet.check().map_err(Error::Invalid)?;
         let p = project(host, &input.project).await?;
-        churn_report(host, &p, input.filters, input.quiet)
+        let f = input.filters.unwrap_or_default();
+        let map = map(host, &p.id).await;
+        crate::churn(host.query(), &p.id, map.as_ref(), &f, input.quiet)
             .await
             .map_err(unavailable)
     }
@@ -688,12 +712,17 @@ impl Command for MakeAudience {
             ));
         }
         let p = project(host, &input.project).await?;
-        let Ok(c) = churn_report(host, &p, input.filters, input.quiet).await else {
+        let list = ChurnInput {
+            project: p.id.clone(),
+            filters: input.filters,
+            quiet: input.quiet,
+        };
+        let Ok(quiet) = quiet_people(host, list).await else {
             return Err(Error::Unavailable(
                 "The churn report is unavailable.".into(),
             ));
         };
-        if c.quiet.is_empty() {
+        if quiet.is_empty() {
             return Err(Error::Invalid(
                 "No user passes these limits right now.".into(),
             ));
@@ -709,14 +738,14 @@ impl Command for MakeAudience {
         let key = free_key(&taken, &chrono::Utc::now().format("%y%m%d").to_string());
         let flag = openlens_flags::Flag {
             key: key.clone(),
-            description: format!("Win-back nudge for {} quiet users", c.quiet.len()),
+            description: format!("Win-back nudge for {} quiet users", quiet.len()),
             enabled: false,
             rollout: 100,
             roles: Vec::new(),
             accounts: Vec::new(),
             variants: Vec::new(),
             rules: Vec::new(),
-            users: c.quiet.iter().map(|a| a.distinct_id.clone()).collect(),
+            users: quiet.into_iter().map(|a| a.distinct_id).collect(),
             holdout: input.holdout.unwrap_or(20).min(50),
         };
         flag.validate().map_err(Error::Storage)?;

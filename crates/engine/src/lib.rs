@@ -134,6 +134,7 @@ pub mod owners;
 mod page_period;
 mod pages;
 mod people;
+pub mod performance;
 mod period;
 mod person_days;
 pub mod person_story;

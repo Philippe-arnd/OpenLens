@@ -60,7 +60,7 @@ pub(crate) async fn quiet_export(
         filters: Some(q.filters(&auth::tz_for(&state, &headers))),
         quiet: quiet_of(&raw),
     };
-    let Ok(c) = cmd::Churn::run(&state, &Caller::default(), input).await else {
+    let Ok(quiet) = cmd::quiet_people(&state, input).await else {
         return StatusCode::BAD_REQUEST.into_response();
     };
     crate::privacy::audit(
@@ -68,18 +68,18 @@ pub(crate) async fn quiet_export(
         &headers,
         Some(&p.id),
         "churn.export",
-        &format!("{} quiet users ({file})", c.quiet.len()),
+        &format!("{} quiet users ({file})", quiet.len()),
     );
     let (body, mime) = match file.as_str() {
         "quiet.json" => (
-            serde_json::to_string_pretty(&c.quiet).unwrap_or_default(),
+            serde_json::to_string_pretty(&quiet).unwrap_or_default(),
             "application/json",
         ),
         "quiet.csv" => {
             let cell = super::sql::csv_cell;
             let mut s =
                 String::from("distinct_id,role,last_day,idle_days,recent_days,before_days\n");
-            for a in &c.quiet {
+            for a in &quiet {
                 s.push_str(&format!(
                     "{},{},{},{},{},{}\n",
                     cell(&a.distinct_id),

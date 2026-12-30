@@ -69,6 +69,7 @@ mod open_sessions;
 mod orders;
 mod owners;
 mod page_map;
+mod performance;
 mod plans;
 mod reach;
 mod reader_scope;
