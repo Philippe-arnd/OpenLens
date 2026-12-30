@@ -93,7 +93,7 @@ pub struct Curves {
     /// The window's length in days: the last `days` points of `series`
     /// are the window, the `days` before them its comparison.
     pub days: usize,
-    /// `2 × days` days, oldest first.
+    /// `2 × days` days, oldest first; `days` when nothing comes before them.
     pub series: Vec<CurveDay>,
     /// The most used features' curves (at most [`FEATURES`]).
     pub features: Vec<FeatureCurve>,
@@ -140,9 +140,24 @@ pub(crate) struct Plan {
     both: Span,
     current: Span,
     previous: Span,
+    /// How many of `days` are the window's.
+    window: usize,
 }
 
 impl Plan {
+    /// The window's days alone, when there is nothing before them to
+    /// compare with (D-373).
+    pub(crate) fn alone(mut self) -> Self {
+        let before = self.days.len().saturating_sub(self.window);
+        self.days.drain(..before);
+        self.both = self.current;
+        self.previous = Span {
+            start: self.current.start,
+            end: self.current.start,
+        };
+        self
+    }
+
     /// The plan of `win` (the window's span and its length in days) at
     /// `now` in the zone `tz`; the last 7 days without a window.
     pub(crate) fn of(
@@ -177,6 +192,7 @@ impl Plan {
             both: Span { start, end },
             current: Span { start: middle, end },
             previous: Span { start, end: middle },
+            window: usize::try_from(n).unwrap_or_default(),
         }))
     }
 
@@ -245,7 +261,7 @@ pub(crate) async fn read(
                 users: u.get(i).copied().flatten().map_or(0, |r| int(r, "n")),
                 sessions: n,
                 errored: s.map_or(0, |r| int(r, "errored")),
-                value: s.map_or_else(TaskValue::default, board::value_of),
+                value: s.map_or_else(TaskValue::default, board_rows::value_of),
                 lcp_p75: l
                     .get(i)
                     .copied()
@@ -260,7 +276,7 @@ pub(crate) async fn read(
         })
         .collect();
     Ok(Some(Curves {
-        days: plan.days.len() / 2,
+        days: plan.window,
         series,
         features: Vec::new(),
     }))
@@ -298,12 +314,18 @@ pub(crate) async fn features(
             r.people.rows_in(f, span)?
         ))
     };
+    // Nothing to read when there is nothing before the window (D-373).
+    let compared = plan.previous.start > plan.previous.end;
     let (now_sql, before_sql) = (users(plan.current)?, users(plan.previous)?);
-    let (daily, now, before) = futures::try_join!(
-        q.sql(project, &daily_sql),
-        q.sql(project, &now_sql),
-        q.sql(project, &before_sql)
-    )?;
+    let before = async {
+        if compared {
+            q.sql(project, &before_sql).await.map(|r| r.rows)
+        } else {
+            Ok(Vec::new())
+        }
+    };
+    let (daily, now, before) =
+        futures::try_join!(q.sql(project, &daily_sql), q.sql(project, &now_sql), before)?;
     let of = |rows: &[Map<String, Value>], k: &str| {
         rows.iter()
             .find(|row| text(row, "key").as_deref() == Some(k))
@@ -314,7 +336,7 @@ pub(crate) async fn features(
     Ok(keys
         .iter()
         .map(|k| {
-            let (now, before) = (of(&now.rows, k), of(&before.rows, k));
+            let (now, before) = (of(&now.rows, k), of(&before, k));
             let mine: Vec<Map<String, Value>> = daily
                 .rows
                 .iter()

@@ -17,6 +17,6 @@ What is missing or behaves differently from what a user might expect. The UI and
 v0.19.0 closed most of the gaps the vision ([vision.md](vision.md), D-170) listed. What is left:
 
 - **Fixed windows.** The app's rhythm is measured (#1098, D-226), and it changes no window by itself:
-  - the board reads 7 days (D-161);
+  - the pages read 28 whole days (D-373);
   - churn follows `churn_after_days`.
 - **Some browsing agents still count as people** (#1094, D-233). An agent that signs its requests, or whose browser says it is automated, is counted apart. One that does neither looks like an ordinary browser: it counts as the person it acts for, or as a visitor.

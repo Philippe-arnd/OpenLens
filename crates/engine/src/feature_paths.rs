@@ -156,7 +156,7 @@ pub async fn role_matrix(
     };
     let rows = people.rows(&any_role, 30)?;
     let month = Span::days(30);
-    let roles_sql = crate::board::roles_sql(&format!("{rows} WHERE {USER}"), month);
+    let roles_sql = crate::board_filters::roles_sql(&format!("{rows} WHERE {USER}"), month);
     let cells_sql = format!(
         "SELECT role, feature, {users} AS users, {days} AS days FROM {rows} \
          WHERE role IS NOT NULL AND feature IS NOT NULL AND {USER} GROUP BY role, feature",

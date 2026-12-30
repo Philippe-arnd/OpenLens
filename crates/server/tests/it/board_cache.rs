@@ -58,7 +58,7 @@ async fn the_board_is_computed_once_and_follows_new_data() {
 }
 
 /// The board page as the `scale` job loads it (D-071): `GET /p/default`,
-/// whose window is the last 7 days (D-161), twice with the same
+/// whose window is the last 28 days (D-373), twice with the same
 /// session. The second load computes nothing; new data computes it again.
 #[tokio::test]
 async fn the_release_window_board_page_is_computed_once() {
@@ -183,6 +183,52 @@ async fn a_cached_board_page_keeps_its_last_event() {
     h.state.writer.lock().unwrap().flush().unwrap();
     let second = body_text(get(&h, "/p/default", Some(&owner), false).await).await;
     assert!(second.contains("no event since"), "no event read again");
+}
+
+/// D-373: the default period ends yesterday, so new events of today read its
+/// days no more. A day of it that is written is read again.
+#[tokio::test]
+async fn the_default_period_is_read_once_a_day() {
+    let h = harness();
+    let seen = async |who: &str, days: i64| {
+        let at = chrono::Utc::now() - chrono::Duration::days(days);
+        let batch = serde_json::json!({"key": h.key, "batch": [
+            {"event": "$pageview", "distinct_id": who, "timestamp": at.to_rfc3339(),
+             "properties": {"$pathname": "/"}}
+        ]});
+        let (status, _) = post(&h, "/capture", batch.to_string().into_bytes(), false).await;
+        assert_eq!(status, StatusCode::OK);
+        // Behind the cache's back: it is told below which days changed.
+        h.state.writer.lock().unwrap().flush().unwrap();
+    };
+    let board = async || {
+        let computed = h.state.boards.computed();
+        h.state.boards.bump("default");
+        let uri = "/api/projects/default/board";
+        let _stale = body_text(get(&h, uri, None, true).await).await;
+        // Up to a minute: the recompute runs in the background.
+        for _ in 0..1200 {
+            if h.state.boards.computed() > computed {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        let b = body_text(get(&h, uri, None, true).await).await;
+        let b: serde_json::Value = serde_json::from_str(&b).unwrap();
+        let of = |v: &serde_json::Value| v["users"].as_i64().unwrap();
+        (of(&b["window"]["current"]), of(&b["today"]))
+    };
+    seen("u1", 3).await;
+    assert_eq!(board().await, (1, 0));
+    assert_eq!(h.state.boards.closed().len(), 1, "its days are kept");
+
+    seen("u2", 2).await;
+    seen("u3", 0).await;
+    assert_eq!(board().await, (1, 1), "only today is read");
+
+    let day = (chrono::Utc::now() - chrono::Duration::days(2)).date_naive();
+    h.state.boards.closed().days_changed("default", [day]);
+    assert_eq!(board().await, (2, 1));
 }
 
 /// The parts of a board that its page does not show and the API gives.

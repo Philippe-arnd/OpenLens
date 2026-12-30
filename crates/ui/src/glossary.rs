@@ -34,7 +34,7 @@ pub(crate) const KPI: &[(&str, &str)] = &[
     ),
     (
         "Active users",
-        "Distinct identified users with at least one event over the board's period: the last 7 days by default (a release or a date range when picked), or the last 30 days on a shared board or one release. Known users: identified users seen in the last 90 days. Today, so far: users with an event today. Robots and, unless ticked, the team are left out. When some users are measured anonymously, the number of a period is the average of its days.",
+        "Distinct identified users with at least one event over the board's period: the last 28 whole days by default (a release or a date range when picked), or the last 30 days on a shared board or one release. Known users: identified users seen in the last 90 days. Today, so far: users with an event today. Robots and, unless ticked, the team are left out. When some users are measured anonymously, the number of a period is the average of its days.",
     ),
     (
         "Stickiness",
@@ -42,15 +42,15 @@ pub(crate) const KPI: &[(&str, &str)] = &[
     ),
     (
         "Task completion",
-        "Started tasks that were completed, over the board's period (the last 7 days by default): a session that uses a feature with a success event starts one task, completed when it reaches that event. A session counts 30 minutes after its last event. Against the same length before.",
+        "Started tasks that were completed, over the board's period (the last 28 whole days by default): a session that uses a feature with a success event starts one task, completed when it reaches that event. A session counts 30 minutes after its last event. Against the same length before.",
     ),
     (
         "Sessions with a completed task",
-        "Share of the board's period's sessions (the last 7 days by default) with a feature use. A session counts 30 minutes after its last event. Shown instead of task completion when the feature map declares no success event: add one to a feature to measure completion.",
+        "Share of the board's period's sessions (the last 28 whole days by default) with a feature use. A session counts 30 minutes after its last event. Shown instead of task completion when the feature map declares no success event: add one to a feature to measure completion.",
     ),
     (
         "Sessions with errors",
-        "Share of the board's period's sessions (the last 7 days by default) with at least one captured error.",
+        "Share of the board's period's sessions (the last 28 whole days by default) with at least one captured error.",
     ),
     (
         "Largest paint p75",

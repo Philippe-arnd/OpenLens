@@ -1,5 +1,5 @@
 //! The board's cost estimate as a command (#514, D-061): what a date
-//! range, a past release or the default window (the last 7 days) would read
+//! range, a past release or the default window (the last 28 days) would read
 //! before it runs. The rules are in [`crate::board_cost`].
 
 use serde::{Deserialize, Serialize};
@@ -34,11 +34,15 @@ pub struct EstimateInput {
     /// Last day of the range; today when absent.
     #[serde(default)]
     pub to: Option<String>,
+    /// `7d`, `rolling` or `fixed` instead of the last 28 whole days
+    /// ([`Window::of_query`]).
+    #[serde(default)]
+    pub window: Option<String>,
 }
 
 /// `board.estimate`: days read from the rollups and from the events,
-/// bytes, rows and a rough time for the window asked (the last 7 days
-/// when none is, D-161), and whether it needs confirming. None: a
+/// bytes, rows and a rough time for the window asked (the last 28
+/// days when none is, D-373), and whether it needs confirming. None: a
 /// board filtered on one release keeps the fixed windows, which have no
 /// estimate.
 pub struct GetEstimate;
@@ -58,15 +62,17 @@ impl Command for GetEstimate {
         let some = |v: Option<String>| v.map(|s| s.trim().to_owned()).filter(|s| !s.is_empty());
         let tz = caller.tz.clone().unwrap_or_else(|| "UTC".to_owned());
         let invalid = |e: crate::EngineError| Error::Invalid(e.to_string());
-        let window = Window::asked(
-            input.since.as_deref(),
-            input.from.as_deref(),
-            input.to.as_deref(),
+        let window = Window::of_query(
+            input.window.as_deref(),
+            (
+                input.since.as_deref(),
+                input.from.as_deref(),
+                input.to.as_deref(),
+            ),
             &tz,
             chrono::Utc::now(),
         )
-        .map_err(invalid)?
-        .unwrap_or(Window::Rolling);
+        .map_err(invalid)?;
         let f = Filters {
             environment: some(input.environment).unwrap_or_else(|| "production".into()),
             role: some(input.role),

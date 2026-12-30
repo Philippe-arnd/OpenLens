@@ -1,0 +1,173 @@
+//! The API routes about what the list pages read: errors, pages, forms, replays, flags, surveys, feedback, routes.
+
+/// `(method, path, scope, summary)`, one line per route.
+pub(super) const ROUTES: &[super::Route] = &[
+    (
+        "GET",
+        "/api/projects/{project}/vitals",
+        "read",
+        "Web Vitals at p75 with the published thresholds, the pages with the most slow measurements, the part that takes the most time (`heaviest_part`, with its share and sample) and the actions known to help.",
+    ),
+    (
+        "GET",
+        "/api/projects/{project}/errors",
+        "read",
+        "Error groups over the last 28 whole days, the last one yesterday (`from` with today's date reads today), or another period with the board's parameters: `window` (`7d`, `rolling`, or `fixed` for the last 30 days until now), `since`, `from`/`to`. `period` says which days were read, `from` and `to` included, for the groups and for `failed_requests`. Each group with its origin (`server`: raised on a server) and, for a server group, the browser sessions linked to it (`linked`, with `replay` when a recording exists). `origin=browser` or `origin=server` keeps one origin.",
+    ),
+    (
+        "GET",
+        "/api/projects/{project}/flows",
+        "read",
+        "Feature flows over 30 days. `partial`: measured on part of the sessions, each of them whole, when there are more of them than one read returns.",
+    ),
+    (
+        "GET",
+        "/api/projects/{project}/routes",
+        "read",
+        "Server routes of one environment (`env`, production by default) over `days` (1 to 90, default 7), from the server SDKs' route stats: per method and route template, requests, 5xx count and share, p50 and p95 in ms (upper bounds of the duration histogram), the largest duration, the feature whose key action the route is (`server:` in the feature map), the p95 of each of the last ten days (from that day's merged histograms), how the route moved from the release before to the latest one (both numbers, with the interval of the 5xx difference), and its exemplars (`slowest`: the slowest request of the period; `first_5xx`: the first answered 5xx; each with ms, time, status, and when known trace id and session id, with `replay` true when that session's recording is kept). When the app labels its requests (`label` in the Node SDK), `labels` splits the route's by label: requests, 5xx count and share, p50 and p95, 50 labels at most and the others together as `(other)`; what they leave of `requests` had no label. Key actions come first, then the most requested; the totals come with the list.",
+    ),
+    (
+        "GET",
+        "/api/projects/{project}/runtime",
+        "read",
+        "Runtime health per release of one environment (`env`, production by default), from the Node SDK's runtime stats, newest first: process starts and restarts, restarts per day (none until the release has run an hour past its first 30 minutes), the largest RSS and heap used (bytes), event-loop delay p50 and p99 (ms), and next to the release before the RSS growth and the restarts check.",
+    ),
+    (
+        "GET",
+        "/api/projects/{project}/dependencies",
+        "read",
+        "Outgoing dependencies of one environment (`env`, production by default) over `days` (1 to 90, default 7), from `http.client.request.duration` (the Node SDK's `captureOutgoing()` or OTLP): per external host (`server.address`, never a path), calls, failed calls (5xx or no response) and their share, calls without a response, p95 in ms (upper bound of the duration histogram), the largest duration, and how the host moved from the release before to the latest one (both numbers, with the interval of the failed share's difference). The most called come first.",
+    ),
+    (
+        "GET",
+        "/api/projects/{project}/feedback",
+        "read",
+        "What users said (`$feedback`, and the mood check's texts after Not great) over `days` (1 to 90, default 30) in one environment (`env`, production by default), for one `feature` key or all: the count, feedbacks per rating 1 to 5, without a rating, the mean rating, per feature, `not_great`, the latest texts (newest first, `limit` 1 to 200, default 20) with their rating, date, feature, how it was found (`found`: `named`, `page` or `words`), `source` and who sent them, `recorded` (what agents recorded, second-hand: in no other count or mean), and `groups`: every feature's counts and latest texts, the texts without a feature last, with its `themes` while a project admin has them on (#1127; `themes_unread` is true when they could not be read), each with its people's `behaviour` against the feature's other users (#1128: both counts, the `difference`, its 95% `interval` and its `p`; `behaviour_tests` counts the comparisons). Texts are removed after 90 days; the ratings stay.",
+    ),
+    (
+        "GET",
+        "/api/projects/{project}/searches",
+        "read",
+        "Searches with no result and help asked for (#1104) over `days` (1 to 90, default 30) in one environment (`env`, production by default), for one `feature` key or all. `searches` counts the `$search` events (`openlens.search(query, { results })`), `no_result` those that found nothing and `people` who made them; `help` counts the clicks on an element marked `data-openlens-help` or on a link the map lists under `help`. `places` gives them by page and feature, the most first (20 at most); `top` the texts searched most with no result (`limit` 1 to 200, default 20; `texts` says whether they are included), personal data removed after 90 days.",
+    ),
+    (
+        "GET",
+        "/api/projects/{project}/ai-outcomes",
+        "read",
+        "What becomes of the answers of each AI feature (#1101), from the `$ai_outcome` events the app sends, over `days` (1 to 90, default 30) in one environment (`env`, production by default), for one `feature` key or all. Per feature: `rates` (accepted, edited, rejected, retried and abandoned over the answers with an outcome, and `success`, its success event following in the same session), each with `count`, `of`, `share` and its 95 % range (`low`, `high`); the same per prompt version and per model, the newest first; and `comparisons`, the newest against the one before, with each `difference` and its range. Numbers only, no verdict. The events never hold a prompt or an answer.",
+    ),
+    (
+        "POST",
+        "/api/projects/{project}/feedback",
+        "write",
+        "Record what someone heard (`feedback.record`): `text` (no names or contact details), `source` (`conversation`, `email` or `support`), optional `feature` (a key of the map), `rating` (1 to 5) and `distinct_id` (the person, when known: then erased with them; refused for an erased person). Stored as a recorded feedback: listed by `feedback` with its source, never counted as the person's activity, its rating in no mean; the text is removed after 90 days.",
+    ),
+    (
+        "GET",
+        "/api/projects/{project}/flags",
+        "read",
+        "Feature flags, each with the `mark` of what it says now.",
+    ),
+    (
+        "PUT",
+        "/api/projects/{project}/flags/{key}",
+        "write",
+        "Create or replace a flag. `seen`: the `mark` of the flag you read (`none` for a new one); when it says something else by now, nothing is saved.",
+    ),
+    (
+        "DELETE",
+        "/api/projects/{project}/flags/{key}",
+        "write",
+        "Delete a flag.",
+    ),
+    (
+        "PATCH",
+        "/api/projects/{project}/flags/{key}",
+        "write",
+        "Change the given fields of an existing flag (`enabled`, `rollout` 0-100, `description`, `roles`, `accounts`, `rules`); every field left out keeps its value. `seen`: the `mark` of the flag you read; when it changed since, nothing is saved.",
+    ),
+    (
+        "GET",
+        "/api/projects/{project}/forms",
+        "read",
+        "Forms and where people give up, counted per fill: sending the form ends one, the next field starts another, in the same session or not (`sessions` of a field is the fills that reached it). `partial` on each: counted on part of the 30 days' sessions, each of them whole, when there are more of them than one read returns.",
+    ),
+    (
+        "GET",
+        "/api/projects/{project}/pages",
+        "read",
+        "The 15 most viewed pages of the last 30 days (`env`, `role`, `release`): views, all visitors (`all_visitors`, logged in or not), median scroll depth, the share that reached half and the end of the page, and the 5 most clicked elements (label, feature, clicks, rage clicks). `viewport` (`mobile` < 768 px, `tablet` < 1024 px, `desktop`) counts only that class's clicks; views and scroll count every device.",
+    ),
+    (
+        "GET",
+        "/api/projects/{project}/pages/map",
+        "read",
+        "One page's click map (`path`, required) over the last 30 days: cells of 1/50 of the viewport width by 20 page pixels as `[column, row, clicks, rage]`, busiest first (`cells` 1 to 3000, default 3000), the clicks with a position and their median viewport width, clicks per viewport class, and the 20 most clicked elements (label, feature, clicks, rage). `viewport` keeps one class.",
+    ),
+    (
+        "GET",
+        "/api/projects/{project}/surveys",
+        "read",
+        "Micro-surveys and their answers (`results`). When the answers cannot be read, `results` is left out and `results_unread` says why. 503 when the surveys themselves cannot be read.",
+    ),
+    (
+        "PUT",
+        "/api/projects/{project}/surveys/{key}",
+        "write",
+        "Create or change a survey. One with a `target` (a follow-up question) is saved switched off: an admin switches it on from the Surveys page.",
+    ),
+    (
+        "DELETE",
+        "/api/projects/{project}/surveys/{key}",
+        "write",
+        "Delete a survey.",
+    ),
+    (
+        "GET",
+        "/api/projects/{project}/replays",
+        "read",
+        "Recordings. `distinct_id` keeps one person's, those of a visit that began before their sign-in included.",
+    ),
+    (
+        "GET",
+        "/api/projects/{project}/replays/{session}",
+        "read",
+        "One recording: its events in order; `truncated` is there, and true, when it is too large to be given whole.",
+    ),
+    (
+        "GET",
+        "/api/projects/{project}/replays/{session}/digest",
+        "read",
+        "One recorded session as a short timeline of moments (#961): pages, U-turns (back within 10 s), clicks with their label and feature, dead clicks (nothing changed within 1 s), rage clicks, fields typed in or corrected (by name, never their value), idle stretches of 10 s or more before an action, errors, failed requests (interrupted ones marked), scroll depth and the end, each with its position and a player link; with the session's `tally` of frictions and errors, its `context` (release, browser, system, device, network) and up to 5 other recorded sessions of the last 14 days with the same error (`same_error`, #1061). `from`/`to` (seconds into the recording) keep a stretch; at most 200 moments, `counts` per kind, `truncated` and `next_from` when cut.",
+    ),
+    (
+        "GET",
+        "/api/projects/{project}/frictions",
+        "read",
+        "Where people struggle across recorded sessions (#961): the session digest's friction moments (dead clicks, rage clicks, U-turns, corrected fields, idle stretches, errors, failed requests) of the recordings of the last `days` (default 7, 1 to 14; at most the 300 most recent), grouped by kind, page and element, with sessions and people touched, the share of the page's recorded sessions, the same share in the window before with the difference, its 95% interval and p, and 3 example sessions with player links. `feature`, `path`, `release`, `env`, `kind`, `min_sessions`, `min_share`, `min_difference` narrow it, `sort` (sessions, share, difference, p) and `limit` (20, at most 100) order and cut it; `segment=errors` keeps sessions with an error or a failed request. `sample` states what was read: shares are over recorded, consenting sessions.",
+    ),
+    (
+        "GET",
+        "/api/projects/{project}/mood",
+        "read",
+        "The mood check (#1083): `on` (the browser SDK asks the app's users \"How's it going today?\" with three answers), `every_days` (30: at most one prompt per browser in that time), `languages` (the page languages it speaks, English otherwise), `after` (the map's success events it may follow; with none, only quiet moments) and `how` to change it. Off by default.",
+    ),
+    (
+        "PUT",
+        "/api/projects/{project}/mood",
+        "admin",
+        "Turn the mood check on or off (`{\"on\": true}`). It changes what the app's users see, so it needs an admin: an agent files `mood.set` with `POST /api/projects/{project}/approvals` instead, and a person approves it.",
+    ),
+    (
+        "GET",
+        "/api/projects/{project}/replays/{session}/comments",
+        "read",
+        "Comments on a recording.",
+    ),
+    (
+        "POST",
+        "/api/projects/{project}/replays/{session}/comments",
+        "write",
+        "Comment on a recording.",
+    ),
+];

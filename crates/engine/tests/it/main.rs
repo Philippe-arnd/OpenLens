@@ -35,6 +35,7 @@ mod churn_rollup;
 mod click_labels;
 mod commands;
 mod decisions_inbox;
+mod default_period;
 mod dependencies;
 mod digest_map_change;
 mod event_pages;

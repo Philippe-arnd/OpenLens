@@ -66,20 +66,35 @@ pub fn errors(
         Origin::All => crate::explore::filtered_href(p.id, "/errors", f, &[]),
         o => crate::explore::filtered_href(p.id, "/errors", f, &[("origin", o.as_str())]),
     };
+    let period = backend.period;
+    // A period of whole days ends yesterday: the way to the errors of today.
+    let today = period.today().map(|d| {
+        let on_today = Filters {
+            window: openlens_engine::Window::Range { from: d, to: d },
+            ..f.clone()
+        };
+        let own = [("origin", origin.as_str())];
+        let own: &[(&str, &str)] = if origin == Origin::All { &[] } else { &own };
+        crate::explore::filtered_href(p.id, "/errors", &on_today, own)
+    });
     let none = match origin {
-        Origin::All => "No errors in the last 30 days. Nice.",
-        Origin::Browser => "No browser errors in the last 30 days.",
+        Origin::All => "No errors in this period.",
+        Origin::Browser => "No browser errors in this period.",
         Origin::Server => {
-            "No server errors in the last 30 days. A server SDK sends them (see sdk/SERVER.md)."
+            "No server errors in this period. A server SDK sends them (see sdk/SERVER.md)."
         }
     };
     layout_in(
         "Errors",
         Some(p),
-        context_bar(p.id, b, f, &action, false),
+        context_bar(p.id, b, f, &action, true),
         html! {
             div.heading {
-                div { h1 { "Errors" } p.muted { "Uncaught errors grouped by cause, most users first, last 30 days. A server error links to the browser sessions that made the request." } }
+                div { h1 { "Errors" } p.muted {
+                    "Uncaught errors grouped by cause, most users first. " (period.label) ". "
+                    @if let Some(href) = &today { "Today is not in it: " a href=(href) { "see today" } ". " }
+                    "A server error links to the browser sessions that made the request."
+                } }
             }
             nav.section-tabs aria-label="Origin" {
                 @for (o, label) in [(Origin::All, "All"), (Origin::Browser, "Browser"), (Origin::Server, "Server")] {
@@ -155,7 +170,7 @@ fn failed_requests(r: &openlens_engine::FailedRequests, tz: &str) -> Markup {
         section.card { p {
             (icon("globe")) " Browser: " strong { (compact(r.failed)) }
             (if r.failed == 1 { " failed request" } else { " failed requests" })
-            " (" (compact(r.failed_users)) (if r.failed_users == 1 { " user" } else { " users" }) ") over the last 30 days."
+            " (" (compact(r.failed_users)) (if r.failed_users == 1 { " user" } else { " users" }) ") in this period."
             @if r.interrupted > 0 {
                 " " span.muted {
                     (compact(r.interrupted)) " more interrupted by the visitor ("
