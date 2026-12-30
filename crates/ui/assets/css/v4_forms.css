@@ -1,0 +1,4 @@
+/* Forms (#1394): the field where the most fills stop. */
+@layer components {
+  .lost-most { display: inline-flex; align-items: center; gap: 4px; color: var(--c-text); } .lost-most .icon { width: 16px; height: 16px; color: var(--c); }
+}

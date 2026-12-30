@@ -51,6 +51,7 @@ mod features;
 mod findings;
 mod flag_marks;
 mod followup;
+mod forms_page;
 mod frictions;
 mod goal_guardrails;
 mod goto;

@@ -1,0 +1,20 @@
+/* UI v4: the columns of a list (`list_cells.rs`), for the pages of lists. */
+@layer components {
+  .ll-names { display: flex; gap: 4px 24px; padding: 0 26px 8px 0; font-size: var(--step--1); color: var(--muted); }
+  .ll-names > span:first-child { flex: 1 1 260px; }
+  :is(.ll-names > span + span, .ll-cell) { flex: 0 0 118px; min-width: 0; }
+  :is(.ll-names > span, .ll-cell).wide { flex-basis: 176px; }
+  .ll-cell { overflow-wrap: anywhere; }
+  .ll-bar { display: flex; align-items: center; gap: 10px; } .ll-bar strong { flex: 0 0 48px; }
+  .list-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 16px; margin: 0 0 16px; }
+  .list-head .search-row { flex: 0 1 420px; }
+  @media (min-width: 641px) { .ll-name { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; } }
+  @media (max-width: 640px) {
+    .ll-names { display: none; }
+    .lline .ll-title { flex-basis: 100%; }
+    .lline :is(.ll-cell, .ll-cell.wide) { flex: 0 1 auto; font-size: var(--step--1); }
+    .lline .ll-bar { display: inline-flex; min-width: 0; } .lline .ll-bar strong { flex: none; } .lline .ll-bar .thin { width: 72px; flex: none; }
+    .ll-name { color: var(--muted); }
+    .list-head > * { flex: 1 1 100%; }
+  }
+}
