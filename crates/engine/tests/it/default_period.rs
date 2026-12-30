@@ -194,3 +194,95 @@ async fn the_first_day_is_the_readers() {
     assert!(openlens_storage::rollup::write(dir.path(), "p", day, erased, &tables).unwrap());
     since(4).await;
 }
+
+fn error(message: &str, ts: chrono::DateTime<Utc>) -> Event {
+    let props = serde_json::json!({ "$message": message, "$source": "/app.js:1:2" });
+    let mut e = ev("ann", "$error", ts, &props.to_string());
+    e.uuid = format!("{message}-{}", ts.timestamp());
+    e
+}
+
+/// The Errors page and the board read the same days for the same filters,
+/// and refuse the same periods with the same words.
+#[tokio::test]
+async fn errors_read_the_days_of_the_board() {
+    let start = noon(0) - Duration::hours(12);
+    let mut evs = weeks();
+    evs.extend([
+        error("before both", noon(70)),
+        error("the period before", noon(40)),
+        error("in the period", noon(10)),
+        error("of today", start),
+    ]);
+    let (_d, q) = store(&evs);
+    let src = openlens_engine::source(None);
+    let report = async |f: &Filters| {
+        openlens_engine::errors_report(&q, "p", &src, f, openlens_engine::Origin::All).await
+    };
+    let said = |r: &openlens_engine::ErrorsReport| {
+        let mut all: Vec<String> = r.groups.iter().map(|g| g.sample.clone()).collect();
+        all.sort();
+        all
+    };
+    let day = |n: i64| noon(n).date_naive();
+    let windows = [
+        Window::DEFAULT_PAGE,
+        Window::Whole { days: 7 },
+        Window::Range {
+            from: day(45),
+            to: day(30),
+        },
+        Window::Range {
+            from: day(12),
+            to: day(0),
+        },
+        Window::Since {
+            release: "v1".into(),
+        },
+    ];
+    for tz in ["UTC", "Asia/Tokyo"] {
+        for window in windows.clone() {
+            // A range ends on the reader's today at the latest, and that of
+            // Tokyo is never before the one of UTC.
+            let f = Filters {
+                tz: tz.into(),
+                ..on(window)
+            };
+            let b = board(&q, "p", &f, None).await.unwrap();
+            let (w, r) = (b.window.as_ref().unwrap(), report(&f).await.unwrap());
+            assert_eq!(
+                (&r.period.since, &r.period.until, r.period.days),
+                (&w.since, &w.until, w.days),
+                "{f:?}"
+            );
+            assert_eq!(r.period.label, w.label);
+        }
+    }
+
+    let month = report(&on(Window::DEFAULT_PAGE)).await.unwrap();
+    assert_eq!(said(&month), ["in the period"]);
+    assert_eq!(
+        (month.period.from, month.period.to),
+        (day(28).to_string(), day(1).to_string())
+    );
+    let past = report(&on(windows[2].clone())).await.unwrap();
+    assert_eq!(said(&past), ["the period before"]);
+    let today = Window::Range {
+        from: day(0),
+        to: day(0),
+    };
+    assert_eq!(said(&report(&on(today)).await.unwrap()), ["of today"]);
+    // What asks for no period keeps its 30 days until now.
+    let kept = report(&Filters::default()).await.unwrap();
+    assert_eq!(said(&kept), ["in the period", "of today"]);
+
+    for (from, to) in [(5, 9), (500, 20), (3, -3)] {
+        let f = on(Window::Range {
+            from: day(from),
+            to: day(to),
+        });
+        let refused = board(&q, "p", &f, None).await.err().unwrap().to_string();
+        let same = report(&f).await.err().unwrap().to_string();
+        assert_eq!(same, refused);
+    }
+}

@@ -757,12 +757,12 @@ async fn validate_map(State(state): State<AppState>, headers: HeaderMap, body: S
     Json(json!({ "valid": parsed.map.is_some(), "issues": parsed.issues })).into_response()
 }
 
-/// The filters of the error groups: the usual ones, and their origin
-/// (#624): `browser`, `server`, or every group.
+/// The filters and the period of the error groups, as the board's (D-373),
+/// and their origin (#624): `browser`, `server`, or every group.
 #[derive(Deserialize, Default)]
 pub(crate) struct ErrorsQuery {
     #[serde(flatten)]
-    pub(crate) filters: FilterQuery,
+    pub(crate) board: crate::board_query::BoardQuery,
     pub(crate) origin: Option<String>,
 }
 
@@ -787,13 +787,13 @@ async fn errors(
     };
     let map = crate::load_map(&state, &p.id).await;
     let src = openlens_engine::source(map.as_ref().map(|(m, _)| m));
-    let f = q.filters.filters("UTC");
-    let (groups, failed) = tokio::join!(
-        openlens_engine::error_groups_of(&state.query, &p.id, &src, &f, q.origin()),
-        openlens_engine::failed_requests(&state.query, &p.id, &src, &f)
-    );
-    match (groups, failed) {
-        (Ok(g), Ok(failed)) => {
+    let f = match q.board.filters("UTC") {
+        Ok(f) => f,
+        Err(e) => return err(StatusCode::BAD_REQUEST, &e.to_string()),
+    };
+    let report = openlens_engine::errors_report(&state.query, &p.id, &src, &f, q.origin()).await;
+    match report.and_then(|r| Ok((r.period, r.groups, r.failed?))) {
+        Ok((period, g, failed)) => {
             let g = crate::web::with_replays(&state, &p.id, g).await;
             let original = crate::resolve_frames(&state, &p.id, &g).await;
             let groups: Vec<Value> = g
@@ -806,9 +806,10 @@ async fn errors(
                 })
                 .collect();
             // The browser's failed requests, the interrupted ones apart (#971).
-            Json(json!({ "groups": groups, "failed_requests": failed })).into_response()
+            Json(json!({ "period": period, "groups": groups, "failed_requests": failed }))
+                .into_response()
         }
-        (Err(e), _) | (_, Err(e)) => err(StatusCode::BAD_REQUEST, &e.to_string()),
+        Err(e) => err(StatusCode::BAD_REQUEST, &e.to_string()),
     }
 }
 

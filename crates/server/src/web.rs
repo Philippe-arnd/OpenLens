@@ -637,7 +637,15 @@ async fn errors_page(
             openlens_ui::message("Not found", "No such project."),
         );
     };
-    let f = q.filters.filters(&auth::tz_for(&state, &headers));
+    let f = match q.board.filters(&auth::tz_for(&state, &headers)) {
+        Ok(f) => f,
+        Err(e) => {
+            return html(
+                StatusCode::BAD_REQUEST,
+                openlens_ui::message("Can't show that", &e.to_string()),
+            );
+        }
+    };
     let origin = q.origin();
     let own = [("origin", origin.as_str())];
     let page: &[(&str, &str)] = if origin == openlens_engine::Origin::All {
@@ -658,7 +666,7 @@ async fn errors_page(
             filters: &f,
             path: "/errors",
             page,
-            with_period: false,
+            with_period: true,
         },
     );
     // Streamed when slow (#686, D-073).
@@ -690,23 +698,26 @@ async fn errors_content(
         days: None,
     };
     let caller = openlens_engine::commands::Caller::default();
-    let (b, groups, routes, deps, failed) = tokio::join!(
+    let (b, report, routes, deps) = tokio::join!(
         openlens_engine::filter_options(&state.query, &p.id, &f, map.as_ref().map(|(m, _)| m)),
-        openlens_engine::error_groups_of(&state.query, &p.id, &src, &f, origin),
+        openlens_engine::errors_report(&state.query, &p.id, &src, &f, origin),
         <openlens_engine::commands::routes::List as openlens_engine::commands::Command>::run(
             &state, &caller, routes_in
         ),
         <openlens_engine::commands::dependencies::List as openlens_engine::commands::Command>::run(
             &state, &caller, deps_in
-        ),
-        openlens_engine::failed_requests(&state.query, &p.id, &src, &f)
+        )
     );
     // The errors still show without what is beside them, and the page says it.
     let mut unread = Vec::new();
     for (what, err) in [
         (
             "failed requests",
-            failed.as_ref().err().map(ToString::to_string),
+            report
+                .as_ref()
+                .ok()
+                .and_then(|r| r.failed.as_ref().err())
+                .map(ToString::to_string),
         ),
         (
             "server routes",
@@ -719,8 +730,10 @@ async fn errors_content(
             unread.push(what);
         }
     }
-    match (b, groups) {
-        (Ok(mut b), Ok(mut g)) => {
+    match (b, report) {
+        (Ok(mut b), Ok(report)) => {
+            let (period, mut g, failed) = (report.period, report.groups, report.failed);
+            b.window = Some(period.window());
             crate::environments::offer(&state, &p.id, &mut b, &f.environment).await;
             crate::replay::mark_groups(&state, &p.id, &mut g).await;
             let original = crate::resolve_frames(&state, &p.id, &g).await;
@@ -734,6 +747,7 @@ async fn errors_content(
                     &f,
                     origin,
                     openlens_ui::ErrorsBackend {
+                        period: &period,
                         routes: routes.ok().as_ref(),
                         dependencies: deps.ok().as_ref(),
                         failed: failed.ok().as_ref(),
