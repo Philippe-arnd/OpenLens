@@ -11,6 +11,7 @@ use crate::*;
 mod accounts;
 mod audience;
 mod churn;
+mod churn_compare;
 mod moves;
 mod recurring;
 mod retention;
@@ -23,6 +24,8 @@ pub use churn::*;
 pub use retention::*;
 pub use visitors::visitors;
 
+#[cfg(test)]
+mod churn_tests;
 #[cfg(test)]
 mod tests;
 

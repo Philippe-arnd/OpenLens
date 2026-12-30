@@ -163,6 +163,7 @@ fn churn_with(
         churn_event: None,
         exit: Some(Vec::new()),
         audiences,
+        ..ChurnExtras::default()
     };
     render(churn(
         &project(),
@@ -190,6 +191,7 @@ fn numbers_being_counted_are_not_shown_as_none() {
             churn_event: None,
             exit: Some(Vec::new()),
             audiences: Some(Vec::new()),
+            ..ChurnExtras::default()
         };
         let f = Filters::default();
         render(churn(&project(), &Board::default(), &f, &c, &x))
@@ -197,7 +199,7 @@ fn numbers_being_counted_are_not_shown_as_none() {
     let said = "These numbers are being counted";
     let since = chrono::DateTime::from_timestamp(1_780_000_000, 0);
     let html = page(Some(Counting { since }), None);
-    assert_eq!(html.matches(said).count(), 4, "{html}");
+    assert_eq!(html.matches(said).count(), 3, "{html}");
     assert!(html.contains("counted since "), "{html}");
     for none in ["Nothing to compare yet", "Nobody came back"] {
         assert!(!html.contains(none), "{none}: {html}");
@@ -224,6 +226,7 @@ fn the_churn_chart_is_named_after_what_it_counts() {
         churn_event: None,
         exit: Some(Vec::new()),
         audiences: Some(Vec::new()),
+        ..ChurnExtras::default()
     };
     let html = render(churn(
         &project(),
@@ -292,6 +295,7 @@ fn a_lifetime_nobody_was_followed_for_is_not_known() {
             churn_event: None,
             exit: Some(Vec::new()),
             audiences: Some(Vec::new()),
+            ..ChurnExtras::default()
         };
         let html = render(churn(
             &project(),
@@ -331,6 +335,7 @@ fn quiet_users_are_listed_by_the_readers_limits() {
             churn_event: None,
             exit: Some(Vec::new()),
             audiences: Some(Vec::new()),
+            ..ChurnExtras::default()
         };
         render(churn(
             &project(),
@@ -868,6 +873,7 @@ fn a_session_to_watch_keeps_the_filters_of_the_page() {
         churn_event: None,
         exit: Default::default(),
         audiences: Some(Vec::new()),
+        ..ChurnExtras::default()
     };
     let f = Filters {
         environment: "staging".into(),

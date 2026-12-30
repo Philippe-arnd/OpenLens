@@ -18,11 +18,30 @@ pub(crate) async fn churn(
         return not_found("Unreadable filters.");
     };
     let f = q.filters(&auth::tz_for(&state, &headers));
+    let shell = waiting(
+        &p,
+        "Churn",
+        "Counting who left…",
+        &bar_of(&f, "/churn", &[]),
+    );
+    let quiet = quiet_of(&raw);
+    // Streamed when slow (#686, D-073).
+    crate::streamed::page(shell, content(state, p, f, quiet, viewer.admin)).await
+}
+
+/// The page, computed now, for a reader who is an `admin` or not.
+async fn content(
+    state: AppState,
+    p: openlens_meta::Project,
+    f: openlens_engine::Filters,
+    quiet: openlens_engine::churn::Quiet,
+    admin: bool,
+) -> Response {
     let map = crate::load_map(&state, &p.id).await;
     let input = cmd::ChurnInput {
         project: p.id.clone(),
         filters: Some(f.clone()),
-        quiet: quiet_of(&raw),
+        quiet,
     };
     let (b, c) = tokio::join!(
         filter_bar(&state, &p.id, &f, map.as_ref().map(|(m, _)| m)),
@@ -35,6 +54,11 @@ pub(crate) async fn churn(
         }
         report
     });
+    let (b, c) = match (b, c) {
+        (Ok(b), Ok(c)) => (b, c),
+        (Err(e), _) => return cant_show(&e.to_string()),
+        (_, Err(e)) => return cant_show(&e.to_string()),
+    };
     let info = openlens_ui::ProjectInfo {
         id: &p.id,
         name: &p.name,
@@ -42,19 +66,35 @@ pub(crate) async fn churn(
     };
     let churn_event = map.as_ref().and_then(|(m, _)| m.churn_event.clone());
     let extras = openlens_ui::ChurnExtras {
-        admin: viewer.admin,
-        exit: exit_answers(&state, &p.id, churn_event.as_deref(), viewer.admin).await,
+        admin,
+        exit: exit_answers(&state, &p.id, churn_event.as_deref(), admin).await,
         audiences: audiences(&state, &p.id).await,
         churn_event,
+        goal: block(&p.id, "goal on churn", goal_of(&state, &p.id, &c)).flatten(),
     };
-    match (b, c) {
-        (Ok(b), Ok(c)) => html_page(
-            StatusCode::OK,
-            openlens_ui::churn(&info, &b, &f, &c, &extras),
-        ),
-        (Err(e), _) => cant_show(&e.to_string()),
-        (_, Err(e)) => cant_show(&e.to_string()),
-    }
+    html_page(
+        StatusCode::OK,
+        openlens_ui::churn(&info, &b, &f, &c, &extras),
+    )
+}
+
+/// The goal on churn, against the rate of the last day.
+fn goal_of(
+    state: &AppState,
+    project: &str,
+    c: &openlens_engine::ChurnReport,
+) -> Result<Option<openlens_engine::goals::GoalStanding>, Error> {
+    let last = c.daily.as_ref().and_then(|d| d.days.last());
+    let Some((rate, range)) = last.and_then(|d| Some((d.churn_rate?, d.churn_rate_range))) else {
+        return Ok(None);
+    };
+    openlens_engine::commands::goals::against(
+        &state.meta,
+        project,
+        "churn",
+        (rate, range),
+        chrono::Utc::now().date_naive(),
+    )
 }
 
 /// Answers of the surveys shown on the map's `churn_event` (an exit

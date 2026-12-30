@@ -1,8 +1,14 @@
-//! Churn (#247, #269) in the v2 parts (#550): the key numbers, the charts as cards, the main tables as
-//! table cards and the secondary ones as disclosures.
+//! People › Churn (#247, #1352): the share of the people who left, day after
+//! day, when they leave, what differs from those who stayed
+//! ([`super::churn_compare`]), who is quiet now, and the rest, folded.
 
-use super::{card, head, key_numbers, plain_tile, share_rows};
+use openlens_engine::ChurnReport;
+use openlens_engine::churn::{Daily, State};
+use openlens_engine::goals::{GoalStanding, Standing};
+
+use super::{card, plain_tile, share_rows};
 use crate::board::{Kpi, kpi_tile};
+use crate::measure::{Chart, Day, GoalLine, Release, big_chart};
 use crate::tables::{Col, TableCard, user_cell};
 use crate::*;
 
@@ -23,6 +29,7 @@ pub struct Audience {
 }
 
 /// What the churn page shows besides the report (#269).
+#[derive(Default)]
 pub struct ChurnExtras {
     /// Admins export and make audiences.
     pub admin: bool,
@@ -34,28 +41,17 @@ pub struct ChurnExtras {
     /// Flags made from the quiet users; none when they, or who was
     /// active, could not be read.
     pub audiences: Option<Vec<Audience>>,
-}
-
-/// The difference `d` of two shares in points, with its range.
-fn points(c: &openlens_engine::candidates::Candidate) -> Markup {
-    let signed = |x: f64| {
-        let p = (x * 100.0).round() as i64;
-        if p < 0 {
-            format!("−{}", -p)
-        } else {
-            format!("+{p}")
-        }
-    };
-    html! {
-        strong { (c.difference.map_or_else(|| "—".to_owned(), |d| format!("{} pts", signed(d)))) }
-        @if let Some((lo, hi)) = c.interval {
-            " " span.muted.small { (signed(lo)) " to " (signed(hi)) }
-        }
-    }
+    /// The goal on churn, and how the last day stands against it.
+    pub goal: Option<GoalStanding>,
 }
 
 /// The card `title` while its numbers are being counted (D-390).
-fn being_counted(id: &str, title: &str, now: openlens_engine::churn::Counting, tz: &str) -> Markup {
+pub(super) fn being_counted(
+    id: &str,
+    title: &str,
+    now: openlens_engine::churn::Counting,
+    tz: &str,
+) -> Markup {
     card(
         id,
         title,
@@ -71,50 +67,14 @@ fn being_counted(id: &str, title: &str, now: openlens_engine::churn::Counting, t
 }
 
 /// The last day that the numbers of the long count cover.
-fn counted_to(c: &openlens_engine::ChurnReport) -> Markup {
+pub(super) fn counted_to(c: &ChurnReport) -> Markup {
     html! { @if let Some(day) = &c.counted_to {
         p.muted.small { "Counted once a day, up to " (day) " (UTC)." }
     } }
 }
 
-/// What differs between the users who left and those who stayed: every
-/// comparison with its two sizes, the difference and its range. Nothing is
-/// called a reason (D-217).
-fn differences(c: &openlens_engine::ChurnReport, tz: &str) -> Markup {
-    if let Some(now) = c.counting {
-        return being_counted("diff-h", "What differs from those who stayed", now, tz);
-    }
-    if c.comparisons.is_empty() {
-        return card(
-            "diff-h",
-            "What differs from those who stayed",
-            html! {},
-            html! { p.muted { "Nothing to compare yet: it needs users who left and users who stayed." } },
-        );
-    }
-    let side = |g: &openlens_engine::candidates::Group| {
-        html! { (pct(g.value)) " " span.muted.small { "of " (compact(g.n)) ", " (g.who) } }
-    };
-    TableCard {
-        label: "What differs from those who stayed",
-        head: html! { h2 { "What differs from those who stayed" } span.muted.small { (c.comparisons.len()) " of " (c.compared) " compared" } },
-        cols: &[Col::Shown("About"), Col::Shown("Measure"), Col::Shown("These users"), Col::Shown("Against"), Col::Num("Difference")],
-        body: html! { @for x in &c.comparisons {
-            tr {
-                th scope="row" { span.mono { (x.subject) } }
-                td { (x.measure) }
-                td { (side(&x.a)) }
-                td { (side(&x.b)) }
-                td.num { (points(x)) }
-            }
-        } },
-        foot: html! { div.pad { p.muted.small { "The least likely by chance first. The range is where the difference likely is (95%): a range that holds 0 may be chance, and the more comparisons, the more of them look large by chance. These are correlations, not causes: replay a session that ended there to check." } (counted_to(c)) } },
-    }
-    .render()
-}
-
 /// A secondary section, folded.
-fn disclose(title: &str, note: &str, body: Markup) -> Markup {
+pub(super) fn disclose(title: &str, note: &str, body: Markup) -> Markup {
     html! {
         details.card.disclose {
             summary {
@@ -127,119 +87,54 @@ fn disclose(title: &str, note: &str, body: Markup) -> Markup {
     }
 }
 
-/// Churn (#247): how many leave, after how long, at which moment, with
-/// what friction, who is quiet now, what differs from those who stayed
-/// and who came back (#269).
+/// The daily churn rates, when they are there.
+fn counted(c: &ChurnReport) -> Option<&Daily> {
+    c.daily.as_ref().filter(|d| d.state == State::Counted)
+}
+
+/// Those who left, of those who were active at the start: on the last day
+/// that the curve has, else now.
+fn of_whom(c: &ChurnReport) -> (i64, i64) {
+    match counted(c).and_then(|d| d.days.last()) {
+        Some(day) => (day.churned, day.active_at_start),
+        None => (c.churned_recent, c.active_at_start),
+    }
+}
+
+/// Churn (#247, #1352): how many left day after day, when, what differs from
+/// those who stayed, who is quiet now and who came back (#269).
 pub fn churn(
     p: &ProjectInfo<'_>,
     b: &Board,
     f: &Filters,
-    c: &openlens_engine::ChurnReport,
+    c: &ChurnReport,
     x: &ChurnExtras,
 ) -> Markup {
-    let rate = c.churned_recent as f64 / c.active_at_start.max(1) as f64;
-    let net = c.new_recent + c.resurrected - c.churned_recent;
-    let left = c.leave_week.iter().map(|x| x.1).sum::<i64>().max(1) as f64;
-    let leave: Vec<(String, i64)> = c
-        .leave_week
-        .iter()
-        .map(|(wk, n)| {
-            let l = if *wk >= 12 {
-                "week 12+".to_owned()
-            } else {
-                format!("week {}", wk + 1)
-            };
-            (l, *n)
-        })
-        .collect();
     let pid = p.id;
-    // The churn page is the detail (#409): only "Quiet users" opens its
-    // list below, and the median lifetime the curve on Retention (#619);
-    // the others stay plain on purpose.
-    let tiles = html! {
-        (plain_tile("Churn rate", html! { (pct(rate)) }, format!("{} of {} users active {} days ago left", compact(c.churned_recent), compact(c.active_at_start), c.window)))
-        (plain_tile("Net change", html! { (if net >= 0 { "+" } else { "" }) (compact(net)) }, format!("{} new + {} back − {} gone", compact(c.new_recent), compact(c.resurrected), compact(c.churned_recent))))
-        (kpi_tile(Some("#quiet"), "Quiet users", Kpi {
-            value: html! { (compact(c.quiet_matched)) },
-            graded: None,
-            more: None,
-            sub: quiet_words(c.quiet_filter),
-            moved: None,
-        }))
-        (kpi_tile(Some(&detail_url(pid, "/retention", f)), "Median lifetime", Kpi {
-            value: html! { (match c.median_days {
-                Some(d) => format!("{d} days"),
-                None if c.arrived == 0 => "not known".to_owned(),
-                None => "over 90 days".to_owned(),
-            }) },
-            graded: None,
-            more: None,
-            sub: format!("half the users are gone by then, of the {} first seen in these 90 days; the curve is on Retention", compact(c.arrived)),
-            moved: None,
-        }))
-    };
+    let (left, of) = of_whom(c);
     layout_in(
         "Churn",
         Some(p),
         context_bar(p.id, b, f, "/churn", false),
         html! {
+            (page_head(&PageHead {
+                title: "Churn",
+                about: Some(html! {
+                    "A person has left after " (c.window) " days without activity. The feature map sets this delay (" code { "churn_after_days" } "). Only people who are logged in count."
+                }),
+                line: html! {
+                    strong { (compact(left)) } " of " (compact(of)) (if of == 1 { " person" } else { " people" }) " left: "
+                    (c.window) " days without activity. " a href={ "/p/" (pid) "/map" } { "Where this delay is set" }
+                },
+                actions: html! {},
+            }))
             div.board.people {
-                (head("Churn", html! { "A user has churned after " strong { (c.window) " days" } " without using the app (" code { "churn_after_days" } " in the feature map). Last 90 days, " strong { (f.environment) } ", logged-in users." }))
                 @if let Some(s) = c.suggested.filter(|s| *s != c.window) {
                     p.notice { "9 gaps out of 10 between your users' active days last " strong { (s) " days" } " at most, over " (compact(c.suggested_from)) @if c.suggested_from == 1 { " gap" } @else { " gaps" } ". To follow them, set " code { "churn_after_days: " (s) } ". Nothing changes until the feature map says so." }
                 }
-                (key_numbers(tiles))
-                div.split {
-                    (card("ch-week", "Churned per week", html! {}, html! {
-                        @if c.by_week.is_empty() { p.muted.small { "Nobody has churned in the window." } }
-                        @else { (sparkline(&c.by_week, "Users churned per week")) p.muted.small { "Users whose last active day fell that week." } }
-                    }))
-                    (card("ch-leave", "When they leave", html! {}, html! {
-                        @if leave.is_empty() { p.muted.small { "Nobody has churned yet." } }
-                        @else {
-                            (share_rows(&leave, left))
-                            p.muted.small { "Week of life in which churned users were last active, as a share of those first seen in these 90 days. A spike in week 1 is onboarding; at the end of a trial, the trial." }
-                        }
-                    }))
-                    @if let Some(now) = c.counting { (being_counted("ch-friction", "Friction before leaving", now, &f.tz)) }
-                    @else { (card("ch-friction", "Friction before leaving", html! {}, html! {
-                        p { "On their last active day, " strong { (pct(c.errors_at_end.0)) } " of churned users hit an error, against " (pct(c.errors_at_end.1)) " of users who stayed." }
-                        @if !c.friction.is_empty() {
-                            div.scroll { table {
-                                thead { tr { th scope="col" { "On the last day" } (th_num("Churned")) (th_num("Stayed")) } }
-                                tbody { @for (k, ch, st) in &c.friction {
-                                    tr { th scope="row" { (k) } td.num { strong { (pct(*ch)) } } td.num { (pct(*st)) } }
-                                } }
-                            } }
-                        }
-                        p.small { a href={ "/p/" (pid) "/errors" } { "Errors →" } " · " a href={ "/p/" (pid) "/flows" } { "Feature flow (exits) →" } }
-                        (counted_to(c))
-                    })) }
-                }
-                (differences(c, &f.tz))
-                div #last-place {
-                    @if let Some(now) = c.counting {
-                        (being_counted("lp-h", "The last thing they did", now, &f.tz))
-                    } @else if c.last_place.is_empty() {
-                        (card("lp-h", "The last thing they did", html! {}, html! { p.muted { "Nobody has churned in the window." } }))
-                    } @else {
-                        (TableCard {
-                            label: "The last thing they did",
-                            head: html! { h2 { "The last thing they did" } },
-                            cols: &[Col::Shown("Feature or page"), Col::Num("Churned users"), Col::Num("Share"), Col::Num("Users who stayed"), Col::Hidden("Replay")],
-                            body: html! { @for (place, n, share, base) in &c.last_place {
-                                tr {
-                                    th scope="row" { span.mono { (place) } }
-                                    td.num { (compact(*n)) }
-                                    td.num { strong { (pct(*share)) } }
-                                    td.num { (pct(*base)) }
-                                    td { @if place != "(none)" && !shared() { a href=(crate::explore::filtered_href(pid, "/watch", f, &[("churned_at", place.as_str())])) { "Watch one" } } }
-                                }
-                            } },
-                            foot: html! { div.pad { p.muted.small { "Where churned users were last active, against where users who stayed were last seen. Watch one opens a session that churned there." } (counted_to(c)) } },
-                        }.render())
-                    }
-                }
+                (curve(b, c, x.goal.as_ref()))
+                (when_they_leave(c))
+                (super::churn_compare::compare(pid, f, c))
                 (quiet(pid, f, c, x))
                 @match x.audiences.as_deref() {
                     None => p.muted { "The win-back flags cannot be read now." },
@@ -258,10 +153,174 @@ pub fn churn(
                         foot: html! {},
                     }.render()),
                 }
-                (secondary(c, x, &f.tz))
+                (secondary(pid, f, c, x))
             }
         },
     )
+}
+
+/// The share gone, day after day, in the colour of its goal, or why there is
+/// no curve yet.
+fn curve(b: &Board, c: &ChurnReport, goal: Option<&GoalStanding>) -> Markup {
+    let title = "Churn, per day";
+    let Some(d) = c.daily.as_ref() else {
+        return html! { section.card { h2 { (title) } p.muted { "Could not be read now. Reload to try again." } } };
+    };
+    match d.state {
+        State::BeingCounted => crate::rows::being_counted(
+            title,
+            "These numbers are being counted, once a day. Reload the page in a few minutes to see them.",
+        ),
+        State::TooYoung => html! {
+            section.card {
+                h2 { (title) }
+                p.muted {
+                    "Too early to know: a rate needs people who were here for twice " (c.window) " days."
+                    @if let Some(day) = &d.first_day { " The first number comes on " (crate::tables::day_label(day)) "." }
+                }
+            }
+        },
+        State::WindowTooLong => html! {
+            section.card {
+                h2 { (title) }
+                p.muted { "No curve: the delay of " (c.window) " days is too long for the days that are kept. The number above is that of now." }
+            }
+        },
+        State::Counted if d.days.iter().chain(&d.before).all(|x| x.churned == 0) => html! {
+            section.card { h2 { (title) } p { "Nobody left in these " (d.days.len() + d.before.len()) " days." } }
+        },
+        State::Counted => drawn(b, c, d, goal, title),
+    }
+}
+
+/// The curve itself, with the 28 days before.
+fn drawn(
+    b: &Board,
+    c: &ChurnReport,
+    d: &Daily,
+    goal: Option<&GoalStanding>,
+    title: &str,
+) -> Markup {
+    let days: Vec<Day<'_>> = d
+        .days
+        .iter()
+        .enumerate()
+        .map(|(i, x)| Day {
+            day: &x.day,
+            value: x.churn_rate,
+            before: d.before.get(i).and_then(|x| x.churn_rate),
+        })
+        .collect();
+    let releases: Vec<Release<'_>> = b
+        .newest_releases
+        .iter()
+        .filter_map(|m| {
+            Some(Release {
+                day: m.first_seen.get(..10)?,
+                name: &m.release,
+            })
+        })
+        .collect();
+    let words = goal.map(|g| {
+        let side = if g.higher_is_better { "more" } else { "less" };
+        format!("{} or {side}", crate::goals::kpi_limit(g.target, true))
+    });
+    let last = d.days.last();
+    let now = last.and_then(|x| Some((x.churn_rate?, x.churn_rate_range)));
+    let before = format!("{} days before", d.before.len());
+    html! {
+        section.card aria-labelledby="churn-curve" {
+            div.title-row {
+                h2 id="churn-curve" { (title) }
+                (crate::glossary::bubble("churn-curve-about", "this curve", html! {
+                    "Of the people active at the start, the share gone for " (c.window) " days or more. Whole days in UTC, up to yesterday."
+                    @if let Some(w) = &words { " Goal: " (w) "." }
+                    @if let Some((rate, range)) = now {
+                        " Now " (pct(rate))
+                        @if let Some(r) = range { ", between " (pct(r.low)) " and " (pct(r.high)) }
+                        "."
+                    }
+                    @if goal.is_some_and(|g| g.standing == Standing::Close) { " Too close to call against the goal." }
+                }))
+            }
+            (big_chart(&Chart {
+                name: "Churn",
+                days: &days,
+                before: &before,
+                show: &pct,
+                whole: false,
+                goal: goal.zip(words.as_deref()).map(|(g, words)| GoalLine { target: g.target, words }),
+                standing: goal.map(|g| g.standing).unwrap_or_default(),
+                releases: &releases,
+            }))
+        }
+    }
+}
+
+/// Weeks named one by one before "and later".
+const WEEKS: i64 = 4;
+
+/// The week of life in which those who left were last there: weeks 1 to 4,
+/// then the later ones together. Of the people who arrived in the 90 days,
+/// not of the rate above.
+fn when_they_leave(c: &ChurnReport) -> Markup {
+    let total: i64 = c.leave_week.iter().map(|x| x.1).sum();
+    let in_week = |keep: &dyn Fn(i64) -> bool| -> i64 {
+        c.leave_week
+            .iter()
+            .filter(|(week, _)| keep(*week))
+            .map(|x| x.1)
+            .sum()
+    };
+    let mut bars: Vec<(String, i64)> = (0..WEEKS)
+        .map(|w| (format!("Week {}", w + 1), in_week(&|week| week == w)))
+        .collect();
+    bars.push((
+        format!("Week {} and later", WEEKS + 1),
+        in_week(&|week| week >= WEEKS),
+    ));
+    card(
+        "ch-leave",
+        "When they leave",
+        html! {},
+        html! {
+            @if total == 0 {
+                p.muted { "Nobody who arrived in the last 90 days has left." }
+            } @else {
+                p {
+                    strong { (compact(in_week(&|week| week == 0))) " of " (compact(total)) }
+                    " left in their first week."
+                }
+                (share_rows(&bars, total as f64))
+                p.muted.small { "Weeks between the first visit and the last one, for the " (compact(total)) (if total == 1 { " person" } else { " people" }) " who arrived in the last 90 days and left. The number at the top also counts those who arrived earlier." }
+            }
+        },
+    )
+}
+
+/// The measures beside the rate, and how people left week after week.
+fn in_numbers(pid: &str, f: &Filters, c: &ChurnReport) -> Markup {
+    let net = c.new_recent + c.resurrected - c.churned_recent;
+    html! {
+        div.kpis {
+            (plain_tile("Net change", html! { (if net >= 0 { "+" } else { "" }) (compact(net)) }, format!("{} new + {} back − {} gone", compact(c.new_recent), compact(c.resurrected), compact(c.churned_recent))))
+            (kpi_tile(Some(&detail_url(pid, "/retention", f)), "Median lifetime", Kpi {
+                value: html! { (match c.median_days {
+                    Some(d) => format!("{d} days"),
+                    None if c.arrived == 0 => "not known".to_owned(),
+                    None => "over 90 days".to_owned(),
+                }) },
+                graded: None,
+                more: None,
+                sub: format!("half the users are gone by then, of the {} first seen in these 90 days; the curve is on Retention", compact(c.arrived)),
+                moved: None,
+            }))
+        }
+        @if !c.by_week.is_empty() {
+            (sparkline(&c.by_week, "Users churned per week"))
+            p.muted.small { "Users whose last active day fell that week, over 90 days." }
+        }
+    }
 }
 
 /// The limits in use, in words.
@@ -282,7 +341,7 @@ fn quiet_words(q: openlens_engine::churn::Quiet) -> String {
 /// The users who have not churned, filtered by the reader's own limits: a
 /// table card, with the exports and the win-back flag form for admins once
 /// a limit is chosen.
-fn quiet(pid: &str, f: &Filters, c: &openlens_engine::ChurnReport, x: &ChurnExtras) -> Markup {
+fn quiet(pid: &str, f: &Filters, c: &ChurnReport, x: &ChurnExtras) -> Markup {
     let q = c.quiet_filter;
     let chosen = q != openlens_engine::churn::Quiet::default();
     let typed = |v: Option<i64>| v.map_or_else(String::new, |d| d.to_string());
@@ -355,12 +414,32 @@ fn quiet(pid: &str, f: &Filters, c: &openlens_engine::ChurnReport, x: &ChurnExtr
     }
 }
 
+/// What people met on their last active day: those who left, and those who
+/// stayed.
+fn friction(pid: &str, c: &ChurnReport) -> Markup {
+    html! {
+        div.scroll { table {
+            thead { tr { th scope="col" { "On the last day" } (th_num("Churned")) (th_num("Stayed")) } }
+            tbody { @for (k, ch, st) in &c.friction {
+                tr { th scope="row" { (k) } td.num { strong { (pct(*ch)) } } td.num { (pct(*st)) } }
+            } }
+        } }
+        p.small { a href={ "/p/" (pid) "/errors" } { "Errors →" } " · " a href={ "/p/" (pid) "/flows" } { "Feature flow (exits) →" } }
+        (counted_to(c))
+    }
+}
+
 /// The secondary sections, folded: early features, arrival release,
 /// role, who came back and the exit survey.
-fn secondary(c: &openlens_engine::ChurnReport, x: &ChurnExtras, tz: &str) -> Markup {
+fn secondary(pid: &str, f: &Filters, c: &ChurnReport, x: &ChurnExtras) -> Markup {
+    let tz = &f.tz;
     html! {
+        (disclose("In numbers", "", in_numbers(pid, f, c)))
         @if let Some(now) = c.counting {
             (being_counted("later-h", "Early features, arrival release and who came back", now, tz))
+        }
+        @if c.counting.is_none() && !c.friction.is_empty() {
+            (disclose("Friction before leaving", "on the last active day", friction(pid, c)))
         }
         @if !c.lift.is_empty() {
             (disclose("Features tried in the first 14 days", &format!("{} features", c.lift.len()), html! {
