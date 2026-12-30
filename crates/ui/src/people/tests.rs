@@ -371,10 +371,7 @@ fn acquisition_tabs_mark_one_current_tab_each_and_keep_the_filters() {
         churned: 6,
         ..AcquisitionRow::default()
     }];
-    for (by, last) in [
-        ("channel", false, &FromHome::BeingCounted),
-        ("campaign", true),
-    ] {
+    for (by, last) in [("channel", false), ("campaign", true)] {
         let html = render(acquisition(
             &project(),
             &Board::default(),
