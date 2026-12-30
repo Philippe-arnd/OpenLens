@@ -506,31 +506,6 @@ fn measure(m: Measure, left_after: Option<i64>) -> String {
     }
 }
 
-/// Texts, newest first, with their rating, how their feature was found
-/// and who sent them.
-pub(crate) fn texts(pid: &str, items: &[FeedbackItem], tz: &str) -> Markup {
-    html! {
-        table.plain {
-            thead { tr { th { "Sent" } th { "Rating" } th { "What they wrote" } th { "Placed by" } th { "User" } } }
-            tbody { @for i in items {
-                tr {
-                    td.mono { (local_time(&i.at, tz, false)) }
-                    td.num { (rating(i)) }
-                    td {
-                        @if i.text.is_empty() { span.muted { "No text" } } @else { (i.text) }
-                        @if let Some(from) = heard(i.source) { " " span.muted.small { "(" (from) ")" } }
-                    }
-                    td.muted.small { (placed(i.found)) }
-                    td.mono {
-                        @if i.distinct_id.is_empty() { span.muted { "—" } }
-                        @else { a href={ "/p/" (pid) "/people/" (url_enc(&i.distinct_id)) } { (i.distinct_id) } }
-                    }
-                }
-            } }
-        }
-    }
-}
-
 /// A text's rating: n / 5, *Not great* for the mood check, or a dash.
 fn rating(i: &FeedbackItem) -> Markup {
     html! {
