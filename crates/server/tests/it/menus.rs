@@ -25,6 +25,10 @@ async fn pages_without_a_project_keep_the_account_menu_and_a_projects_entry() {
     let board = body_text(get(&h, "/p/journal/settings", Some(&cookie), false).await).await;
     assert!(board.contains(r#"href="/projects" title="Projects""#));
     assert!(!board.contains(r#"href="/projects" title="Projects" aria-current"#));
+    assert!(
+        board.contains(r#"<a href="/p/default">"#),
+        "the other project"
+    );
     // A viewer gets the menu without Administration.
     let viewer = invite(
         &h,
@@ -33,6 +37,11 @@ async fn pages_without_a_project_keep_the_account_menu_and_a_projects_entry() {
     .await;
     let html = body_text(get(&h, "/projects", Some(&viewer), false).await).await;
     assert!(html.contains(r#"id="me-menu""#) && !html.contains(r#"href="/settings""#));
+    // Nor, in the project switch, a project they may not open (#1305).
+    h.state.meta.create_project("Secret plans", None).unwrap();
+    let html = body_text(get(&h, "/p/default/settings", Some(&viewer), false).await).await;
+    assert!(html.contains(r#"<a href="/p/journal">"#), "{html}");
+    assert!(!html.contains("Secret plans"), "{html}");
 }
 
 /// #897: the account button names the person signed in, with their
