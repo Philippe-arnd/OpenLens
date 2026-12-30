@@ -89,6 +89,12 @@ pub struct UptimeView<'a> {
 }
 
 impl UptimeView<'_> {
+    /// The page has forms for this reader: it loads again by the script of
+    /// the dialogs (`data-reload`), never over what they are typing.
+    pub fn has_forms(&self) -> bool {
+        self.maintenance.admin || self.availability.admin || self.jobs.admin
+    }
+
     /// The page's address with the period, the page of incidents and
     /// *More* as given.
     fn address(&self, pid: &str, range: Option<&str>, before: Option<i64>, more: bool) -> String {
@@ -313,7 +319,7 @@ pub fn uptime(p: &ProjectInfo<'_>, v: &UptimeView<'_>) -> Markup {
             @if v.url.is_none() { (crate::live_screens::app_address_step(p.id)) }
             @if checked || v.availability.repair.is_some() { (crate::slo::how_much(&v.availability)) }
             @if checked && !v.days.is_empty() { (day_by_day(v)) }
-            div.grid.even {
+            div.grid.even data-reload=[v.has_forms().then_some("60")] {
                 @if checked { (answer_time(p, v)) }
                 (check_ins_card(p, &v.jobs))
             }

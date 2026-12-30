@@ -250,7 +250,14 @@ async fn every_link_from_the_menu_works_for_an_admin_and_a_viewer() {
 #[tokio::test]
 async fn the_uptime_refresh_keeps_the_page_of_incidents() {
     let h = harness();
-    let cookie = login_cookie(&h).await;
+    // An admin has forms on this page: the header would load it again over
+    // what they type, so its script does it.
+    let admin = login_cookie(&h).await;
+    let theirs = get(&h, "/p/default/uptime", Some(&admin), false).await;
+    assert!(theirs.headers().get("refresh").is_none());
+    assert!(body_text(theirs).await.contains("data-reload=\"60\""));
+    let who = serde_json::json!({"email": format!("vi{}example.com", '\u{40}'), "role": "viewer", "projects": ["default"]});
+    let cookie = invite(&h, who).await;
     let refresh = |r: &axum::response::Response| {
         r.headers()
             .get("refresh")

@@ -177,6 +177,11 @@ pub(crate) async fn uptime(
         key: &p.api_key,
     };
     let mut r = html_page(StatusCode::OK, openlens_ui::uptime(&info, &view));
+    // The header would load the page again over a form being filled in: the
+    // page of who has forms does it by itself, at the right time.
+    if view.has_forms() {
+        return r;
+    }
     // The refresh stays on the page of incidents being read (#1040), on the
     // period chosen (#1154) and with *More* as it is.
     let kept: Vec<String> = [
