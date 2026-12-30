@@ -6,7 +6,7 @@ pub(super) const ROUTES: &[super::Route] = &[
         "GET",
         "/api/audit",
         "admin",
-        "The audit log. 503 when it cannot be read, never an empty log.",
+        "The audit log, newest first. ?text=, ?project=, ?actor= (a part of a name, an email or a token's label), ?limit= (1000 at most) and ?before= an entry's id, given as `before` when there is more. 503 when it cannot be read, never an empty log.",
     ),
     (
         "GET",

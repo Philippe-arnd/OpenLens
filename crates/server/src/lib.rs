@@ -19,6 +19,7 @@ mod apierr;
 mod approvals;
 mod ask;
 mod audience;
+mod audit_log;
 mod auth;
 pub mod backup;
 mod backups;

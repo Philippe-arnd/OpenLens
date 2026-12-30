@@ -499,11 +499,11 @@ pub(crate) async fn board_of(
         week,
         curves,
         mood,
-        performance,
         today,
         movement,
         features_before,
         top_errors,
+        performance,
     ) = futures::join!(
         board_kept::unless_kept(q, project, &users_sql, !blocks.has(Block::Users)),
         board_kept::unless_kept(q, project, &sessions_sql, skip(Block::Sessions)),
@@ -521,11 +521,11 @@ pub(crate) async fn board_of(
         week,
         only(every, curves),
         only(every, mood),
-        only(every && !reuse, Box::pin(performance)),
         only(every, today),
         only(every, movement),
         features_before,
         only(every, top_errors),
+        only(every && !reuse, Box::pin(performance)),
     );
 
     let mut unread = Unread::default();
@@ -615,8 +615,8 @@ pub(crate) async fn board_of(
         .map(|r| (text(r, "date").unwrap_or_default(), int(r, "n")))
         .collect();
     b.curves = unread.take(BoardBlock::Curves, curves)?.flatten();
-    b.performance = unread.take(BoardBlock::Performance, performance)?.flatten();
     b.movement = unread.take(BoardBlock::Movement, movement)?.flatten();
+    b.performance = unread.take(BoardBlock::Performance, performance)?.flatten();
     b.vitals = unread
         .take(BoardBlock::Vitals, vitals)?
         .map(|r| r.rows)
@@ -791,7 +791,7 @@ pub(crate) async fn board_of(
             q,
             project,
             f,
-            &curve_reads,
+            &people,
             curve_plan.as_ref().filter(|_| !reuse),
             &top_features,
         ),

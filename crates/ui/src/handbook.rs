@@ -21,7 +21,7 @@ fn with_code(s: &str) -> Markup {
 /// yet, or the map could not be read).
 pub fn handbook_page(p: &ProjectInfo<'_>, h: Option<&Handbook>, error: Option<&str>) -> Markup {
     let markdown = format!("/p/{}/handbook.md", p.id);
-    let map = format!("/p/{}/features", p.id);
+    let map = format!("/p/{}/map", p.id);
     layout(
         "Handbook",
         Some(p),
@@ -192,7 +192,7 @@ mod tests {
         // No map: why, and the way to the feature map.
         let html = handbook_page(&p, None, Some("No feature map yet.")).into_string();
         assert!(html.contains("No feature map yet."), "{html}");
-        assert!(html.contains("href=\"/p/p1/features\""), "{html}");
+        assert!(html.contains("href=\"/p/p1/map\""), "{html}");
         assert!(!html.contains("handbook.md"), "{html}");
     }
 }

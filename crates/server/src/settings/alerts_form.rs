@@ -77,6 +77,7 @@ pub(crate) async fn alerts(
         },
         email: f.email.as_deref() == Some("on"),
     };
+    let set = a.clone();
     let input = alerts::SetSettingsInput {
         project: id.clone(),
         settings: a,
@@ -91,7 +92,8 @@ pub(crate) async fn alerts(
     };
     match done {
         Ok(()) => {
-            crate::privacy::audit(&state, &headers, Some(&id), "alerts.update", "");
+            let said = crate::audit_log::alerts(&set);
+            crate::privacy::audit(&state, &headers, Some(&id), "alerts.update", &said);
             Redirect::to(&format!("/p/{id}/settings/alerts?done=alerts")).into_response()
         }
         Err(Error::NotFound) => oops("No such project."),
@@ -118,6 +120,7 @@ pub(crate) async fn alerts(
 pub(crate) async fn alerts_test(
     _: crate::access::ProjectWrite,
     State(state): State<AppState>,
+    headers: HeaderMap,
     Path(id): Path<String>,
 ) -> Response {
     let sent = match alerts::Test::run(&state, &Caller::default(), project_input(&id)).await {
@@ -128,6 +131,7 @@ pub(crate) async fn alerts_test(
     if sent.is_empty() {
         return Redirect::to(&format!("/p/{id}/settings/alerts?done=test-none")).into_response();
     }
+    crate::audit_log::tested_all(&state, &headers, &id, sent.len());
     let failed: Vec<String> = sent
         .iter()
         .filter_map(|d| d.error.as_ref().map(|e| format!("{}: {e}", d.channel)))
