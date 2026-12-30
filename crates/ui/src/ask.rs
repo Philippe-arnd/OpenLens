@@ -36,6 +36,36 @@ pub struct AskTurn {
     /// What the numbers do not prove, in one sentence.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub limit: Option<String>,
+    /// The curve behind the answer, when it rests on one (#1435).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chart: Option<AskChart>,
+    /// It was given the names of feedback themes, which can echo what a
+    /// person wrote: the conversation goes when somebody is erased (D-431).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub themes: bool,
+}
+
+/// One measure a day behind an answer (#1435): numbers of the whole project
+/// and the names of its releases, as the server read them. Its texts are
+/// data, to escape.
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize, PartialEq)]
+#[serde(default)]
+pub struct AskChart {
+    /// What the values are, as a title.
+    pub title: String,
+    /// The values are shares from 0 to 1, not counts.
+    pub share: bool,
+    /// The first day of `now` (UTC, `YYYY-MM-DD`): a value for each day.
+    pub from: String,
+    /// The days asked about. None on a day with nothing to take a share of.
+    pub now: Vec<Option<f64>>,
+    /// The first day of `before`; empty without it.
+    pub before_from: String,
+    /// As many days before them; empty when nothing was measured then.
+    pub before: Vec<Option<f64>>,
+    /// The releases that went out over `now`: the place of its day in `now`,
+    /// and its name.
+    pub releases: Vec<(usize, String)>,
 }
 
 /// A number behind an answer, with where it comes from: written by the

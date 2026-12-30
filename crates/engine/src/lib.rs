@@ -178,6 +178,7 @@ mod task_value;
 mod tasks;
 pub mod teams;
 pub mod tracking;
+pub mod trend;
 pub mod ttfb;
 mod unavailable;
 pub mod unhappy;

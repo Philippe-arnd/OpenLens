@@ -316,3 +316,82 @@ async fn the_facts_of_an_answer_are_the_servers() {
     assert!(sent.contains("4,000 people came."), "{sent}");
     assert!(!sent.contains("f99"), "{sent}");
 }
+
+/// The three lookups of a curve, a page and the feedback give the model
+/// numbers and names of the app; one that fails says so, and has no fact
+/// (#1435).
+#[tokio::test]
+async fn no_text_of_a_user_and_no_id_is_sent_and_the_curve_is_kept() {
+    let mut h = harness();
+    super::voice::put_map(
+        &h,
+        "features:\n  - key: export\n    name: Export\n    entry: { routes: ['/export'] }\n",
+    )
+    .await;
+    let at = (chrono::Utc::now() - chrono::Duration::days(2)).to_rfc3339();
+    let event = |i: usize, name: &str, props: serde_json::Value| {
+        serde_json::json!({ "event": name, "distinct_id": format!("planted-user-{i}"),
+            "session_id": format!("planted-session-{i}"), "timestamp": at, "properties": props })
+    };
+    let mut all = Vec::new();
+    for i in 0..6 {
+        let on = |more: &str| {
+            let mut props = serde_json::json!({ "$pathname": "/export", "$tag": "button" });
+            props["$text"] = more.into();
+            props
+        };
+        all.push(event(i, "$identify", serde_json::json!({})));
+        all.push(event(i, "$pageview", on("")));
+        all.push(event(i, "$click", on("Start")));
+        if i == 0 {
+            all.push(event(i, "$click", on("Planted Name")));
+        }
+        let said =
+            serde_json::json!({ "$text": "planted words", "$about": "export", "$rating": 2 });
+        all.push(event(i, "$feedback", said));
+    }
+    super::voice::capture(&h, all).await;
+    let looks = calls(&[
+        ("trend", serde_json::json!({ "feature": "export" })),
+        ("trend", serde_json::json!({ "measure": "sessions" })),
+        ("page", serde_json::json!({ "path": "/export" })),
+        ("feedback", serde_json::json!({})),
+    ]);
+    let again = calls(&[("page", serde_json::json!({ "path": "/export" }))]);
+    let said = "Six people.\nFACTS: f1, f3\nLIMIT: Few people.";
+    let m = model(vec![looks, says(said, 5), again, says(said, 5)]).await;
+    m.go.add_permits(4);
+    let owner = ask_with(&h, &m).await;
+    let s = post_form(&h, "/p/default/ask", &owner, QUESTION).await;
+    assert_eq!(s, StatusCode::SEE_OTHER);
+    let sent = m.last.lock().unwrap().clone();
+    for given in [
+        "people used Export",
+        "clicks on Start",
+        "about Export",
+        "rated 2 of 5",
+    ] {
+        assert!(sent.contains(given), "{given}: {sent}");
+    }
+    for hidden in ["planted", "Planted"] {
+        assert!(!sent.contains(hidden), "{sent}");
+    }
+    let turn = &kept(&h)[0];
+    let chart = &turn["chart"];
+    let now = chart["now"].as_array().unwrap();
+    assert!(now.iter().any(|v| v.as_f64() == Some(6.0)), "{chart}");
+    // Nobody came before: there is no second curve.
+    assert_eq!(chart["before"].as_array().unwrap().len(), 0, "{chart}");
+    assert!(
+        chart["title"].as_str().unwrap().contains("Export"),
+        "{chart}"
+    );
+
+    h.state.query = h.state.query.failing_for_tests(&["'$click'"]);
+    let s = post_form(&h, "/p/default/ask", &owner, "question=again").await;
+    assert_eq!(s, StatusCode::SEE_OTHER);
+    let sent = m.last.lock().unwrap().clone();
+    assert!(sent.contains("could not be read"), "{sent}");
+    let turn = &kept(&h)[1];
+    assert!(turn["facts"].is_null() && turn["chart"].is_null(), "{turn}");
+}

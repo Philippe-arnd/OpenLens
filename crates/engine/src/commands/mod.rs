@@ -197,6 +197,9 @@ pub const REGISTRY: &[Spec] = &[
     spec::<ask::Sql>(),
     spec::<ask::Vitals>(),
     spec::<ask::Goals>(),
+    spec::<ask::lookups::GetTrend>(),
+    spec::<ask::lookups::GetPage>(),
+    spec::<ask::lookups::GetFeedback>(),
     spec::<flags::List>(),
     spec::<flags::Update>(),
     // Explore (#507).

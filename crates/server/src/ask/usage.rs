@@ -10,18 +10,23 @@ pub(super) fn history_key(user: &str) -> String {
 }
 
 /// Delete the conversations of `project` that name one of `ids`, people
-/// erased (D-303). Blocking.
+/// erased (D-303), and those given the names of feedback themes, since one
+/// can echo what somebody erased wrote (D-431). Blocking.
 pub(crate) fn forget_people<'a>(
     state: &AppState,
     project: &str,
     ids: impl Iterator<Item = &'a String>,
 ) -> Result<(), String> {
     let ids: Vec<Named> = ids.map(|id| Named::new(id)).collect();
+    let themes = |v: &Value| {
+        let mut turns = v.as_array().into_iter().flatten();
+        !ids.is_empty() && turns.any(|t| t["themes"] == true)
+    };
     let n = state
         .meta
         .delete_project_settings(project, CONVERSATION, |stored| {
             // One that cannot be read is no conversation any more.
-            serde_json::from_str(stored).map_or(true, |v: Value| says(&v, &ids))
+            serde_json::from_str(stored).map_or(true, |v: Value| themes(&v) || says(&v, &ids))
         })
         .map_err(|e| e.to_string())?;
     if n > 0 {
@@ -251,6 +256,8 @@ mod tests {
             more_pending: Vec::new(),
             facts: Vec::new(),
             limit: None,
+            chart: None,
+            themes: false,
         }
     }
 
@@ -305,6 +312,12 @@ mod tests {
             }
             change_history(&state, "p", user, |all| all.push(t)).unwrap();
         }
+        // The name of a theme can echo what the person wrote.
+        let mut themed = turn("What do people say?".into());
+        themed.themes = true;
+        change_history(&state, "p", "themed", |all| all.push(themed)).unwrap();
+        forget_people(&state, "p", std::iter::empty()).unwrap();
+        assert_eq!(history(&state, "p", "themed").unwrap().len(), 1);
         // Another project, where the same id is someone else.
         change_history(&state, "q", "said", |all| all.push(turn("ana b".into()))).unwrap();
         state
@@ -314,8 +327,8 @@ mod tests {
         forget_people(&state, "p", [&"ana b".to_owned()].into_iter()).unwrap();
         let left = |project: &str, user: &str| history(&state, project, user).unwrap().len();
         assert_eq!(
-            ["said", "address", "fact", "limit", "other"].map(|u| left("p", u)),
-            [0, 0, 0, 0, 2]
+            ["said", "address", "fact", "limit", "themed", "other"].map(|u| left("p", u)),
+            [0, 0, 0, 0, 0, 2]
         );
         assert_eq!(left("q", "said"), 1);
         assert!(

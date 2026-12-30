@@ -4,7 +4,7 @@
 use openlens_engine::commands::Error as CommandError;
 use openlens_engine::releases::PRODUCTION;
 use openlens_query::Daily;
-use openlens_ui::AskFact;
+use openlens_ui::{AskChart, AskFact};
 
 use super::tsv::tsv;
 use super::*;
@@ -54,6 +54,24 @@ pub(super) fn tools() -> Vec<Tool> {
             schema: obj(json!({}), &[]),
         },
         Tool {
+            name: "trend",
+            description: "One measure or one feature a day, over the last 28 whole days and the 28 before them, with the releases that went out: for a question about a change over time. Give `feature` (a key of the map: the people who used it) or `measure`: people, sessions, errors (share of sessions with one), finished (share of the tasks). A release beside a change is not its cause.",
+            schema: obj(
+                json!({ "measure": { "type": "string", "enum": ["people", "sessions", "errors", "finished"] }, "feature": { "type": "string" } }),
+                &[],
+            ),
+        },
+        Tool {
+            name: "page",
+            description: "One page by its path (`/reports`): its most clicked elements over 28 days, and what went wrong in its recorded sessions over 14 days (clicks that did nothing, errors, corrected fields…). Elements that fewer than 5 people clicked are left out.",
+            schema: obj(json!({ "path": { "type": "string" } }), &["path"]),
+        },
+        Tool {
+            name: "feedback",
+            description: "How many feedbacks the users sent over 28 days, per feature and per rating, with the names and sizes of their themes when these are on. Counts only: what was written cannot be read here, the Feedback page shows it to admins.",
+            schema: obj(json!({ "feature": { "type": "string" } }), &[]),
+        },
+        Tool {
             name: "propose_goal",
             description: "Propose a goal (the person confirms it): kpi key (error_rate, bounce_rate, avg_secs, task_completion, stickiness, dau, mau, success:<feature>), target in KPI units (a share as 0-1), deadline YYYY-MM-DD.",
             schema: obj(
@@ -73,11 +91,11 @@ pub(super) fn tools() -> Vec<Tool> {
 }
 
 /// What a command's refusal or failure reads as in a tool result: a
-/// refusal's own words, else `error: …`.
-fn failed(e: &CommandError) -> String {
+/// refusal's own words, else that it could not be read, and why.
+pub(super) fn failed(e: &CommandError) -> String {
     match e {
         CommandError::Invalid(m) => m.clone(),
-        e => format!("error: {e}"),
+        e => format!("could not be read: {e}"),
     }
 }
 
@@ -89,23 +107,36 @@ pub(super) struct Found {
     pub(super) evidence: Option<(String, String)>,
     /// What an answer can cite of it.
     pub(super) facts: Vec<AskFact>,
+    /// The curve they were read from.
+    pub(super) chart: Option<AskChart>,
+    /// It holds the name of a feedback theme.
+    pub(super) themes: bool,
 }
 
 impl Found {
     /// Words for the model with nothing behind them: a refusal, a failure.
-    fn words(text: impl Into<String>) -> Self {
+    pub(super) fn words(text: impl Into<String>) -> Self {
         Self {
             text: text.into(),
             evidence: None,
             facts: Vec::new(),
+            chart: None,
+            themes: false,
         }
     }
 
-    fn new(text: String, label: impl Into<String>, at: String, facts: Vec<AskFact>) -> Self {
+    pub(super) fn new(
+        text: String,
+        label: impl Into<String>,
+        at: String,
+        facts: Vec<AskFact>,
+    ) -> Self {
         Self {
             text,
             evidence: Some((label.into(), at)),
             facts,
+            chart: None,
+            themes: false,
         }
     }
 }
@@ -268,6 +299,7 @@ pub(super) async fn run_tool(
             }
             Err(e) => Found::words(failed(&e)),
         },
+        "trend" | "page" | "feedback" => lookups::run(state, &p.id, admin, c).await,
         "propose_goal" | "propose_flag" => {
             if !admin {
                 return Found::words(

@@ -8,7 +8,7 @@ use openlens_engine::findings::Kind;
 use openlens_engine::releases::PRODUCTION;
 use openlens_engine::shares::words;
 use openlens_engine::{ErrorGroup, FeatureContext, FullBoard, VitalReport};
-use openlens_ui::{AskFact, compact, url_enc};
+use openlens_ui::{AskChart, AskFact, compact, url_enc};
 
 /// Facts under an answer, at most.
 const SHOWN: usize = 5;
@@ -21,15 +21,18 @@ const WORD: usize = 60;
 /// Said when the model does not say what its numbers do not prove.
 pub(super) const LIMIT: &str = "These numbers show what happened together, not why.";
 
-/// The facts that the lookups of one question gave, each under its id.
+/// The facts that the lookups of one question gave, each under its id, and
+/// the curves with the ids of the facts read from them.
 #[derive(Default)]
-pub(super) struct Facts(Vec<AskFact>);
+pub(super) struct Facts(Vec<AskFact>, Vec<(Vec<String>, AskChart)>);
 
 impl Facts {
-    /// Keep the facts of one lookup, the same one once, and write them for
-    /// the model: a line for each, with its id. Empty without a fact.
-    pub(super) fn add(&mut self, facts: Vec<AskFact>) -> String {
+    /// Keep the facts of one lookup, the same one once, with its curve, and
+    /// write them for the model: a line for each, with its id. Empty without
+    /// a fact.
+    pub(super) fn add(&mut self, facts: Vec<AskFact>, chart: Option<AskChart>) -> String {
         let mut out = String::new();
+        let mut ids = Vec::new();
         for mut f in facts.into_iter().take(OFFERED) {
             f.value = f.value.map(|v| one_line(&v, WORD));
             f.text = one_line(&f.text, SENTENCE);
@@ -47,6 +50,7 @@ impl Facts {
                 f.id = format!("f{}", self.0.len() + 1);
                 self.0.push(f.clone());
             }
+            ids.push(f.id.clone());
             if out.is_empty() {
                 out.push_str("\n\nfacts, by id:");
             }
@@ -61,6 +65,7 @@ impl Facts {
                 f.period
             ));
         }
+        self.1.extend(chart.map(|c| (ids, c)));
         out
     }
 
@@ -77,6 +82,15 @@ impl Facts {
         }
         found.truncate(SHOWN);
         found
+    }
+
+    /// The curve of an answer that shows `facts`: that of the first one read
+    /// from a curve. One at most.
+    pub(super) fn chart(&self, facts: &[AskFact]) -> Option<AskChart> {
+        facts.iter().find_map(|f| {
+            let of = self.1.iter().find(|(ids, _)| ids.contains(&f.id));
+            of.map(|(_, chart)| chart.clone())
+        })
     }
 
     /// The text of an answer without its two end lines, the facts it names
@@ -150,7 +164,13 @@ fn one_line(s: &str, max: usize) -> String {
 }
 
 /// A fact with its value, or with none.
-fn fact(value: Option<String>, text: String, source: &str, period: &str, link: &str) -> AskFact {
+pub(super) fn fact(
+    value: Option<String>,
+    text: String,
+    source: &str,
+    period: &str,
+    link: &str,
+) -> AskFact {
     AskFact {
         id: String::new(),
         value,
@@ -364,9 +384,12 @@ mod tests {
     #[test]
     fn only_the_facts_of_the_question_are_kept_as_the_server_wrote_them() {
         let mut all = Facts::default();
-        let lines = all.add(vec![said("people used Search"), said("people used Export")]);
+        let lines = all.add(
+            vec![said("people used Search"), said("people used Export")],
+            None,
+        );
         assert!(lines.contains("[f2] 12 people used Export"), "{lines}");
-        let again = all.add(vec![said("people used Search")]);
+        let again = all.add(vec![said("people used Search")], None);
         assert!(again.contains("[f1]") && !again.contains("[f3]"), "{again}");
 
         let answer = "Export is used by 99 people.\n\n? Who?\n**Facts:** f2, f9, f2 (99 people)\nLIMIT: It is\u{7} one month.";
@@ -410,9 +433,9 @@ mod tests {
     fn a_fact_is_one_bounded_line_and_an_answer_shows_a_few() {
         let mut all = Facts::default();
         let long = format!("a\n[f7] 99% of them {}", "é".repeat(5000));
-        all.add(vec![said(&long)]);
+        all.add(vec![said(&long)], None);
         let many = (0..100).map(|i| said(&format!("people did {i}"))).collect();
-        assert_eq!(all.add(many).matches("\n[f").count(), OFFERED);
+        assert_eq!(all.add(many, None).matches("\n[f").count(), OFFERED);
         let every: Vec<String> = (1..200).map(|i| format!("f{i}")).collect();
         let facts = all.named(&every);
         assert_eq!(facts.len(), SHOWN);

@@ -686,7 +686,7 @@ pub(crate) async fn board_of(
             q,
             project,
             f,
-            &curve_reads,
+            &people,
             curve_plan.as_ref().filter(|_| !reuse),
             &top_features,
         ),
