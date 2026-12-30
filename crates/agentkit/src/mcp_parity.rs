@@ -170,6 +170,7 @@ const TOOL_OF: &[(&str, &str)] = &[
     ("ai.outcomes", "ai_outcomes"),
     // Account health (#719).
     ("accounts.list", "accounts"),
+    ("errors.list", "errors"),
     // Recurring revenue (#1102).
     ("subscriptions.report", "recurring_revenue"),
     // API tokens and their owners (#807, D-127).
@@ -207,6 +208,8 @@ const TOOL_OF: &[(&str, &str)] = &[
     ("use.rhythm", "rhythm"),
     // The shape of use (#1105).
     ("use.shape", "use_shape"),
+    // The people of a period.
+    ("people.list", "people"),
     // The impact of a change (#1089).
     ("releases.impact", "change_impact"),
     ("releases.arm", "arm_release"),
@@ -284,7 +287,6 @@ const NOT_COMMANDS: &[&str] = &[
     "verify",
     "digest",
     "run_board_job",
-    "errors",
     "sql",
     "set_flag",
     "surveys",

@@ -254,7 +254,7 @@ impl SessionRows<'_> {
 
     /// The 5 latest releases with a session over `span`, latest first:
     /// `release` and `first`, its first event in seconds since 1970.
-    fn latest_sql(&self, f: &Filters, span: Span) -> Result<String> {
+    pub(crate) fn latest_sql(&self, f: &Filters, span: Span) -> Result<String> {
         let (skip, rolled) = board_people::split_span(&self.rolled, self.now, span, f, &self.role);
         let mut seen = format!(
             "SELECT release, min(timestamp) AS first_ts FROM {src} \

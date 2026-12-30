@@ -22,6 +22,7 @@ mod alert_rules;
 mod brief;
 mod client;
 mod commands;
+mod errors;
 mod evidence;
 mod export;
 mod findings;
@@ -36,6 +37,7 @@ mod learnings;
 mod maintenance;
 mod orders;
 mod pages;
+mod people;
 mod recurring;
 mod release;
 mod session_digest;
@@ -221,8 +223,10 @@ fn run(cli: Cli) -> Result<bool, String> {
         Command::AgentVisitors(args) => agent_visitors::run(&client()?, args),
         Command::Brief(args) => brief::run(&client()?, args),
         Command::Evidence { action } => evidence::run(&client()?, action),
+        Command::Errors(args) => errors::run(&client()?, args),
         Command::Rhythm(args) => usage::rhythm(&client()?, args),
         Command::UseShape(args) => usage::shape(&client()?, args),
+        Command::People(args) => people::run(&client()?, args),
         Command::Impact(args) => impact::run(&client()?, args),
         Command::Journeys(args) => journeys::run(&client()?, args),
         Command::KpiReport {

@@ -77,6 +77,7 @@ mod openapi;
 mod orders;
 mod otlp;
 mod password;
+mod people_api;
 mod population;
 mod portfolio;
 mod privacy;
@@ -274,6 +275,7 @@ pub fn router(state: AppState) -> Router {
         .merge(feedback::routes())
         .merge(findings::routes())
         .merge(accounts::routes())
+        .merge(people_api::routes())
         .merge(subscriptions::routes())
         // What the framework refuses under /api answers JSON too (#1188),
         // before it is compressed.

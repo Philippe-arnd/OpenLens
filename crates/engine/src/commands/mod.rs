@@ -33,6 +33,7 @@ pub mod delivery;
 pub mod dependencies;
 pub mod deploys;
 pub mod documents;
+pub mod errors;
 pub mod evidence;
 pub mod explore;
 pub mod features;
@@ -54,6 +55,7 @@ pub mod maintenance;
 pub mod mood;
 pub mod orders;
 pub mod pages;
+pub mod people;
 pub mod portfolio;
 pub mod release_notes;
 pub mod releases;
@@ -283,6 +285,8 @@ pub const REGISTRY: &[Spec] = &[
     spec::<storage::BringBack>(),
     // The portfolio across projects (#717).
     spec::<portfolio::Get>(),
+    // The errors of a period.
+    spec::<errors::List>(),
     // What users say (#718).
     spec::<feedback::List>(),
     spec::<feedback::Record>(),
@@ -343,6 +347,8 @@ pub const REGISTRY: &[Spec] = &[
     spec::<usage::Rhythm>(),
     // The shape of use (#1105).
     spec::<usage::Shape>(),
+    // The people of a period.
+    spec::<people::List>(),
     // The journeys people really take, as a test spec (#1093).
     spec::<journeys::Export>(),
 ];

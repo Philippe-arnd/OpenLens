@@ -354,6 +354,10 @@ pub(super) enum Command {
         #[command(subcommand)]
         action: crate::evidence::EvidenceCmd,
     },
+    /// The errors of a period (JSON): 20 groups at most, when each was first
+    /// seen, whether it came back since the newest release, and the share of
+    /// the sessions with an error against the period before.
+    Errors(crate::errors::ErrorsArgs),
     /// How often people come back to the app and to each feature (#1098,
     /// JSON): daily, weekly, monthly or not known, with the range, the
     /// sample and the windows that fit. It changes nothing by itself.
@@ -362,6 +366,9 @@ pub(super) enum Command {
     /// … N days of the last period, and per period how many are new, back,
     /// stayed or left.
     UseShape(crate::usage::ShapeArgs),
+    /// The people of a period (JSON), 50 per page: the days each was active,
+    /// their role and account, and who is new, back or left.
+    People(crate::people::PeopleArgs),
     /// The sessions browsing agents made (#1094, JSON), apart from people,
     /// with their task success, and the clicked controls with no
     /// accessible name.

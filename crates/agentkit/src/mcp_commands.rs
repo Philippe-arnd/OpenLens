@@ -36,7 +36,7 @@ pub(crate) fn at(args: &Value, tail: &str) -> String {
 }
 
 /// `tail` with the string arguments `keys` that were given as its query.
-fn query(args: &Value, tail: &str, keys: &[&str]) -> String {
+pub(crate) fn query(args: &Value, tail: &str, keys: &[&str]) -> String {
     let q: Vec<String> = keys
         .iter()
         .filter_map(|k| s(args, k).map(|v| format!("{k}={}", enc(&v))))

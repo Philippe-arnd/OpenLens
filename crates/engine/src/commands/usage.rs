@@ -79,6 +79,20 @@ fn short_text(value: Option<&str>, what: &str) -> Result<Option<String>, Error> 
     }
 }
 
+/// The period a request names, `week`, `month` or `quarter`; none when it
+/// names none.
+pub(super) fn period(value: Option<&str>) -> Result<Option<Cadence>, Error> {
+    match value.map(str::trim) {
+        None | Some("") => Ok(None),
+        Some("week") => Ok(Some(Cadence::Daily)),
+        Some("month") => Ok(Some(Cadence::Weekly)),
+        Some("quarter") => Ok(Some(Cadence::Monthly)),
+        Some(_) => Err(Error::Invalid(
+            "period must be week, month or quarter".to_owned(),
+        )),
+    }
+}
+
 /// `use.shape`: how many days people are active, and who came and left.
 pub struct Shape;
 
@@ -93,17 +107,7 @@ impl Command for Shape {
         _: &Caller,
         input: ShapeInput,
     ) -> Result<use_shape::Shape, Error> {
-        let period = match input.period.as_deref().map(str::trim) {
-            None | Some("") => None,
-            Some("week") => Some(Cadence::Daily),
-            Some("month") => Some(Cadence::Weekly),
-            Some("quarter") => Some(Cadence::Monthly),
-            Some(_) => {
-                return Err(Error::Invalid(
-                    "period must be week, month or quarter".to_owned(),
-                ));
-            }
-        };
+        let period = period(input.period.as_deref())?;
         let account = short_text(input.account.as_deref(), "account")?;
         let asked = short_text(input.feature.as_deref(), "feature")?;
         let p = host.project(&input.project).await.ok_or(Error::NotFound)?;
