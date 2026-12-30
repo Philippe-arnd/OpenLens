@@ -80,6 +80,7 @@ fn render(ctx: &FeatureContext, tab: &str) -> String {
         feedback: None,
         health: Some(&health),
         searches: None,
+        ai: None,
     })
     .into_string();
     let digit = |c: char| c.is_ascii_digit();
@@ -109,8 +110,9 @@ async fn a_tab_reads_only_what_it_shows_and_shows_what_it_did() {
     for (tab, needles) in [
         (
             "overview",
-            &["beta-x", "on for 100% of its users", "fall back to"][..],
+            &["beta-x", "on for 100% of its users", "More about Reading"][..],
         ),
+        ("use", &["fall back to", "Paths to its success"]),
         ("errors", &["Boom"]),
         ("flags", &["beta-x", "100% of its users", "50%"]),
         ("releases", &["1.2.0", "50%"]),

@@ -406,9 +406,11 @@ async fn map_health_finds_planted_defects_and_versions_keep_author_and_message()
         page.contains("href=\"/p/default/map\">Feature map"),
         "{page}"
     );
-    assert!(page.contains("aria-current=\"page\">Overview"), "{page}");
+    assert!(page.contains("More about Reading"), "{page}");
+    let used = "/p/default/features/reading?tab=use";
+    let used = body_text(get(&h, used, Some(&owner), false).await).await;
     assert!(
-        page.contains("href=\"/p/default/features/edit\""),
+        used.contains("href=\"/p/default/features/edit\""),
         "a related feature links"
     );
     let hist = body_text(
@@ -421,7 +423,7 @@ async fn map_health_finds_planted_defects_and_versions_keep_author_and_message()
         .await,
     )
     .await;
-    assert!(hist.contains("aria-current=\"page\">History") && hist.contains("Map versions"));
+    assert!(hist.contains("‹ Back to Reading") && hist.contains("Map versions"));
     // Every tab carries the filters and has its own view (#411).
     assert!(
         page.contains("/p/default/features/reading?tab=errors&amp;env="),

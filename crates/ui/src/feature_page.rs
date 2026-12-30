@@ -1,7 +1,7 @@
 //! One feature's page (#411): `Projects › project › Product › Feature map ›
-//! area › feature`, with tabs (Overview, Flow, Errors, Replays, Flags,
-//! Releases, History), each carrying the board filters. The breadcrumb and
-//! the tabs are the shared components (#402, #403).
+//! area › feature`. The overview ends with a list of its parts (errors,
+//! recorded sessions, flags, releases, map versions, how it is used), each
+//! at its own address with the board filters and a link back (#1364).
 
 use super::*;
 
@@ -13,9 +13,9 @@ pub struct FeaturePage<'a> {
     pub feature: &'a openlens_featuremap::Feature,
     /// Its numbers, findings and neighbours.
     pub ctx: &'a openlens_engine::FeatureContext,
-    /// The tab: one of [`TABS`].
+    /// The part shown: one of [`TABS`].
     pub tab: &'a str,
-    /// The board filters, carried by every tab and link.
+    /// The board filters, carried by every link.
     pub filters: &'a Filters,
     /// Of `ctx.sessions`, the ones with a recording.
     pub replays: &'a [&'a openlens_engine::maphealth::FeatureSession],
@@ -25,32 +25,36 @@ pub struct FeaturePage<'a> {
     pub prev: Option<(&'a str, &'a str)>,
     /// See `prev`.
     pub next: Option<(&'a str, &'a str)>,
-    /// Its funnel and paths to success, on the Overview tab (#620); `None`
-    /// on the other tabs, or when they could not be computed.
+    /// Its funnel and paths to success, on *How it is used* (#620); `None`
+    /// elsewhere, or when they could not be computed.
     pub paths: Option<&'a openlens_engine::FeaturePaths>,
-    /// How long its tasks take, on the Overview tab (#1198); `None` on the
-    /// other tabs, or when it could not be read. Read, it can still be
+    /// How long its tasks take, on *How it is used* (#1198); `None`
+    /// elsewhere, or when it could not be read. Read, it can still be
     /// none: no task to time.
     pub task_time: Option<Option<&'a openlens_engine::TaskTime>>,
     /// What its users said, last 30 days (#718): counts for everyone, the
     /// texts for admins; `None` on the other tabs or when unreadable.
     pub feedback: Option<&'a openlens_engine::feedback::FeedbackReport>,
-    /// Its health in words (#1062), on the Overview tab; `None` on the
-    /// other tabs or when it could not be computed.
+    /// Its health in words (#1062), on the overview; `None` elsewhere or
+    /// when it could not be computed.
     pub health: Option<&'a openlens_engine::feature_health::FeatureHealth>,
-    /// Its searches with no result and the help asked for (#1104), on the
-    /// Overview tab: the texts for admins only.
+    /// Its searches with no result and the help asked for (#1104), on
+    /// *How it is used*: the texts for admins only.
     pub searches: Option<&'a openlens_engine::searches::Searches>,
+    /// What becomes of its AI answers (#1101), on *How it is used*; `None`
+    /// elsewhere, without any, or when it could not be read.
+    pub ai: Option<&'a openlens_engine::ai_outcomes::AiFeature>,
 }
 
-/// The tabs of a feature page (`?tab=`), the first being the default.
+/// The parts of a feature page (`?tab=`), the first being the default.
 pub const TABS: &[&str] = &[
-    "overview", "errors", "replays", "flags", "releases", "history",
+    "overview", "errors", "replays", "flags", "releases", "history", "use",
 ];
 
 /// The parts of [`FeaturePage::ctx`] that `tab` shows, by the names of
 /// [`openlens_engine::maphealth::PARTS`]: the only ones that the server
-/// reads for it. A tab that shows more has to name it here.
+/// reads for it. A tab that shows more has to name it here. The health of
+/// the map, a long read, is for *How it is used* only.
 #[must_use]
 pub fn tab_parts(tab: &str) -> &'static [&'static str] {
     match tab {
@@ -59,7 +63,8 @@ pub fn tab_parts(tab: &str) -> &'static [&'static str] {
         "flags" => &["flags"],
         "releases" => &["releases"],
         "history" => &[],
-        _ => &["map", "flags"],
+        "use" => &["map"],
+        _ => &["flags"],
     }
 }
 
@@ -93,16 +98,28 @@ pub fn feature_page(v: &FeaturePage<'_>) -> Markup {
         }
     };
     let flow = detail_url(pid, &format!("/flows?from={}", url_enc(&f.key)), fl);
-    let tabs: Vec<(String, &str, bool)> = vec![
-        (at("overview"), "Overview", v.tab == "overview"),
-        (flow, "Flow", false),
-        (at("errors"), "Errors", v.tab == "errors"),
-        (at("replays"), "Replays", v.tab == "replays"),
-        (at("flags"), "Flags", v.tab == "flags"),
-        (at("releases"), "Releases", v.tab == "releases"),
-        (at("history"), "History", v.tab == "history"),
+    let parts = [
+        (at("errors"), "Errors", "In the sessions that used it"),
+        (
+            at("replays"),
+            "Sessions to watch",
+            "The latest recorded ones that used it",
+        ),
+        (at("flags"), "Flags", "On while it was used"),
+        (at("releases"), "Releases", "Its use in each one"),
+        (
+            at("history"),
+            "Map versions",
+            "When the feature map changed",
+        ),
+        (flow, "Feature flow", "What people do after it"),
+        (
+            at("use"),
+            "How it is used",
+            "Its pages, funnel, paths, task time, searches and the features around it",
+        ),
     ];
-    // Prev / next stay on the same tab.
+    // Prev / next stay on the same part.
     let prev_next = |k: &str| {
         let path = format!("/features/{}", url_enc(k));
         if v.tab == "overview" {
@@ -139,7 +156,7 @@ pub fn feature_page(v: &FeaturePage<'_>) -> Markup {
                     }
                 }
             }, html! {}))
-            (components::tabs(&f.name, &tabs))
+            @if v.tab != "overview" { p.small { a href=(at("overview")) { "‹ Back to " (f.name) } } }
             @if v.tab == "errors" {
                 section.card.wide {
                     h2.coral { (icon("alert")) "Errors in sessions that used it" }
@@ -190,7 +207,7 @@ pub fn feature_page(v: &FeaturePage<'_>) -> Markup {
                         @if let Some(x) = v.ctx.unread.iter().find(|x| x.part == "users") {
                             p.muted.small { "The share of its users who had each flag on could not be read: " (x.reason.words()) "." }
                         }
-                        p.muted.small { "From the flags the SDK reports on each event. Compare with the feature's overall success on the Overview tab." }
+                        p.muted.small { "From the flags the SDK reports on each event. Compare with the feature's overall success, on its page." }
                     }
                 }
             } @else if v.tab == "releases" {
@@ -242,21 +259,7 @@ pub fn feature_page(v: &FeaturePage<'_>) -> Markup {
                     }
                     @if !f.renamed_from.is_empty() { p.small { "Formerly: " @for (i, k) in f.renamed_from.iter().enumerate() { @if i > 0 { ", " } code { (k) } } } }
                 }
-            } @else {
-                // The mockup's order (#1062): the signals behind the
-                // verdict, where people struggle, its pages, who uses it
-                // and what changed it; then the rest of its context.
-                @match health {
-                    Some(h) => {
-                        (crate::feature_health::signals(h))
-                        (crate::feature_health::targets(h))
-                        @if let Some(x) = &h.measures.ai { (crate::ai_outcomes::card(x, openlens_engine::feature_health::DAYS)) }
-                        (crate::feature_health::struggle(pid, h))
-                        (crate::feature_health::pages(h))
-                        (crate::feature_health::people_and_changes(pid, h, v.ctx))
-                    },
-                    None => section.card.wide { p.muted { "Its health is not available right now. Reload the page in a moment." } },
-                }
+            } @else if v.tab == "use" {
                 div.kpis {
                     section.card.mini {
                         h2 { (icon("route")) "How it is reached" }
@@ -271,9 +274,9 @@ pub fn feature_page(v: &FeaturePage<'_>) -> Markup {
                         @if !v.ctx.area_peers.is_empty() { p.small { "Same area: " @for (i, k) in v.ctx.area_peers.iter().enumerate() { @if i > 0 { ", " } a href={ "/p/" (v.p.id) "/features/" (url_enc(k)) } { (k) } } } }
                     }
                 }
+                @if let Some(x) = v.ai { (crate::ai_outcomes::card(x, openlens_engine::feature_health::DAYS)) }
                 (funnel(f, v.paths, v.task_time))
                 (paths(f, v.paths))
-                @if let Some(x) = v.feedback.filter(|x| x.total + x.not_great + x.recorded > 0) { (feedback(v.p.id, &v.filters.tz, x)) }
                 @if let Some(x) = v.searches { (crate::searches::section(x, false, &v.filters.tz)) }
                 @if !v.ctx.relations.is_empty() {
                     (relations(v.p.id, &v.ctx.relations))
@@ -291,6 +294,22 @@ pub fn feature_page(v: &FeaturePage<'_>) -> Markup {
                         ul { @for x in &v.ctx.findings { li { strong { (x.level) } " · " (x.message) } } }
                     }
                 }
+            } @else {
+                // The mockup's order (#1062): the signals behind the
+                // verdict, where people struggle, its pages, who uses it
+                // and what changed it; then what its users say and its parts.
+                @match health {
+                    Some(h) => {
+                        (crate::feature_health::signals(h))
+                        (crate::feature_health::targets(h))
+                        (crate::feature_health::struggle(pid, h))
+                        (crate::feature_health::pages(h))
+                        (crate::feature_health::people_and_changes(pid, h, v.ctx))
+                    },
+                    None => section.card.wide { p.muted { "Its health is not available right now. Reload the page in a moment." } },
+                }
+                @if let Some(x) = v.feedback.filter(|x| x.total + x.not_great + x.recorded > 0) { (feedback(v.p.id, &v.filters.tz, x)) }
+                (more(&f.name, &parts))
             }
             nav.prev-next aria-label="Features of this area" {
                 @if let Some((k, n)) = v.prev { a href=(prev_next(k)) { "‹ " (n) } }
@@ -298,6 +317,21 @@ pub fn feature_page(v: &FeaturePage<'_>) -> Markup {
             }
         },
     )
+}
+
+/// The parts of the page, each at its own address: its link, its name and
+/// what it holds.
+fn more(name: &str, parts: &[(String, &str, &str)]) -> Markup {
+    html! {
+        nav.card.wide aria-labelledby="more-h" {
+            h2 #more-h { "More about " (name) }
+            ul.plain-list role="list" {
+                @for (href, label, holds) in parts {
+                    li { a href=(href) { (label) } " " span.muted.small { (holds) } }
+                }
+            }
+        }
+    }
 }
 
 /// That `part` of the page could not be read, and why; none when it was.
@@ -495,6 +529,7 @@ mod tests {
             feedback: None,
             health: None,
             searches: None,
+            ai: None,
         })
         .into_string();
         assert!(!crate::tests::has_iso_time(&html), "{html}");
@@ -526,6 +561,7 @@ mod tests {
                 feedback: None,
                 health: None,
                 searches: None,
+                ai: None,
             })
             .into_string()
         };
@@ -535,12 +571,12 @@ mod tests {
             ("replays", "sessions", "No recording among"),
             ("flags", "flags", "No flag was on"),
             ("releases", "releases", "Not used in the last 90 days"),
-            ("overview", "candidates", "\u{0}"),
+            ("use", "candidates", "\u{0}"),
         ] {
             let mut ctx = openlens_engine::FeatureContext::default();
             let html = render(&ctx, tab);
             assert!(!html.contains("could not be read: it took"), "{html}");
-            assert_eq!(html.contains(nothing), tab != "overview", "{html}");
+            assert_eq!(html.contains(nothing), tab != "use", "{html}");
             ctx.unread = vec![openlens_engine::maphealth::UnreadPart {
                 part,
                 reason: openlens_engine::UnreadReason::TimeLimit,
@@ -573,7 +609,7 @@ mod tests {
     }
 
     #[test]
-    fn the_overview_holds_its_funnel_and_its_paths_to_success() {
+    fn how_it_is_used_holds_its_funnel_and_its_paths_to_success() {
         // #620: the board's Funnels and Journeys are on each feature's page.
         let p = ProjectInfo {
             id: "p1",
@@ -619,10 +655,11 @@ mod tests {
                 feedback: None,
                 health: None,
                 searches: None,
+                ai: None,
             })
             .into_string()
         };
-        let html = render(&feature, "overview", Some(&paths));
+        let html = render(&feature, "use", Some(&paths));
         let funnel = &html[html.find(r#"id="fun-h""#).unwrap()..];
         let funnel = &funnel[..funnel.find("</section>").unwrap()];
         assert!(
@@ -635,14 +672,16 @@ mod tests {
             journeys.contains("<ul class=\"journeys\">") && journeys.contains(">search<"),
             "{journeys}"
         );
-        // Another tab does not compute them; a failed computation says so.
-        assert!(!render(&feature, "errors", None).contains(r#"id="fun-h""#));
-        assert!(render(&feature, "overview", None).contains("not available right now"));
+        // The other parts do not compute them; a failed computation says so.
+        for tab in ["errors", "overview"] {
+            assert!(!render(&feature, tab, None).contains(r#"id="fun-h""#));
+        }
+        assert!(render(&feature, "use", None).contains("not available right now"));
         // Nothing declared: each block says what to declare.
         feature.steps.clear();
         feature.success = None;
         let empty = openlens_engine::FeaturePaths::default();
-        let html = render(&feature, "overview", Some(&empty));
+        let html = render(&feature, "use", Some(&empty));
         assert!(html.contains("No funnel: it needs 2 to 8 steps"), "{html}");
         assert!(html.contains("No success event declared"), "{html}");
         // What the map says of it (#1080, D-172): its stage unless live,
@@ -664,7 +703,7 @@ mod tests {
     /// #1198: how long its tasks take is beside its funnel, and each of the
     /// two shows without the other.
     #[test]
-    fn the_overview_says_how_long_its_tasks_take() {
+    fn how_it_is_used_says_how_long_its_tasks_take() {
         let p = ProjectInfo {
             id: "p1",
             name: "P",
@@ -685,7 +724,7 @@ mod tests {
                 p: &p,
                 feature: &feature,
                 ctx: &ctx,
-                tab: "overview",
+                tab: "use",
                 filters: &filters,
                 replays: &[],
                 versions: &[],
@@ -696,6 +735,7 @@ mod tests {
                 feedback: None,
                 health: None,
                 searches: None,
+                ai: None,
             })
             .into_string();
             let card = &html[html.find(r#"id="fun-h""#).unwrap()..];
@@ -811,6 +851,7 @@ mod tests {
                 feedback: None,
                 health,
                 searches: None,
+                ai: None,
             })
             .into_string()
         };
@@ -836,6 +877,17 @@ mod tests {
         // The other tabs keep the purpose and read no health.
         let errors = render("errors", None);
         assert!(errors.contains("Pay for the cart") && !errors.contains("1 target missed"));
+        // Its parts, at the end, each with the filters asked for (#1364).
+        let more = &html[at("id=\"more-h\"")..];
+        let more = &more[..more.find("</nav>").unwrap()];
+        for part in TABS.iter().filter(|t| **t != "overview") {
+            let to = format!("/p/p1/features/checkout?tab={part}&amp;env=production");
+            assert!(more.contains(&format!("href=\"{to}\"")), "{part}: {more}");
+            let html = render(part, None);
+            let back = "href=\"/p/p1/features/checkout?env=production\">‹ Back to Checkout";
+            assert!(html.contains(back) && !html.contains("more-h"), "{part}");
+        }
+        assert!(more.contains("/p/p1/flows?from=checkout&amp;env=production"));
         // Health that could not be read says so.
         assert!(render("overview", None).contains("not available right now"));
     }
