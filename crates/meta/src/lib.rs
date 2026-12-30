@@ -73,6 +73,7 @@ pub mod announcements;
 mod collab;
 mod config;
 mod copies;
+pub use collab::{AuditFind, AuditRow};
 pub use copies::copy_store;
 /// Findings: recorded conclusions, every version kept (#1144, D-209).
 pub mod findings;

@@ -91,7 +91,7 @@ One full analysis, whatever the pace: `findings`, `goals` and `alert_rules`; the
 
 ## Questions and tools
 
-Every tool is available as an MCP tool (`openlens-cli mcp`) and over the HTTP API. `openlens-cli mcp` serves the **product** tools by default; the operations tools (the rows marked *ops*: `status`, `alerts`, `set_alerts`, `availability`, `set_availability_target`, `uptime_days`, `incidents`, `maintenance`, `set_maintenance`, `jobs`, `check_in`, `set_jobs`, the status page, announcements, `capacity`, `s3_storage`, `delete_s3_leftovers` and `bring_back_cold_days`) need `openlens-cli mcp --profile ops`, or `--profile all` for both (D-115).
+Every tool is available as an MCP tool (`openlens-cli mcp`) and over the HTTP API. `openlens-cli mcp` serves the **product** tools by default; the operations tools (the rows marked *ops*: `status`, `alerts`, `set_alerts`, `availability`, `set_availability_target`, `uptime_days`, `incidents`, `maintenance`, `set_maintenance`, `jobs`, `check_in`, `set_jobs`, the status page, announcements, `capacity`, `audit_log`, `s3_storage`, `delete_s3_leftovers` and `bring_back_cold_days`) need `openlens-cli mcp --profile ops`, or `--profile all` for both (D-115).
 
 | PM question | Tool | Drill down with |
 | --- | --- | --- |
@@ -166,6 +166,7 @@ Every tool is available as an MCP tool (`openlens-cli mcp`) and over the HTTP AP
 | Promise an availability (SLO) (*ops*) | `set_availability_target { target: 0.999 }`, then `availability`: budget spent and left, burn rate; an alert when it is spent | `set_alerts { budget_spent }`; to be told days ahead, a rule on `error_budget` |
 | A deploy or migration will take the app down (*ops*) | `set_maintenance { action: schedule, minutes, text }` right before, `{ action: end, id }` after: no alert during it, not counted against availability | `maintenance` |
 | Did the cron and background jobs run? (*ops*) | `jobs`: per job its state (learning, ok, missed on a declared schedule, failed), last check-in and duration, schedule (declared or learned) and usual time. A failure and a missed declared schedule alert | `check_in { slug, expect_every }`, `set_jobs { remove }`; for a late or slow run, a rule on `job_gap` or `job_time` |
+| Who changed a setting, a goal, a user, and when? (*ops*) | `audit_log { text?, project?, actor?, before?, limit? }` (admin token): the code of what was done, what was set, and who (a person, a token and its owner, or the server) | `goals`, `alerts` for the values now |
 | What is on S3 only, and what does no project read there? (*ops*) | `s3_storage`: `cold_days`, and `leftovers` per project id with their days and size | With the owner's word, since there is no undo: `delete_s3_leftovers { project }`. To leave S3: turn the cold tier off, then `bring_back_cold_days` |
 | Anything else | `sql` (read-only DataFusion on `events`) | prune with `date >= 'YYYY-MM-DD'` |
 | Deep, offline analysis | `openlens-cli export --from --to --out events.jsonl` (raw events, day by day) | your own tools |

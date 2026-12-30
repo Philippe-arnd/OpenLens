@@ -143,7 +143,7 @@ pub(crate) fn routes() -> Router<AppState> {
             "/api/projects/{project}/people/{who}/forget",
             axum::routing::delete(crate::privacy::api_forget),
         )
-        .route("/api/audit", get(crate::privacy::api_audit))
+        .route("/api/audit", get(crate::audit_log::api))
         .route("/api/tokens", get(list_tokens).post(create_token))
         .route("/api/tokens/{id}", axum::routing::delete(revoke_token))
         .route("/api/tokens/{id}/owner", axum::routing::put(assign_token))

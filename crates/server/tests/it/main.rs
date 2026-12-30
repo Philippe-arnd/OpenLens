@@ -29,6 +29,7 @@ mod anonymous_mode;
 mod approvals;
 mod ask;
 mod assets;
+mod audit_list;
 mod auth;
 mod board_cache;
 mod board_jobs;

@@ -139,6 +139,7 @@ pub(crate) const OPS_TOOLS: &[&str] = &[
     "availability",
     "set_availability_target",
     "capacity",
+    "audit_log",
     "s3_storage",
     "delete_s3_leftovers",
     "bring_back_cold_days",

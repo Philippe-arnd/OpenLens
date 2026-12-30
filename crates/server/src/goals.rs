@@ -192,8 +192,9 @@ pub(crate) async fn create(
         guardrails,
     };
     match cmd::set_evaluated(&state.meta, &p.id, &ev, input) {
-        Ok(_) => {
-            crate::privacy::audit(&state, &headers, Some(&p.id), "goal.set", "");
+        Ok(goal) => {
+            let said = crate::audit_log::goal(&goal);
+            crate::privacy::audit(&state, &headers, Some(&p.id), "goal.set", &said);
             Redirect::to(&format!("/p/{}/goals", p.id)).into_response()
         }
         Err(e) => oops(&e.to_string()),
@@ -228,8 +229,9 @@ pub(crate) async fn create_objective(
     };
     let project = input.project.clone();
     match cmd::SetObjective::run(&state, &Caller::default(), input).await {
-        Ok(_) => {
-            crate::privacy::audit(&state, &headers, Some(&project), "objective.set", "");
+        Ok(o) => {
+            let said = crate::audit_log::objective(&o);
+            crate::privacy::audit(&state, &headers, Some(&project), "objective.set", &said);
             Redirect::to(&format!("/p/{project}/goals")).into_response()
         }
         Err(e) => {
@@ -359,7 +361,8 @@ pub(crate) async fn api_set(
     };
     match cmd::Set::run(&state, &Caller::default(), input).await {
         Ok(goal) => {
-            crate::privacy::audit(&state, &headers, Some(&id), "goal.set", "api");
+            let said = crate::audit_log::goal(&goal);
+            crate::privacy::audit(&state, &headers, Some(&id), "goal.set", &said);
             Json(json!({ "stored": true, "goal": goal })).into_response()
         }
         Err(e) => refused(&e),

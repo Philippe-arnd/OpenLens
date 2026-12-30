@@ -26,6 +26,7 @@ pub mod alerts;
 pub mod announcements;
 pub mod approvals;
 pub mod ask;
+pub mod audit;
 pub mod board;
 pub mod capacity;
 pub mod delivery;
@@ -272,6 +273,7 @@ pub const REGISTRY: &[Spec] = &[
     spec::<jobs::SetAvailability>(),
     // Capacity follows the host (#606).
     spec::<capacity::Get>(),
+    spec::<audit::List>(),
     // The S3 destination (#1227).
     spec::<storage::Get>(),
     spec::<storage::DeleteLeftovers>(),

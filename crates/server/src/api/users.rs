@@ -75,7 +75,7 @@ pub(super) async fn login_link(
         Ok(Ok((user, t, days))) => {
             let who = user
                 .as_ref()
-                .map_or_else(|| "owner".to_owned(), |u| u.email.clone());
+                .map_or_else(|| "owner".to_owned(), crate::audit_log::access);
             crate::privacy::audit(
                 &state,
                 &headers,
@@ -221,7 +221,7 @@ pub(super) async fn update_user(
                 &headers,
                 None,
                 "user.update",
-                &format!("{} (api{unlinked})", u.email),
+                &format!("{}{unlinked} (api)", crate::audit_log::access(&u)),
             );
             Json(json!({ "user": u })).into_response()
         }
