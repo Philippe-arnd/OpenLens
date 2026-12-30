@@ -1,8 +1,9 @@
 //! What the list pages of UI v4 share: the columns beside the title of a
 //! line ([`crate::rows`]), with their names above, and the days a list reads.
 //!
-//! A column's name is read with each value by a screen reader, and shown
-//! beside it on a phone, where the names above are gone.
+//! A column's name is read with each value by a screen reader. On a phone,
+//! where the names above are gone, it is also shown beside a value that does
+//! not say it itself ([`cell`], against [`said_cell`]).
 
 use maud::{Markup, html};
 use openlens_engine::{Filters, PagePeriod};
@@ -27,9 +28,14 @@ pub(crate) fn cell(c: Column<'_>, value: Markup) -> Markup {
     html! { span.ll-cell.wide[c.1] { span.ll-name { (c.0) ": " } (value) } }
 }
 
+/// The same for a value that says what it is: "Too close to call", "31% fast".
+pub(crate) fn said_cell(c: Column<'_>, value: Markup) -> Markup {
+    html! { span.ll-cell.wide[c.1] { span.sr-only { (c.0) ": " } (value) } }
+}
+
 /// A number with its bar, filled to `share` (0 to 1).
 pub(crate) fn bar_cell(name: &str, number: &str, share: f64, tone: Tone) -> Markup {
-    cell(
+    said_cell(
         (name, true),
         html! { span.ll-bar { strong.num { (number) } (thin_bar(share, tone)) } },
     )
@@ -39,6 +45,11 @@ pub(crate) fn bar_cell(name: &str, number: &str, share: f64, tone: Tone) -> Mark
 /// press goes inside. The names above the lines take the same wrap.
 pub(crate) fn switched(line: Markup, switch: Markup) -> Markup {
     html! { div.ll-switched { (line) div.ll-switch { (switch) } } }
+}
+
+/// The name above the switches.
+pub(crate) fn state_name() -> Markup {
+    html! { span.muted.small aria-hidden="true" { "State" } }
 }
 
 /// A switch that one press sends, with or without a script: it posts `field`
@@ -97,7 +108,7 @@ pub(crate) fn days_line(href: impl Fn(&Filters) -> String, f: &Filters, days: &D
     });
     html! {
         (crate::days_read(&days.from, &days.to)) "."
-        @if let Some(href) = today { " Today is not in it: " a href=(href) { "see today" } "." }
+        @if let Some(href) = today { " " a href=(href) { "See today" } }
     }
 }
 

@@ -103,6 +103,10 @@ fn an_admin_reads_the_texts_by_feature_and_a_viewer_the_counts() {
     assert!(admin.contains("Saving lost my day") && admin.contains("Slow to open"));
     assert!(admin.contains(">By feature</h2>") && admin.contains("Not great: 1"));
     assert!(admin.contains("2 / 5: 1") && admin.contains("Its page"));
+    // Without themes, the first feature is the one that is open.
+    let by_feature = admin.split(">By feature</h2>").nth(1).unwrap();
+    assert!(by_feature.contains("<details class=\"lline\" open"));
+    assert_eq!(admin.matches("<details class=\"lline\" open").count(), 1);
     // What an agent recorded says where it was heard, and links no one.
     assert!(admin.contains("Export keeps timing out") && admin.contains("(from an email)"));
     assert!(admin.contains("Recorded: 1") && !admin.contains("/people/\""));

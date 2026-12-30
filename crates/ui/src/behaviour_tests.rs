@@ -340,7 +340,8 @@ fn forms_draw_a_longer_funnel_bar_for_a_field_more_sessions_reach() {
     .into_string();
     clean(&html);
     assert!(html.contains("Counted on part of the sessions"));
-    assert_eq!(html.matches("class=\"card table-card\"").count(), 1);
+    let card = "<section class=\"card\" aria-label=\"signup\"";
+    assert_eq!(html.matches(card).count(), 1);
     let w: Vec<f64> = html
         .split("class=\"on\" width=\"")
         .skip(1)

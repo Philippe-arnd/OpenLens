@@ -110,10 +110,7 @@ fn a_clear_change_is_better_or_worse_and_the_others_are_one_click_away() {
         "{better}"
     );
     // By its name in the map, escaped, and by its page.
-    assert!(
-        worse.contains("People who used Export &lt;all&gt;"),
-        "{worse}"
-    );
+    assert!(worse.contains("Export &lt;all&gt;, used by"), "{worse}");
     assert!(worse.contains("/p/p1/features/export?"), "{worse}");
     assert!(worse.contains("no clear change"), "{worse}");
     assert!(

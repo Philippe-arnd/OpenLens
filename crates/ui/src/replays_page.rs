@@ -7,7 +7,7 @@ use openlens_replay::View;
 
 use super::*;
 use crate::draw::{percent, ratio};
-use crate::list_cells::{Column, and_list, cell, count_of, names, search_box};
+use crate::list_cells::{Column, and_list, count_of, names, said_cell, search_box};
 use crate::replay_story::when;
 use crate::rows::{Choice, filter_pill, line_title, link_line, pills, show_more};
 
@@ -83,7 +83,7 @@ impl ReplaysView<'_> {
 }
 
 /// "5:58", or "1:02:09" from an hour on.
-fn clock(secs: i64) -> String {
+pub(crate) fn clock(secs: i64) -> String {
     let (h, m, s) = (secs / 3600, secs % 3600 / 60, secs % 60);
     if h > 0 {
         format!("{h}:{m:02}:{s:02}")
@@ -138,8 +138,8 @@ fn drawing(r: &Recording, longest: i64) -> Markup {
         said.push_str(&format!(", {}", count_of(errors as i64, "error", "errors")));
     }
     html! {
-        span.rp-line {
-            span.num.muted.small aria-hidden="true" { (clock(r.secs)) }
+        span.ll-bar.rp-line {
+            strong.num aria-hidden="true" { (clock(r.secs)) }
             svg width="100%" height="14" role="img" aria-label=(said) focusable="false" {
                 line x1="0" x2=(percent(share)) y1="7" y2="7" {}
                 @for (at, error) in dots(r, share) {
@@ -190,9 +190,9 @@ fn ended(r: &Recording) -> Markup {
     }
 }
 
-const HAPPENED: Column<'static> = ("What happened", true);
-const USED: Column<'static> = ("Used", true);
-const ENDED: Column<'static> = ("In the end", true);
+pub(crate) const HAPPENED: Column<'static> = ("What happened", true);
+pub(crate) const USED: Column<'static> = ("Used", true);
+pub(crate) const ENDED: Column<'static> = ("In the end", true);
 
 fn recording_line(pid: &str, tz: &str, r: &Recording, longest: i64, unknown: bool) -> Markup {
     let mut at = when(r.started, tz);
@@ -207,12 +207,12 @@ fn recording_line(pid: &str, tz: &str, r: &Recording, longest: i64, unknown: boo
         html! {
             (line_title(&r.person, &at))
             @if r.read {
-                (cell(HAPPENED, drawing(r, longest)))
+                (said_cell(HAPPENED, drawing(r, longest)))
             } @else {
-                (cell(HAPPENED, html! { span.muted { span.num.small { (clock(r.secs)) } " Not read yet" } }))
+                (said_cell(HAPPENED, html! { span.ll-bar { strong.num { (clock(r.secs)) } span.muted { "Not read yet" } } }))
             }
-            (cell(USED, used(r, unknown)))
-            (cell(ENDED, ended(r)))
+            (said_cell(USED, used(r, unknown)))
+            (said_cell(ENDED, html! { span.muted { (ended(r)) } }))
         },
     )
 }
@@ -321,6 +321,12 @@ pub fn replays(p: &ProjectInfo<'_>, b: &Board, f: &Filters, v: &ReplaysView<'_>)
                         "The line is the length of the session. A dot is a moment: a click without effect, fast clicks, a correction, a step back, a search without a result, a click on the help, or an error. "
                         "How it ended is known for the features whose success event is in the map."
                     }))
+                    @if !list.is_empty() {
+                        p.rp-key.small.muted {
+                            svg width="12" height="12" aria-hidden="true" focusable="false" { circle.err cx="6" cy="6" r="5" {} } "Error"
+                            svg width="12" height="12" aria-hidden="true" focusable="false" { circle cx="6" cy="6" r="3" {} } "Struggle"
+                        }
+                    }
                 }
                 div.list-head {
                     (search_box(&format!("/p/{}/replays", p.id), "search", "Find a person or a page", v.search, f, &kept))
@@ -338,10 +344,6 @@ pub fn replays(p: &ProjectInfo<'_>, b: &Board, f: &Filters, v: &ReplaysView<'_>)
                 @if list.is_empty() {
                     (nothing(p.id, f, v))
                 } @else {
-                    p.rp-key.small.muted {
-                        svg width="12" height="12" aria-hidden="true" focusable="false" { circle.err cx="6" cy="6" r="5" {} } "Error"
-                        svg width="12" height="12" aria-hidden="true" focusable="false" { circle cx="6" cy="6" r="3" {} } "Struggle"
-                    }
                     (names("Who", &[HAPPENED, USED, ENDED]))
                     @for r in list { (recording_line(p.id, &f.tz, r, longest, !v.read.missing.is_empty())) }
                     @if let Some(next) = &v.read.next { (show_more(&v.href(p.id, f, &[], &[("cursor", next)]), "Show more")) }

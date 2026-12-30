@@ -2,9 +2,9 @@
 //! people meet them, and the one where the most fills stop.
 
 use super::*;
-use crate::draw::{Tone, thin_bar};
-use crate::list_cells::{and_list, count_of, days_line};
-use crate::tables::Col;
+use crate::draw::Tone;
+use crate::list_cells::{Column, and_list, bar_cell, cell, count_of, days_line, names, said_cell};
+use crate::rows::line_title;
 use openlens_engine::forms::{FieldStats, FormStats};
 
 /// The most a field loses in `form`, and the fields that lose it: none when
@@ -52,69 +52,66 @@ pub fn forms(
     )
 }
 
+const REACHED: Column<'static> = ("Reached by", true);
+const GAVE_UP: Column<'static> = ("Gave up here", false);
+const CAME_BACK: Column<'static> = ("Came back to it", false);
+
 fn form_card(pid: &str, i: usize, form: &FormStats) -> Markup {
     let (most, worst) = loses_most(form);
     let mut fields: Vec<&FieldStats> = form.fields.iter().collect();
     fields.sort_by_key(|x| x.position);
     let gave_up = (form.starts - form.submits).max(0);
-    let share = |n: i64| (n as f64 / form.starts.max(1) as f64).min(1.0);
-    let names: Vec<Markup> = worst
+    let named: Vec<Markup> = worst
         .iter()
         .map(|x| html! { strong { (x.name) } })
         .collect();
-    let reached = |n: i64, tone| html! { div.ll-bar { strong.num { (pct(share(n))) } (thin_bar(share(n), tone)) } };
-    crate::tables::TableCard {
-        label: &form.form,
-        head: html! {
+    let reached = |n: i64| {
+        let share = (n as f64 / form.starts.max(1) as f64).min(1.0);
+        bar_cell(REACHED.0, &pct(share), share, Tone::Use)
+    };
+    html! {
+        section.card aria-label=(form.form) {
             div.title-row {
                 h2 { (form.form) }
-                (crate::glossary::bubble(&format!("form-{i}"), &form.form, html! { "On the page " code { (form.path) } "." }))
+                (crate::glossary::bubble(&format!("form-{i}"), &form.form, html! {
+                    "On the page " code { (form.path) } "."
+                    @if form.submits > 0 { " Half of those sent took under " (duration(form.median_secs)) "." }
+                }))
             }
-            p.form-sum {
+            (list_sentence(html! {
                 (compact(form.starts)) " started, " (compact(form.submits)) " sent. "
                 @if !worst.is_empty() {
-                    (and_list(&names))
+                    (and_list(&named))
                     @if worst.len() == 1 { " loses the most: " } @else { " lose the most: " }
                     (compact(most)) " of the " (compact(gave_up)) " that gave up"
                     @if worst.len() > 1 { ", each" }
                     "."
                 }
-                @if form.submits > 0 { " Half of those sent took under " (duration(form.median_secs)) "." }
-            }
-        },
-        cols: &[
-            Col::Shown("Field"),
-            Col::Signal("Reached by"),
-            Col::Num("Gave up here"),
-            Col::Num("Came back to it"),
-        ],
-        body: html! {
+            }))
+            (names("Field", &[REACHED, GAVE_UP, CAME_BACK]))
             @for x in &fields {
                 @let lost = worst.iter().any(|w| w.name == x.name);
-                @let tone = if lost { Tone::Lost } else { Tone::Quiet };
-                tr {
-                    th scope="row" { (x.name) " " span.muted.small { (duration(x.median_ms as f64 / 1000.0)) " to fill" } }
-                    td.funnel { (reached(x.sessions, tone)) }
-                    td.num {
-                        @if lost { strong.lost-most.tone-lost { (icon(Tone::Lost.icon())) (compact(x.last_before_leaving)) } }
-                        @else { (compact(x.last_before_leaving)) }
-                    }
-                    td.num { (compact(x.revisited)) }
-                }
+                div.lline { div.ll-row {
+                    (line_title(&x.name, &format!("{} to fill", duration(x.median_ms as f64 / 1000.0))))
+                    (reached(x.sessions))
+                    (cell(GAVE_UP, html! {
+                        @if lost { span.num.tone-text.tone-lost { (compact(x.last_before_leaving)) } }
+                        @else { span.num { (compact(x.last_before_leaving)) } }
+                    }))
+                    (cell(CAME_BACK, html! { span.num { (compact(x.revisited)) } }))
+                } }
             }
-            tr {
-                th scope="row" { "Sent" }
-                td.funnel { (reached(form.submits, Tone::Use)) }
-                td.num colspan="2" { (compact(form.submits)) " of " (compact(form.starts)) }
-            }
-        },
-        foot: html! {
+            div.lline { div.ll-row {
+                (line_title("Sent", ""))
+                (reached(form.submits))
+                (said_cell(GAVE_UP, html! { (compact(form.submits)) " of " (compact(form.starts)) }))
+                span.ll-cell {}
+            } }
             @if let Some(s) = &form.abandoned_session {
-                p.pad { a.btn href={ "/p/" (pid) "/replays/" (url_enc(s)) } { (icon("play")) "Watch one that gave up" } }
+                p.show-more { a.btn href={ "/p/" (pid) "/replays/" (url_enc(s)) } { (icon("play")) "Watch one that gave up" } }
             }
-        },
+        }
     }
-    .render()
 }
 
 #[cfg(test)]
@@ -150,11 +147,11 @@ mod tests {
     #[test]
     fn the_fields_are_in_the_order_of_the_form() {
         let html = card(&[("email", 1), ("phone", 4), ("city", 0)]);
-        let row = |name: &str| html.find(&format!(">{name} <span")).unwrap();
+        let row = |name: &str| html.find(&format!(">{name}</strong> <span")).unwrap();
         assert!(row("email") < row("phone") && row("phone") < row("city"));
         assert!(row("city") < html.find(">Sent<").unwrap(), "{html}");
         assert!(html.contains("<strong>phone</strong> loses the most: 4 of the 5 that gave up"));
-        assert_eq!(html.matches("lost-most").count(), 1, "{html}");
+        assert_eq!(html.matches("tone-lost").count(), 1, "{html}");
     }
 
     /// Two fields that lose the same are both named and marked; a form that
@@ -166,7 +163,7 @@ mod tests {
             html.contains("<strong>email</strong> and <strong>phone</strong> lose the most: 2 of the 4 that gave up, each"),
             "{html}"
         );
-        assert_eq!(html.matches("lost-most").count(), 2);
+        assert_eq!(html.matches("tone-lost").count(), 2);
         let none = card(&[("email", 0), ("phone", 0)]);
         assert!(!none.contains("tone-lost") && !none.contains("the most"));
     }

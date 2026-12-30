@@ -34,8 +34,8 @@ async fn forms_show_the_field_where_people_give_up() {
     assert!(page.contains("<strong>phone</strong> loses the most: 2 of the 2 that gave up."));
     assert!(!page.contains(" style="));
     // In the order of the form.
-    let phone = page.find(">phone <span").unwrap();
-    let email = page.find(">email <span").unwrap();
+    let phone = page.find(">phone</strong> <span").unwrap();
+    let email = page.find(">email</strong> <span").unwrap();
     assert!(email < phone, "{page}");
     assert!(
         !page.contains("Watch one that gave up"),

@@ -155,7 +155,7 @@ fn people(v: &TimelineView<'_>) -> Markup {
     };
     html! {
         section.card.tl-people aria-labelledby="tl-people-h" {
-            h2 #tl-people-h { "Active people, per day" }
+            div.title-row { h2 #tl-people-h { "Active people, per day" } }
             (v.home.show("Active people", unread, |b| match &b.curves {
                 Some(c) => curve(v, c),
                 None => html! { p.muted { "No day counted yet." } },

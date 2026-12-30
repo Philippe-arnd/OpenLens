@@ -5,8 +5,8 @@
   /* A line: its cells side by side, the title takes the room. */
   .lline { display: block; border-top: 1px solid var(--line-2); }
   :is(.lline:first-child, h2 + .lline) { border-top: 0; }
-  :is(.lline > summary, a.lline) { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 24px; min-height: 56px; padding: 8px 26px 8px 0;
-    position: relative; color: inherit; cursor: pointer; list-style: none; }
+  :is(.lline > summary, a.lline, .ll-row) { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 24px; min-height: 56px; padding: 8px 26px 8px 0;
+    position: relative; color: inherit; list-style: none; } .lline > summary { cursor: pointer; }
   .lline > summary::-webkit-details-marker { display: none; }
   :is(.lline > summary, a.lline):hover { background: var(--raised); text-decoration: none; }
   :is(.lline > summary, a.lline) > .icon:last-child { position: absolute; right: 2px; top: calc(50% - 8px); color: var(--muted); }

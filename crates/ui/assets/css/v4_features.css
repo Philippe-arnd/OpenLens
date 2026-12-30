@@ -7,20 +7,20 @@
   .fcosts { margin-top: 8px; }
   :is(.fcost, .fcost-h) { display: grid; grid-template-columns: minmax(0, 180px) 60px minmax(0, 1fr) 124px 78px 16px; align-items: center; gap: 0 14px; }
   .fcost-h { padding-bottom: 6px; font-size: var(--step--1); color: var(--muted); }
-  .fcost-h :last-child { text-align: right; }
+  .fcost-h :is(:last-child, :nth-child(2)) { text-align: right; } .fcost .ring strong { font-size: 14px; }
   .fcost { min-height: 46px; padding: 4px 0; border-top: 1px solid var(--line-2); border-radius: var(--r-s); color: inherit; position: relative; }
   a.fcost:hover { background: var(--raised); text-decoration: none; }
   .title-row h2 { margin: 0; } .fcost .fl-share { white-space: nowrap; }
   .fcost > .icon { grid-area: 1 / 6; color: var(--muted); }
   .fc-files { text-align: right; } .fc-words { display: none; }
   .fc-note { grid-column: 1 / 6; font-size: var(--step--1); color: var(--muted); overflow-wrap: anywhere; }
-  /* A phone: the name and the share, the bar, then who finished and the changes in words. */
+  /* A phone: the name, the share and who finished, the bar, then the changes in words. */
   @media (max-width: 640px) {
     .fdots .narrow { display: block; } .fdots .wide { display: none; }
     .fcost-h { display: none; }
-    .fcost { grid-template-columns: minmax(0, 1fr) auto 16px; gap: 4px 9px; padding: 10px 0; }
-    .fcost .fl-bar { grid-area: 2 / 1 / 3 / -1; } .fcost > .icon { grid-area: 1 / 3; }
-    .fcost .fl-end { grid-area: 3 / 1; } .fc-files { grid-area: 3 / 2 / 4 / -1; font-size: 13px; } .fc-words { display: inline; }
+    .fcost { grid-template-columns: minmax(0, 1fr) auto auto 16px; gap: 4px 9px; padding: 10px 0; }
+    .fcost .fl-bar { grid-area: 2 / 1 / 3 / -1; } .fcost > .icon { grid-area: 1 / 4; }
+    .fc-files { grid-area: 3 / 1 / 4 / -1; text-align: left; font-size: 13px; color: var(--muted); } .fc-files:not(:has(.fc-words)) { display: none; } .fc-words { display: inline; }
     .fc-note { grid-column: 1 / -1; }
   }
 }
