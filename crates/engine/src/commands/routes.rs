@@ -9,7 +9,7 @@
 use serde::{Deserialize, Serialize};
 
 use super::{Access, Caller, Command, Error, Host};
-use crate::routes::{self, BUCKETS, Change, MAX_DAYS, RouteStat};
+use crate::routes::{self, BUCKETS, Change, MAX_DAYS, P95Range, RouteStat};
 
 /// The input of `routes.list`.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -36,6 +36,9 @@ pub struct Route {
     pub p50_ms: f64,
     /// 95th percentile, ms (upper bound of its histogram bucket).
     pub p95_ms: f64,
+    /// The 95% range of `p95_ms` (#1386): `high_ms` is null when nothing
+    /// bounds it above. Null without a request.
+    pub p95_range: Option<P95Range>,
     /// p95 on each of `trend_days`, ms (`None` without requests that day),
     /// each from that day's merged histograms.
     pub trend_p95_ms: Vec<Option<f64>>,
@@ -169,6 +172,7 @@ impl Command for List {
                     error_rate: stat.error_rate(),
                     p50_ms: stat.p50(),
                     p95_ms: stat.p95(),
+                    p95_range: stat.p95_range(),
                     trend_p95_ms: trend
                         .get(&name)
                         .cloned()
@@ -221,6 +225,7 @@ mod tests {
             error_rate: 0.0,
             p50_ms: 0.0,
             p95_ms: 0.0,
+            p95_range: None,
             trend_p95_ms: Vec::new(),
             browser_failed: None,
             change: None,
