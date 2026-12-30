@@ -58,7 +58,6 @@
   .tile { position: relative; min-width: 0; display: flex; flex-direction: column; gap: 10px; min-height: 132px; padding: 16px 18px;
     background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-l); box-shadow: var(--shadow); }
   .tile .label { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; min-width: 0; color: var(--muted); font-size: 13px; }
-  .tile .label a.stretch { min-width: 0; overflow-wrap: anywhere; }
   .chip-icon { display: grid; place-items: center; width: 26px; height: 26px; border-radius: 8px; color: var(--accent);
     background: color-mix(in oklab, var(--accent) var(--tint), transparent); }
   .tile .value { font-size: 30px; font-weight: 600; line-height: 1; letter-spacing: -.03em; font-variant-numeric: tabular-nums; }
@@ -173,7 +172,6 @@
   a.moment[aria-current] { background: color-mix(in oklab, var(--accent) var(--tint), transparent); }
   a.moment .at { width: 34px; flex: none; color: var(--muted); font-size: 12.5px; font-variant-numeric: tabular-nums; }
   a.moment .what { flex: 1; min-width: 0; overflow-wrap: anywhere; }
-  td.tallies .tag + .tag { margin-left: 4px; }
 
   /* Icon sprite: definitions only, never drawn (no inline styles under the CSP). */
   svg.sprite { position: absolute; width: 0; height: 0; overflow: hidden; }
@@ -309,17 +307,7 @@
   .actions { display: flex; gap: 8px; flex-wrap: wrap; }
   @media (max-width: 640px) { .tile .value { font-size: 24px; } }
   .prev-next { display: flex; justify-content: space-between; gap: 12px; margin-top: 18px; }
-  /* Cards and tiles open their detail (#409): one stretched link per card. */
-  a.stretch { color: inherit; text-decoration: none; }
-  a.stretch::after { content: ""; position: absolute; inset: 0; border-radius: inherit; z-index: 0; }
   .card a:not(.stretch), .card button, .card select, .card input, .card summary, .card .kpi-info, .tile .kpi-info { position: relative; z-index: 1; }
   details.why { position: relative; z-index: 1; margin: 2px 0 6px; } details.why summary { cursor: pointer; font-size: 12.5px; color: var(--violet); } details.why ol { margin: 4px 0 8px; padding-left: 20px; }
-  a.stretch .details { margin-left: 8px; font-size: 12.5px; font-weight: 500; color: var(--violet); opacity: 0; }
-  .card:hover a.stretch .details, .tile:hover a.stretch .details, a.stretch:focus-visible .details { opacity: 1; }
-  @media (pointer: coarse) { a.stretch .details { opacity: 1; } }
-  .card:has(a.stretch):hover, .tile:has(a.stretch):hover { border-color: color-mix(in oklab, var(--violet) 35%, var(--line)); }
-  a.stretch:focus-visible { outline: none; }
-  .card:has(a.stretch:focus-visible), .tile:has(a.stretch:focus-visible) { outline: 2px solid var(--violet); outline-offset: 2px; }
-  @media (max-width: 640px) { a.stretch .details { display: none; } }
 }
 
