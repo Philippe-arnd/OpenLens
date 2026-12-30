@@ -365,7 +365,7 @@ mod tests {
             ("days", "7"),
             ("sort", "person"),
         ];
-        for chip in ["id=\"ctx-env\"", "id=\"ctx-role\"", "id=\"ctx-release\""] {
+        for chip in ["id=\"ctx-env\"", "id=\"ctx-filters\""] {
             let kept = hidden_after(&html, chip);
             for (k, v) in own {
                 assert!(
@@ -374,10 +374,11 @@ mod tests {
                 );
             }
         }
-        // The team link keeps them too, encoded.
+        // The word that removes the team keeps them too, encoded.
         let ctx = &html[html.find("class=\"context\"").unwrap()..];
         let team = ctx
-            .split("class=\"chip")
+            .split("class=\"chip word")
+            .skip(1)
             .find(|c| c.contains("Team"))
             .unwrap();
         assert!(team.contains("person=u%201") && team.contains("event=a%26b%20c"));

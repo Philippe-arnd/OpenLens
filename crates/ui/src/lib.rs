@@ -56,6 +56,7 @@ mod digest_story;
 pub mod draw;
 pub mod feature_line;
 mod feedback_page;
+mod filter_bar;
 mod filters_script;
 mod flags_page;
 mod flow;
@@ -80,6 +81,7 @@ pub mod measure;
 mod replay_story;
 pub use replay_story::ReplayView;
 mod my_tokens;
+mod nav_drawer;
 mod next_actions;
 mod orders;
 mod product_memory;
@@ -100,6 +102,8 @@ pub use player_assets::{
     PLAYER_CSS, PLAYER_JS, player_css_file, player_css_href, player_js_file, player_js_src,
 };
 pub use toast_script::{TOAST_JS, toast_file, toast_src, toast_tag};
+mod page_head;
+pub use page_head::{PageHead, days_read, list_sentence, page_head, shown_of};
 mod pages_page;
 mod people;
 mod portfolio;
@@ -175,7 +179,7 @@ pub use forms_page::*;
 pub use get_started::*;
 pub(crate) use glossary::{th_def, th_num, vital_info};
 pub use goals::*;
-pub use goto::{GotoPlace, goto_results, goto_sections};
+pub use goto::{GotoPlace, goto_all, goto_results, goto_sections, set_latest_release_source};
 pub use heatmap::*;
 pub use icons::icon;
 pub use live::{LiveView, live};
@@ -197,8 +201,9 @@ pub use rules_page::{RuleForm, RulesPage, rule_form, rules_page};
 pub use s3_holdings::S3Holdings;
 pub(crate) use shell::{Crumbs, NAV, layout, layout_in, layout_with, population_note};
 pub use shell::{
-    FILTERS_END, FILTERS_START, NavProject, set_admin_source, set_icon_source, set_name_source,
-    set_nav_project_source, set_population_source, set_portfolio_source, set_signed_source,
+    FILTERS_END, FILTERS_START, MenuProject, NavProject, set_admin_source, set_icon_source,
+    set_name_source, set_nav_project_source, set_population_source, set_portfolio_source,
+    set_projects_source, set_signed_source, set_waiting_source,
 };
 pub use slo::{AvailabilityView, availability_card};
 pub use status_page::{

@@ -402,10 +402,7 @@ async fn map_health_finds_planted_defects_and_versions_keep_author_and_message()
     let owner = login_cookie(&h).await;
     let page = body_text(get(&h, "/p/default/features/reading", Some(&owner), false).await).await;
     assert!(page.contains("aria-label=\"Breadcrumb\""), "{page}");
-    assert!(
-        page.contains("href=\"/p/default/map\">Feature map"),
-        "{page}"
-    );
+    assert!(page.contains("href=\"/p/default/map\">Features"), "{page}");
     assert!(page.contains("More about Reading"), "{page}");
     let used = "/p/default/features/reading?tab=use";
     let used = body_text(get(&h, used, Some(&owner), false).await).await;
