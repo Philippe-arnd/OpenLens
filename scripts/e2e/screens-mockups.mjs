@@ -66,13 +66,16 @@ const SCREENS = [
   ["Forms", `${P}/forms`],
   ["Flow", `${P}/flows`],
   ["Audience", `${P}/audience`],
+  // Three pages without a mockup.
+  ["AudienceVisitors", `${P}/audience/visitors`],
+  ["Accounts", `${P}/accounts`],
+  ["AcquisitionLifecycle", `${P}/acquisition?view=lifecycle`],
   ["Person", `${P}/people/u2`],
   ["Retention", `${P}/retention`],
   ["Churn", `${P}/churn`],
   ["Acquisition", `${P}/acquisition`],
   ["Revenue", `${P}/revenue`],
-  // `/map` until the page has its own address.
-  ["Features", [`${P}/features`, `${P}/map`]],
+  ["Features", `${P}/features`],
   ["Feature", `${P}/features/checkout`],
   ["Goals", `${P}/goals`],
   ["GoalsSet", `${P}/goals?set`, undefined, "wide"],
@@ -167,11 +170,7 @@ async function each(browser, server, token, out, problems, screens) {
       for (const [name, address, act, only] of screens) {
         if (only && only !== size) continue;
         const shown = `${name}${size === "phone" ? "Phone" : ""}`;
-        let status = 0;
-        for (const path of [address].flat()) {
-          status = (await tab.goto(`${server}${path}`))?.status() ?? 0;
-          if (status === 200) break;
-        }
+        const status = (await tab.goto(`${server}${address}`))?.status() ?? 0;
         if (status !== 200) problems.push(`mockups: ${shown}: HTTP ${status}`);
         try {
           await act?.(tab);

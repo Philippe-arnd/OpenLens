@@ -33,17 +33,19 @@ export async function eachState(tab, server, problems, look) {
     await tab.goto(`${server}${page}`);
     const links = await tab.$$eval("main a[href*='edit='], main a[href*='confirm=']", (l) => l.map((a) => a.getAttribute("href")));
     const popovers = await tab.$$eval("main [popovertarget]", (l) => [...new Set(l.map((b) => b.getAttribute("popovertarget")))]);
-    for (const id of popovers) {
+    for (const [n, id] of popovers.entries()) {
       const key = `${page}#${id.replace(/-\d+$/, "")}`;
       if (seen.has(key)) continue;
       seen.add(key);
       // One at a time, from a page as it first shows.
       await tab.goto(`${server}${page}`);
-      const open = await tab.evaluate((i) => {
-        const p = document.getElementById(i);
+      const open = await tab.evaluate((n) => {
+        // By its place: the id of a column's explanation changes on each load.
+        const ids = [...new Set([...document.querySelectorAll("main [popovertarget]")].map((b) => b.getAttribute("popovertarget")))];
+        const p = document.getElementById(ids[n]);
         if (p && !p.matches(":popover-open")) p.showPopover();
         return p?.matches(":popover-open") ?? false;
-      }, id);
+      }, n);
       if (!open) problems.push(`${key}: its button opens nothing`);
       else await look(key);
       count.popovers++;

@@ -205,7 +205,7 @@ export async function plant(server, token, metaDb, problems) {
   await call("POST", `${P}/releases`, { release: "v2", commit: "0000000b", from: "0000000a" });
   for (const [account, amount, plan] of [["acme", 240, "team"], ["globex", 180, "team"], ["initech", 60, "starter"]]) await call("POST", `${P}/subscriptions`, { account, amount, currency: "EUR", status: "active", plan });
 
-  const finding = (kind, subject, reason, priority) => call("POST", `${P}/findings`, { kind, ...(subject ? { subject } : {}), conclusion: "problem", reason, priority });
+  const finding = (kind, subject, reason, priority) => call("POST", `${P}/findings`, { kind, ...(subject ? { subject } : {}), conclusion: subject ? "broken" : "problem", reason, priority });
   await finding("feature", "reports", "Fewer people read their reports since v2. Sorting disappeared in it.", "high");
   await finding("feature", "checkout", "Continue fails for some people on the address page.", "high");
   await finding("app", undefined, "The search finds nothing one time out of four.", "medium");
