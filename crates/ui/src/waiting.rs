@@ -19,7 +19,7 @@ pub struct ShellFilters<'a> {
 /// The page `title` before its content: the layout and a waiting panel
 /// saying `doing` and how long it takes, `wait` seconds when known. The
 /// content follows the panel in the same `<main>`, and the panel hides
-/// itself then (`.board-waiting:not(:last-child)` in `app.css`; no script).
+/// itself then (`.board-waiting:not(:last-child)` in the stylesheet; no script).
 /// The lists of the bar hold the value in use alone: `filters.js` completes
 /// them from the whole page's bar, which comes with the content (D-371).
 pub fn waiting_shell(

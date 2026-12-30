@@ -24,10 +24,12 @@ When two of them pull apart, the one higher up wins.
 |---|---|---|---|
 | Blue | `#5b4ef0` | `#8f84ff` | no goal, and how many use a feature |
 | Green | `#14804a` | `#34c38f` | better than the goal; in the feature list, gained |
-| Orange | `#c46200` | `#f2a044` | too close to call (text needs a darker one in light mode) |
+| Orange | `#c46200` | `#f2a044` | too close to call |
 | Red | `#cf2e48` | `#ff6f8b` | worse than the goal; an error that happened; an action that cannot be undone |
 | Magenta | `#b8399f` | `#e27acb` | lost, or used less |
 | Dark grey | `#46444f` | `#cfcdd8` | the ring: how many finish |
+
+Text in one of these colours uses its `-text` token (`--better-text`): in light mode it is a little darker, to stay at 4.5:1 on its own tint.
 
 ## 2. Common criteria
 
@@ -36,7 +38,7 @@ When two of them pull apart, the one higher up wins.
 3. Works without JavaScript: read, move, filter, send every form. A script only improves.
 4. CSP unchanged: no inline script, no `style` attribute, no inline handler. Sizes that come from data are SVG attributes or existing classes.
 5. axe: 0 violations, light and dark, desktop and phone. Keyboard reaches everything, focus is visible, Escape closes what opened.
-6. A script is under 4 kB gzip, all scripts under 20 kB (D-164), listed in `SCRIPTS` (`script_rule_tests.rs`). `app.css` stays under the 28 kB of `css_budget_tests`; remove the rules that the change replaces.
+6. A script is under 4 kB gzip, all scripts under 20 kB (D-164), listed in `SCRIPTS` (`script_rule_tests.rs`). The stylesheet stays under the 34 kB of `css_budget_tests` (D-377): remove the rules that the change replaces.
 7. No number, name or date from a mockup in the code. No threshold of ours, no verdict on screen (D-200, D-253).
 8. A part that cannot be read says so in its place, and the rest of the page stays (D-269).
 9. Every number of people keeps the population note and wording (D-322, D-323): an average per day over several days when some people are anonymous; churn, back and left count only people measured in detail.
@@ -51,7 +53,7 @@ When two of them pull apart, the one higher up wins.
 
 | Screen | Route | Files today |
 |---|---|---|
-| Principles | none (rules for all pages) | `crates/ui/assets/app.css`, `crates/ui/src/icons.rs`, `docs/design/` |
+| Principles | none (rules for all pages) | `crates/ui/assets/css/` (put together by `crates/ui/src/css.rs`), `crates/ui/src/icons.rs`, `docs/design/` |
 | HomeA3 (shell: menu, header) | every page | `crates/ui/src/shell.rs` (`NAV`, `section_tabs`, `Crumbs`, `user_menu`, `drawer`, `page`), `components.rs` (`context_bar_kept`), `page_parts.rs` (`page_header`) |
 | Rail | every page, `/nav/collapsed`, `/nav/expanded` | `shell.rs`, `app.css`; cookie, works without a script (#897) |
 | Palette | `#palette` in every page; full page `/p/{id}/go` | `crates/ui/src/goto.rs` (`places`, `palette`, `goto_results`), `crates/ui/assets/palette.js`, `crates/server/src/web/goto.rs`, engine command `Lookup` |
