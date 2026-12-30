@@ -93,7 +93,7 @@ pub(crate) async fn send_email(
     to: &[String],
     msg: &Message,
 ) -> Result<(), String> {
-    let sent = crate::digest::send_mail(url, from, to, &msg.title, &msg.body).await;
+    let sent = crate::digest::send_mail(url, from, to, &msg.title, &msg.body, None).await;
     if let Err(e) = &sent {
         tracing::warn!(project = %msg.project, channel = "email", %e, "alert not delivered");
     }

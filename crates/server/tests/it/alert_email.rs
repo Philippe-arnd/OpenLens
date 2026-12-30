@@ -38,6 +38,9 @@ async fn the_last_alert_email_is_the_state_and_no_address_is_kept() {
     send().await.unwrap();
     let good = state();
     assert_eq!((good.state, good.error), (EmailState::Delivered, None));
+    // An alert is plain text: only the digest has an HTML part.
+    let message = mailbox.letters().remove(0).message;
+    assert!(message.contains("text/plain") && !message.contains("multipart"));
     assert!(good.at >= failed.at);
 }
 

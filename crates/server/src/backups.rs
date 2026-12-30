@@ -567,9 +567,15 @@ async fn tick_at(state: &AppState, now: DateTime<Utc>) {
                 r.at,
                 r.error.unwrap_or_default()
             );
-            let _ =
-                crate::digest::send_mail(&url, &from, &admins, "OpenLens: backup failed", &body)
-                    .await;
+            let _ = crate::digest::send_mail(
+                &url,
+                &from,
+                &admins,
+                "OpenLens: backup failed",
+                &body,
+                None,
+            )
+            .await;
         }
     }
 }
