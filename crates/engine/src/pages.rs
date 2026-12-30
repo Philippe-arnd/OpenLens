@@ -299,16 +299,6 @@ pub async fn click_map(
     })
 }
 
-/// Clicks of one viewport class on a page.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct ViewportClicks {
-    /// `mobile`, `tablet`, `desktop`, or `unknown` for clicks without a
-    /// viewport width (from the keyboard, or an older SDK).
-    pub viewport: String,
-    /// Clicks.
-    pub clicks: i64,
-}
-
 /// Recent sessions that viewed `path` (newest first, at most 200), to find a
 /// recording to draw a heatmap over.
 pub async fn sessions_on_path(
