@@ -2,6 +2,7 @@
 //! page by page, from the daily tables, and nobody who cannot be followed
 //! or whose account would name them.
 
+use openlens_engine::churn::MAX_QUIET;
 use openlens_engine::commands::people::{Beside, List, ListInput, beside};
 use openlens_engine::commands::usage::{Shape, ShapeInput};
 use openlens_engine::commands::{Caller, Command, Error, Host};
@@ -359,6 +360,15 @@ async fn the_days_and_the_account_of_chosen_people() {
     assert_eq!(of["gone"], gone);
     assert_eq!(of["back"].days, [day(20), day(3)]);
     assert_eq!(of["nobody"], Beside::default());
+    // The longest list of quiet people is longer than a page of this one.
+    let many: Vec<String> = (1..MAX_QUIET).map(|i| format!("nobody-{i}")).collect();
+    let mut many: Vec<&str> = many.iter().map(String::as_str).collect();
+    many.push("core");
+    let of = beside(&host, "p", &Filters::default(), &many, 28)
+        .await
+        .unwrap();
+    assert_eq!((of.len(), of["core"].days.len()), (MAX_QUIET, 28));
+    assert_eq!(of["core"].account.as_deref(), Some("Acme"));
     let none = beside(&host, "p", &Filters::default(), &[], 28).await;
     assert!(none.unwrap().is_empty());
 }
