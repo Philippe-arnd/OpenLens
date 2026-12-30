@@ -298,8 +298,8 @@ pub fn uptime(p: &ProjectInfo<'_>, v: &UptimeView<'_>) -> Markup {
         html! {
             (crate::page_head(&crate::PageHead {
                 title: "Uptime",
-                about: Some(html! { "The app address is checked every minute. The app is down after two failed checks in a row: no answer, or HTTP 5xx." }),
-                line: html! { @if let Some(u) = &v.url { span.mono { (u) } } },
+                about: Some(html! { "Up means the app answers without an error. It is down after two failed checks in a row: no answer, or HTTP 5xx. Time without a check counts neither way." }),
+                line: html! { @if let Some(u) = &v.url { span.mono { (u) } " is checked every minute." } },
                 actions: html! {
                     @if admin { button.btn type="button" popovertarget="plan-maintenance" { "Plan maintenance" } }
                 },
