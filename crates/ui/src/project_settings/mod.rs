@@ -117,7 +117,7 @@ pub struct SettingsView<'a> {
     /// The preview of a new allow-list, or why it was refused (#485).
     pub allow_preview: Option<Result<openlens_engine::environments::AllowPreview, String>>,
     /// The public status page's card (#561), on the *Sharing* tab.
-    pub status_page: Option<Markup>,
+    pub status_page: Option<crate::StatusPageCard>,
     /// The destructive action to confirm in a dialog (`?confirm=`, #545):
     /// the project's deletion, on the *Data* tab, or rotating the capture
     /// key, on the *Install* tab (#681).
@@ -193,7 +193,7 @@ pub fn project_settings(p: &ProjectInfo<'_>, v: &SettingsView<'_>) -> Markup {
                 SettingsTab::General => (general(p, v, &base)),
                 SettingsTab::Install => (install(p, v, &base)),
                 SettingsTab::Alerts => (alerts(p, v, &base)),
-                SettingsTab::Sharing => (sharing(v, &base)),
+                SettingsTab::Sharing => (sharing(p, v, &base)),
                 SettingsTab::Environments => {
                     @if let Some(e) = &v.environments {
                         (crate::environments::tab(&base, v, e))
@@ -328,5 +328,7 @@ pub(crate) fn setup_step(n: usize, st: &SetupStep, next: bool) -> Markup {
 
 #[cfg(test)]
 mod install_tests;
+#[cfg(test)]
+mod sharing_tests;
 #[cfg(test)]
 pub(crate) mod tests;

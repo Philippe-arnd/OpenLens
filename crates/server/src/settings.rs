@@ -211,6 +211,23 @@ pub(crate) async fn alerts_failed(
     tab_failed_at(state, headers, id, nq, tab, errors).await
 }
 
+/// The *Sharing* tab after a refused form of the status page: a 400, its
+/// `line` open.
+pub(crate) async fn sharing_failed(
+    state: AppState,
+    headers: HeaderMap,
+    id: String,
+    line: &str,
+    errors: openlens_ui::FormErrors,
+) -> Response {
+    let nq = Notice {
+        edit: Some(line.to_owned()),
+        ..Notice::default()
+    };
+    let tab = openlens_ui::SettingsTab::Sharing;
+    tab_failed_at(state, headers, id, nq, tab, errors).await
+}
+
 /// The *Sharing* tab with the link just made, shown this once (#1408).
 pub(crate) async fn link_made(
     state: AppState,

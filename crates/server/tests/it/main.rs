@@ -90,6 +90,7 @@ mod sessions;
 mod settings_alerts;
 mod settings_forms;
 mod settings_general;
+mod settings_sharing;
 mod settings_tabs;
 mod setup;
 mod share_notes;

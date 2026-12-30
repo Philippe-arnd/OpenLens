@@ -209,9 +209,7 @@ pub use shell::{
     set_projects_source, set_signed_source, set_waiting_source,
 };
 pub use slo::{AvailabilityView, availability_card};
-pub use status_page::{
-    StatusComponentRow, StatusPageCard, state_words, status_page, status_page_card,
-};
+pub use status_page::{StatusComponentRow, StatusPageCard, state_words, status_page};
 pub use surveys_page::*;
 pub use team::*;
 pub use tickets_page::*;

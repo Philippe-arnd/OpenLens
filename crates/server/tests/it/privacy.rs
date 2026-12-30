@@ -186,7 +186,7 @@ async fn share_links_expire_after_30_days_unless_never_is_chosen() {
     assert!((29 * 86400..=30 * 86400).contains(&left), "{left}");
     assert_eq!(by("digest").expires_at, None, "days=0 is never");
     let page = body_text(get(&h, "/p/default/settings/sharing", Some(&owner), false).await).await;
-    assert!(page.contains(">never<"), "the list says never");
+    assert!(page.contains("No end date"), "the list says so");
 }
 
 #[tokio::test]
