@@ -168,7 +168,7 @@ async fn fixed_windows_keep_the_zero_of_an_end_event_that_stopped() {
         (search.success_rate, search.success_unseen),
         (Some(0.0), false)
     );
-    let w = goals::weekly(&q, "p", Some((&m, 1)), &f).await.unwrap();
+    let w = goals::weekly(&q, "p", Some(&m), &f).await.unwrap();
     let (now, _) = goals::kpi_values_with(&b, &w, "success:search");
     assert_eq!(now, Some(0.0));
 }
