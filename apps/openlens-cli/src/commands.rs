@@ -354,6 +354,10 @@ pub(super) enum Command {
         #[command(subcommand)]
         action: crate::evidence::EvidenceCmd,
     },
+    /// The errors of a period (JSON): 20 groups at most, when each was first
+    /// seen, whether it came back since the newest release, and the share of
+    /// the sessions with an error against the period before.
+    Errors(crate::errors::ErrorsArgs),
     /// How often people come back to the app and to each feature (#1098,
     /// JSON): daily, weekly, monthly or not known, with the range, the
     /// sample and the windows that fit. It changes nothing by itself.
@@ -362,6 +366,9 @@ pub(super) enum Command {
     /// … N days of the last period, and per period how many are new, back,
     /// stayed or left.
     UseShape(crate::usage::ShapeArgs),
+    /// The people of a period (JSON), 50 per page: the days each was active,
+    /// their role and account, and who is new, back or left.
+    People(crate::people::PeopleArgs),
     /// The sessions browsing agents made (#1094, JSON), apart from people,
     /// with their task success, and the clicked controls with no
     /// accessible name.
@@ -456,6 +463,13 @@ pub(super) enum Command {
     },
     /// Who changed what on this instance, newest first (JSON, admin token).
     Audit(crate::audit::AuditArgs),
+    /// What arrived in the last 24 hours, by kind, with the last time of
+    /// each (JSON).
+    Arrivals {
+        /// Project id.
+        #[arg(long, default_value = "default")]
+        project: String,
+    },
     /// Is the app up? (`up`, `down`, `maintenance`, `unknown`, `off`, with
     /// open incidents and maintenance windows.) Exits non-zero when down:
     /// handy right after a deploy.
@@ -886,6 +900,19 @@ pub(super) enum FeaturesCmd {
         /// Why this version (kept in the map's history).
         #[arg(long, short)]
         message: Option<String>,
+    },
+    /// Change one value of the pushed map: the days without use after which
+    /// a person counts as gone. Write the same value in the file, or its
+    /// next push puts the old one back.
+    ChurnWindow {
+        /// Days, 1 to 365.
+        days: u32,
+        /// The version you read: refused when there is a newer one.
+        #[arg(long)]
+        seen: Option<i64>,
+        /// Project id.
+        #[arg(long, default_value = "default")]
+        project: String,
     },
     /// One feature in depth: definition, health, numbers by role, top
     /// pages, adoption ladder (JSON).

@@ -3,6 +3,7 @@
 // Test helpers may unwrap: a failure here is a test failure.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
+mod churn_window;
 mod routes;
 
 use openlens_featuremap::{

@@ -84,13 +84,42 @@ fn admins(users: Vec<openlens_meta::User>, project: &str) -> Vec<String> {
         .collect()
 }
 
+/// Email one alert, and log how it went for the project (#1407). The error
+/// answered and logged holds no address.
+pub(crate) async fn send_email(
+    state: &AppState,
+    url: &str,
+    from: &str,
+    to: &[String],
+    msg: &Message,
+) -> Result<(), String> {
+    let sent = crate::digest::send_mail(url, from, to, &msg.title, &msg.body).await;
+    if let Err(e) = &sent {
+        tracing::warn!(project = %msg.project, channel = "email", %e, "alert not delivered");
+    }
+    let failed = sent.err();
+    let line = openlens_meta::AlertDelivery {
+        at: chrono::Utc::now().timestamp(),
+        project: msg.project.clone(),
+        rule: msg.rule.clone(),
+        attempt: 1,
+        status: failed.as_ref().and_then(|e| e.status).map(i64::from),
+        error: failed.as_ref().map(|e| e.reason.clone()),
+        excerpt: None,
+    };
+    if let Err(e) = state.meta.record_alert_email(&line) {
+        tracing::warn!(project = %msg.project, %e, "alert email not logged");
+    }
+    failed.map_or(Ok(()), |e| Err(e.reason))
+}
+
 /// Send one message on every channel that serves the project and whose
 /// routing takes it (#800), and by email to the alert list when SMTP is
 /// set, unless quiet hours hold email (`Pass::Quiet`). Returns what was
 /// tried and how it went. The engine's alerts send through it
 /// (`Host::send_alert`).
 pub(crate) async fn deliver(state: &AppState, msg: &Message) -> Vec<cmd::Delivery> {
-    let (project, title, body) = (msg.project.as_str(), &msg.title, &msg.body);
+    let project = msg.project.as_str();
     let s = Settings::load(&state.meta, project);
     let mut out = Vec::new();
     if s.email
@@ -108,13 +137,8 @@ pub(crate) async fn deliver(state: &AppState, msg: &Message) -> Vec<cmd::Deliver
             to = admins(state.meta.users().unwrap_or_default(), project);
         }
         if !to.is_empty() {
-            let r = crate::digest::send_mail(&url, &from, &to, title, body).await;
+            let r = send_email(state, &url, &from, &to, msg).await;
             out.push(("email".to_owned(), r));
-        }
-    }
-    for (ch, r) in &out {
-        if let Err(e) = r {
-            tracing::warn!(project, channel = %ch, %e, "alert not delivered");
         }
     }
     let mut sent: Vec<cmd::Delivery> = out

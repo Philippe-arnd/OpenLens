@@ -24,7 +24,7 @@ pub(super) const ROUTES: &[super::Route] = &[
         "GET",
         "/api/projects/{project}/environments",
         "read",
-        "Hosts per environment, host rules, unclassified hosts, aliases, hidden environments and checks per environment.",
+        "Hosts per environment over the last `days` (28), host rules, unclassified hosts, aliases, hidden environments and checks per environment. Each host has its `events`, `first_seen` and `last_seen` in these days; `since_before` is true when it already sent events on the first of them, so it is at least that old. `states` has the state of each environment now, as the status page says it: `operational`, `degraded`, `down`, `maintenance`, or `not_checked` when nothing checks it or not lately, with `since` and `last_check` (Unix seconds).",
     ),
     (
         "POST",
@@ -79,5 +79,11 @@ pub(super) const ROUTES: &[super::Route] = &[
         "/api/projects/{project}/setup/note",
         "write",
         "`setup.note` (#805): the agent's status line on *Setup progress*, JSON `text`, plain text of 1 to 200 characters (one line; longer is refused). The last 20 per project are kept, for 7 days. Returns the line as kept and `watch_url`.",
+    ),
+    (
+        "GET",
+        "/api/projects/{project}/setup/arrivals",
+        "read",
+        "`setup.arrivals`: what arrived over the last 24 hours (`hours`), every environment together. For each kind, `count` and `last_at` (Unix seconds, null when none came): `events`, `pages`, `clicks`, `browser_errors`, `server_requests` (the requests counted, not the messages that carry them), `releases` (different ones), `logins`, `with_role`, `anonymous` (people signed in and measured anonymously: with some, no login and no role is not a gap). `features` has how many features of the map were used, `of` how many (null without a map), and `map_version`. An error when it could not be read, never zeros.",
     ),
 ];

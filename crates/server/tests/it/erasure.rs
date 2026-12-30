@@ -407,3 +407,26 @@ async fn the_comments_on_a_recording_go_with_it() {
     let left = meta.replay_comment_counts("default").unwrap();
     assert_eq!(left, [("s-bo".to_owned(), 2)]);
 }
+
+/// Somebody erased is no longer among the people of a period, as soon as the
+/// erasure is done.
+#[tokio::test]
+async fn someone_erased_leaves_the_list_of_people_at_once() {
+    let h = harness();
+    let at = (chrono::Utc::now() - chrono::Duration::days(2)).to_rfc3339();
+    let click = |who: &str| serde_json::json!({ "event": "note_saved", "distinct_id": who, "timestamp": at });
+    capture(&h, serde_json::json!([click("ana"), click("bo")])).await;
+    let listed = async || {
+        let r = get(&h, "/api/projects/default/people?period=week", None, true).await;
+        assert_eq!(r.status(), StatusCode::OK);
+        let v: serde_json::Value = serde_json::from_str(&body_text(r).await).unwrap();
+        let people = v["people"].as_array().unwrap().iter();
+        let ids: Vec<String> = people.map(|p| p["id"].as_str().unwrap().into()).collect();
+        (ids, v["totals"]["all"].as_i64().unwrap())
+    };
+    assert_eq!(listed().await, (vec!["ana".to_owned(), "bo".into()], 2));
+    let path = "/api/projects/default/people/ana/forget";
+    let (s, v) = api_as(&h, "DELETE", path, "adm_test", "").await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(listed().await, (vec!["bo".to_owned()], 1));
+}

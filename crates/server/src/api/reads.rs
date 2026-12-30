@@ -35,6 +35,7 @@ pub(super) async fn sql(
     }
 }
 
+/// `GET /api/projects/{id}/errors[?origin=][&sort=]`, with the period of the board: `errors.list`.
 pub(super) async fn errors(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -48,30 +49,19 @@ pub(super) async fn errors(
         Ok(p) => p,
         Err(r) => return *r,
     };
-    let map = crate::load_map(&state, &p.id).await;
-    let src = openlens_engine::source(map.as_ref().map(|(m, _)| m));
-    let f = match q.board.filters("UTC") {
+    use openlens_engine::commands::{Caller, Command, errors};
+    let filters = match q.board.filters("UTC") {
         Ok(f) => f,
         Err(e) => return err(StatusCode::BAD_REQUEST, &e.to_string()),
     };
-    let report = openlens_engine::errors_report(&state.query, &p.id, &src, &f, q.origin()).await;
-    match report.and_then(|r| Ok((r.period, r.groups, r.failed?))) {
-        Ok((period, g, failed)) => {
-            let g = crate::web::with_replays(&state, &p.id, g).await;
-            let original = crate::resolve_frames(&state, &p.id, &g).await;
-            let groups: Vec<Value> = g
-                .iter()
-                .zip(original)
-                .map(|(g, o)| {
-                    let mut v = json!(g);
-                    v["original"] = json!(o);
-                    v
-                })
-                .collect();
-            // The browser's failed requests, the interrupted ones apart (#971).
-            Json(json!({ "period": period, "groups": groups, "failed_requests": failed }))
-                .into_response()
-        }
+    let input = errors::ListInput {
+        project: p.id,
+        filters,
+        origin: q.origin,
+        sort: q.sort,
+    };
+    match errors::List::run(&state, &Caller::default(), input).await {
+        Ok(list) => Json(list).into_response(),
         Err(e) => err(StatusCode::BAD_REQUEST, &e.to_string()),
     }
 }

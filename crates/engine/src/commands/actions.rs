@@ -33,6 +33,7 @@ use super::learnings::{self, Choice, predictions};
 use super::tickets::{self, Draft, Ticket};
 use super::{Access, Caller, Command, Error, Host, short_hash};
 use crate::analysed::{Analysed, LastAnalysis};
+use crate::errors::context::AboutError;
 use crate::findings::Priority;
 use crate::goals::Status;
 use crate::releases::PRODUCTION;
@@ -694,6 +695,31 @@ async fn everything<H: Host>(host: &H, p: &Project) -> Result<Everything, Error>
         analysed: now.analysed,
         unavailable: now.unavailable,
     })
+}
+
+/// The open actions about an error group, by its fingerprint: those whose
+/// subject it is. From what is stored, without a query.
+pub(crate) fn on_errors(meta: &Meta, project: &str) -> Result<BTreeMap<String, AboutError>, Error> {
+    let (tracked, tickets) = (read(meta, project)?, tickets::read(meta, project)?);
+    let all = assemble(project, Vec::new(), &tracked, &tickets, today());
+    Ok(all
+        .into_iter()
+        .filter(|a| a.finding.kind == "error")
+        .filter(|a| {
+            matches!(
+                a.state,
+                State::New | State::Proposed | State::NeedsEvidence | State::Approved
+            )
+        })
+        .map(|a| {
+            let about = AboutError {
+                id: a.id,
+                title: a.finding.title,
+                state: a.state,
+            };
+            (a.finding.subject, about)
+        })
+        .collect())
 }
 
 /// The action `id`, or why there is none.
