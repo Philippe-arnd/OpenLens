@@ -318,6 +318,10 @@ async fn page_sql(
             format!(" AND (starts_with(lower(who), {start}) OR {of})")
         }
     };
+    // Asked once per person: `last` keeps the condition after the grouping
+    // (see `spans::counts`).
+    let counts = spans::counts(f, "u.distinct_id");
+    let counts = format!("CASE WHEN u.last IS NULL THEN 0 ELSE {counts} END");
     let sql = format!(
         "WITH d AS ({rows}), \
          u AS (SELECT who AS distinct_id, coalesce(bit_or(used), 0) AS used, max(last) AS last, \
@@ -332,12 +336,6 @@ async fn page_sql(
          SELECT who, state, last, w0, w1 FROM s WHERE {keep}{found} \
          ORDER BY last DESC, who LIMIT {limit} OFFSET {offset}",
         known = micros("coalesce(p.signed_up, p.first_seen)"),
-        // Asked once per person: `last` keeps the condition after the
-        // grouping (see `spans::counts`).
-        counts = format!(
-            "CASE WHEN u.last IS NULL THEN 0 ELSE {} END",
-            spans::counts(f, "u.distinct_id")
-        ),
         keep = ask.keep.sql(),
         limit = PAGE + 1,
         offset = ask.page.saturating_sub(1) * PAGE,

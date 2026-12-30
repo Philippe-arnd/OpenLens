@@ -16,8 +16,8 @@ pub(crate) fn specs() -> Vec<ToolSpec> {
         input_schema: json!({"type":"object","properties":{
             "project":{"type":"string","description":"Project id (default: default)"},
             "env":{"type":"string","description":"The environment (default: production)"},
-            "role":{"type":"string"},
-            "release":{"type":"string"},
+            "role":{"type":"string","description":"Only the people of this role"},
+            "release":{"type":"string","description":"Only what happened on this release"},
             "period":{"type":"string","enum":["week","month","quarter"],"description":"7, 28 (default) or 84 whole UTC days ending yesterday"},
             "state":{"type":"string","enum":["all","new","back","left"],"description":"Which people (default: all, those active in the period)"},
             "q":{"type":"string","description":"Only the people whose id starts with this, or whose account's name does (an account with 3 known users or more)"},
