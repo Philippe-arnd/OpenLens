@@ -126,7 +126,7 @@ async fn a_forgotten_person_is_gone_everywhere_and_stays_gone() {
     );
     // The audit log has the export and the erasure; viewers can't see it.
     let log = body_text(get(&h, "/audit", Some(&owner), false).await).await;
-    assert!(log.contains("person.forget") && log.contains("person.export"));
+    assert!(log.contains("Erasure of a person") && log.contains("Exported the data of a person"));
     let viewer = invite(
         &h,
         serde_json::json!({"email": "v@example.com", "role": "viewer"}),

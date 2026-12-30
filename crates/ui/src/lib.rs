@@ -23,6 +23,7 @@ mod announcements;
 mod approvals;
 pub use approvals::approvals_card;
 mod ask;
+mod audit_words;
 pub mod bars;
 mod board;
 mod board_job;
