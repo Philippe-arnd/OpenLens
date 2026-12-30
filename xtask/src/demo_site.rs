@@ -48,10 +48,10 @@ const SKIP: &[&str] = &[
 /// The first-party enhancement scripts (D-136) the demo keeps, by their
 /// folder under `/assets/`: each only reads and changes the page in front
 /// of it (the action dialogs, the Ctrl K palette, the filters, the toasts,
-/// the copy buttons), so they work on a static copy. Left out: `tz`, which
+/// the copy buttons, the info bubbles), so they work on a static copy. Left out: `tz`, which
 /// only sets a cookie for the server; `password-toggle`, on sign-in pages
 /// the demo never shows; the replay player; anything else (the SDK).
-const SCRIPTS: &[&str] = &["dialog", "palette", "filters", "toast", "copy"];
+const SCRIPTS: &[&str] = &["dialog", "palette", "filters", "toast", "copy", "info"];
 
 /// How many times a background board's page is asked again, 2 s apart,
 /// while it refreshes itself.

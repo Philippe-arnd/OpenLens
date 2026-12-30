@@ -20,9 +20,12 @@ use serde_json::{Map, Value};
 use crate::candidates::{self, Candidate};
 use crate::{INTERACTION, text};
 
+mod daily;
 mod line;
 mod people;
 mod stay;
+pub(crate) use daily::with_days;
+pub use daily::{ChurnDay, Daily, LastPlace, State, count_days};
 pub(crate) use line::{Reads, line};
 pub use people::{churn, churned_sessions};
 pub use stay::{Stay, stay};
@@ -354,6 +357,10 @@ pub struct ChurnLine {
     pub churn_rate: Option<f64>,
     /// Its 95% range (#1097, D-240).
     pub churn_rate_range: Option<crate::ranges::Range>,
+    /// The rate of each day that is over, and where people were last seen
+    /// (D-375); none when only the numbers above were asked for.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub daily: Option<Daily>,
 }
 
 impl ChurnLine {

@@ -43,7 +43,7 @@
   .btn.ghost.sm { padding-inline: 6px; }
   :is(.btn.danger-btn, .btn.danger, button.danger) { color: var(--bad); border-color: color-mix(in oklab, var(--bad) 40%, var(--line)); background: var(--surface); }
   :is(.btn.danger-btn, .btn.danger, button.danger):hover { border-color: var(--bad); }
-  .btn.danger-solid { background: var(--bad); border-color: var(--bad); color: oklch(99% 0 0); }
+  .btn.danger-solid { background: var(--worse-text); border-color: var(--worse-text); color: var(--on-accent); }
   .btn.danger-solid:hover { background: color-mix(in oklab, var(--bad) 85%, var(--ink)); border-color: transparent; }
   :is(.btn, button)[disabled] { opacity: .55; cursor: not-allowed; }
   :is(.btn, button)[hidden] { display: none; }
@@ -65,14 +65,6 @@
     background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-l); box-shadow: var(--shadow); }
   .tile .label { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; min-width: 0; color: var(--muted); font-size: 13px; }
   .tile .label a.stretch { min-width: 0; overflow-wrap: anywhere; }
-  .kpi-info { display: inline-flex; align-items: center; justify-content: center; min-width: 24px; min-height: 24px; margin-left: -4px; padding: 0; border: 0; background: none; color: var(--muted); cursor: help; border-radius: 50%; font: inherit; font-size: 13px; }
-  .kpi-info:focus-visible { outline: 2px solid var(--violet); outline-offset: 1px; }
-  /* Native popover (#682). */
-  .kpi-def[popover] { inset: auto; margin: 0; max-width: min(320px, calc(100vw - 24px)); padding: 8px 10px; border: 1px solid var(--line); border-radius: var(--r-s); background: var(--surface); color: var(--ink); font-size: 12.5px; font-weight: 400; line-height: 1.4; text-align: left; box-shadow: 0 6px 20px rgb(0 0 0 / .12); white-space: normal; }
-  .kpi-def[popover]:popover-open { position: fixed; left: 50%; top: 50%; translate: -50% -50%; }
-  @supports (position-area: block-end) {
-    .kpi-def[popover]:popover-open { translate: none; left: auto; top: auto; position-area: block-end span-inline-end; margin-top: 4px; }
-  }
   .chip-icon { display: grid; place-items: center; width: 26px; height: 26px; border-radius: 8px; color: var(--accent);
     background: color-mix(in oklab, var(--accent) var(--tint), transparent); }
   .tile .value { font-size: 30px; font-weight: 600; line-height: 1; letter-spacing: -.03em; font-variant-numeric: tabular-nums; }
