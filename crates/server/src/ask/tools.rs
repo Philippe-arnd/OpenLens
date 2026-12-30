@@ -2,6 +2,7 @@
 //! one. Its result has the facts an answer can cite (#1434, D-430).
 
 use openlens_engine::commands::Error as CommandError;
+use openlens_engine::commands::flags as flags_cmd;
 use openlens_engine::releases::PRODUCTION;
 use openlens_query::Daily;
 use openlens_ui::{AskChart, AskFact};
