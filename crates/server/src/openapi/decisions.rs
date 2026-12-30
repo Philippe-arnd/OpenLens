@@ -1,0 +1,107 @@
+//! The API routes about tickets, next actions, approvals, goals and the timeline.
+
+/// `(method, path, scope, summary)`, one line per route.
+pub(super) const ROUTES: &[super::Route] = &[
+    (
+        "GET",
+        "/api/projects/{project}/tickets",
+        "read",
+        "The issues recorded for findings, the release that shipped each, what the finding on each concludes (`outcome`: conclusion and reason; `concluded`: `by`, `at`, `finding`, `days`), and the learning log's counts. Outcomes OpenLens judged itself before 0.19 have `by` `OpenLens`.",
+    ),
+    (
+        "GET",
+        "/api/projects/{project}/tickets/draft",
+        "read",
+        "The ticket for a finding (`kind`, `subject`, optional `flag`), in Markdown, for an agent to file with its own tools. OpenLens posts nothing.",
+    ),
+    (
+        "POST",
+        "/api/projects/{project}/tickets",
+        "write",
+        "Record the issue an agent filed for a finding (`kind`, `subject`, `url`, optional `number`, `flag`, `closed` (the day it was closed, YYYY-MM-DD, in your time zone or UTC), `prediction`), so OpenLens follows it to its release and can measure it. OpenLens opens no issue.",
+    ),
+    (
+        "GET",
+        "/api/projects/{project}/next-actions",
+        "read",
+        "Next actions: the open findings that call for an action and the missed goals, by the priority the author gave, each with its state (new, proposed, needs_evidence, approved, shipped, learned) and a `mark` of what it says: the page sends it back with a decision, which is refused when the action changed in between (D-325); `state` keeps one state. `last_analysis` says when the app was last analysed and by whom (null: never).",
+    ),
+    (
+        "POST",
+        "/api/projects/{project}/next-actions/{action}/propose",
+        "read",
+        "Propose to work on a next action (`note`, `options` of `what` and `cost`, `recommendation`, `paths` the change touches, and a `prediction` with a `write` token), or, with a `write` token, answer one a person `asked` more about: its ticket is drafted and kept, nothing is posted. A `write` token replaces the proposal of a `read` one; any other stays. A person approves it on the Next actions page.",
+    ),
+    (
+        "GET",
+        "/api/projects/{project}/unreadable",
+        "admin",
+        "What the project stores and cannot read any more (D-327): `unreadable`, each `document` with the `error`, a `mark` and its `content` as stored; `set_aside`, the contents of those started again, each kept `until` a date, or until a person of the project is erased. Refused to a project-limited token.",
+    ),
+    (
+        "POST",
+        "/api/projects/{project}/unreadable/{document}/reset",
+        "admin",
+        "Start a document that cannot be read again from an empty one (`{\"mark\": \"…\"}`, the one the list gives). Its content is set aside for 90 days at most, and is in the answer. 422, and nothing changes, when the document can be read or holds something else by now. Refused to a project-limited token.",
+    ),
+    (
+        "GET",
+        "/api/projects/{project}/approvals",
+        "admin",
+        "Approval requests waiting for an instance admin, oldest first (#804), and `approve_at`, the page where they are approved. Refused to a project-limited token.",
+    ),
+    (
+        "POST",
+        "/api/projects/{project}/approvals",
+        "write",
+        "File an approval request (`command`, `input`, `why`): one prepared command (`status_page.set`, `instance_status_page.set` with a token for every project, `alert_channels.add` without key or headers, `announcements.send`, `mood.set`, `orders.set`, `tickets.target`), checked now, run when an instance admin approves it on the project's Setup progress page. Secrets are refused.",
+    ),
+    (
+        "GET",
+        "/api/projects/{project}/goals",
+        "read",
+        "Goals and their progress: value, target, `gap`, days left, the projection at the deadline when there are 3 points, a status that is a fact (reached, missed, open or not measured), and `standing`, the value against the target: `better`, `close` (the target is inside the 95% `range`), `worse`, or `none` without a value or a known range (D-376). `n` is what a share is out of.",
+    ),
+    (
+        "POST",
+        "/api/projects/{project}/goals",
+        "write",
+        "Set or remove a goal.",
+    ),
+    (
+        "GET",
+        "/api/projects/{project}/timeline",
+        "read",
+        "Releases, map changes and notes.",
+    ),
+    (
+        "POST",
+        "/api/projects/{project}/timeline",
+        "write",
+        "Add a timeline note.",
+    ),
+    (
+        "DELETE",
+        "/api/projects/{project}/goals/{goal}",
+        "write",
+        "Remove a goal.",
+    ),
+    (
+        "POST",
+        "/api/projects/{project}/objectives",
+        "write",
+        "Set an objective: `title`, one to three existing goal ids as key results (`goals`), and the last day of its period (`end`, YYYY-MM-DD, within a year).",
+    ),
+    (
+        "DELETE",
+        "/api/projects/{project}/objectives/{objective}",
+        "write",
+        "Remove an objective.",
+    ),
+    (
+        "PUT",
+        "/api/projects/{project}/tickets/target",
+        "admin",
+        "Set the project's GitHub repository (`repo`, owner/name; empty unsets it): recorded issues on it are followed and get their outcome as a comment. The GitHub token is shared by every project, so this needs an instance admin (refused to a project-limited token): an agent files `tickets.target` with `POST /api/projects/{project}/approvals` instead. The token is set on the Tickets page.",
+    ),
+];
