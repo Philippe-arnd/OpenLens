@@ -60,19 +60,31 @@ impl Default for DayFeatures {
 /// role and feature, from the `events` view (people already merged).
 fn person_day_sql(day: &str, f: &DayFeatures) -> Result<String, QueryError> {
     let (task, version) = (task_sql(f)?, version_sql(f));
+    // First per session, then counted: `count(DISTINCT session_id)` holds a
+    // set for each row of the table, which took 700 MB for a day of 750,000
+    // events (#1277).
     Ok(format!(
-        "SELECT person, environment, release, role, feature, count(*) AS events, \
-         count(DISTINCT session_id) AS sessions, \
-         sum(err) AS errors, \
-         sum(CASE WHEN {task} THEN 1 ELSE 0 END) AS successes, \
-         min(timestamp) AS first_ts, max(timestamp) AS last_ts, \
+        "SELECT person, environment, release, role, feature, sum(events) AS events, \
+         count(session_id) AS sessions, \
+         sum(errors) AS errors, \
+         sum(successes) AS successes, \
+         min(first_ts) AS first_ts, max(last_ts) AS last_ts, \
          CAST({version} AS BIGINT) AS map_version, \
-         sum(CASE WHEN {INTERACTION} THEN 1 ELSE 0 END) AS interactions, \
-         min(CASE WHEN {INTERACTION} THEN timestamp END) AS first_interaction_ts, \
-         max(CASE WHEN {INTERACTION} THEN timestamp END) AS last_interaction_ts \
-         FROM (SELECT distinct_id AS person, environment, release, role, \
-               {feature} AS feature, event, session_id, timestamp, {ERROR_COUNT} AS err \
-               FROM events WHERE date = '{day}') e \
+         sum(interactions) AS interactions, \
+         min(first_interaction_ts) AS first_interaction_ts, \
+         max(last_interaction_ts) AS last_interaction_ts \
+         FROM (SELECT person, environment, release, role, feature, session_id, \
+               count(*) AS events, \
+               sum(err) AS errors, \
+               sum(CASE WHEN {task} THEN 1 ELSE 0 END) AS successes, \
+               min(timestamp) AS first_ts, max(timestamp) AS last_ts, \
+               sum(CASE WHEN {INTERACTION} THEN 1 ELSE 0 END) AS interactions, \
+               min(CASE WHEN {INTERACTION} THEN timestamp END) AS first_interaction_ts, \
+               max(CASE WHEN {INTERACTION} THEN timestamp END) AS last_interaction_ts \
+               FROM (SELECT distinct_id AS person, environment, release, role, \
+                     {feature} AS feature, event, session_id, timestamp, {ERROR_COUNT} AS err \
+                     FROM events WHERE date = '{day}') e \
+               GROUP BY 1, 2, 3, 4, 5, 6) s \
          GROUP BY 1, 2, 3, 4, 5",
         feature = f.feature
     ))
@@ -248,12 +260,15 @@ fn day_marker(schema: &SchemaRef, version: Option<i64>) -> Result<RecordBatch, Q
     RecordBatch::try_new(schema.clone(), cols).map_err(|e| QueryError::Storage(e.to_string()))
 }
 
-/// `metric_q` of one UTC day.
+/// `metric_q` of one UTC day, counted as `person_day` is.
 fn metric_sql(day: &str) -> String {
     format!(
-        "SELECT {bucket} AS bucket, environment, release, role, event, feature, \
-         count(*) AS events, count(DISTINCT distinct_id) AS persons \
-         FROM events WHERE date = '{day}' \
+        "SELECT bucket, environment, release, role, event, feature, \
+         sum(events) AS events, count(distinct_id) AS persons \
+         FROM (SELECT {bucket} AS bucket, environment, release, role, event, feature, distinct_id, \
+               count(*) AS events \
+               FROM events WHERE date = '{day}' \
+               GROUP BY 1, 2, 3, 4, 5, 6, 7) p \
          GROUP BY 1, 2, 3, 4, 5, 6",
         bucket = bucket()
     )
