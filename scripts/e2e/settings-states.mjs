@@ -31,18 +31,20 @@ export async function eachState(tab, server, problems, look) {
   for (const page of [...PROJECT_PAGES, ...ADMIN_PAGES]) {
     await tab.goto(`${server}${page}`);
     const links = await tab.$$eval("main a[href*='edit='], main a[href*='confirm=']", (l) => l.map((a) => a.getAttribute("href")));
-    const popovers = await tab.$$eval("main [popovertarget]", (l) => [...new Set(l.map((b) => b.getAttribute("popovertarget")))]);
-    for (const id of popovers) {
+    const popovers = await tab.$$eval("main [popovertarget]", (l) => l.map((b) => b.getAttribute("popovertarget")));
+    for (const [nth, id] of popovers.entries()) {
       const key = `${page}#${id.replace(/-\d+$/, "")}`;
       if (seen.has(key)) continue;
       seen.add(key);
       // One at a time, from a page as it first shows.
       await tab.goto(`${server}${page}`);
-      const open = await tab.evaluate((i) => {
-        const p = document.getElementById(i);
+      // By its place: the id of a column's explanation changes at each load.
+      const open = await tab.evaluate((n) => {
+        const button = document.querySelectorAll("main [popovertarget]")[n];
+        const p = document.getElementById(button?.getAttribute("popovertarget"));
         if (p && !p.matches(":popover-open")) p.showPopover();
         return p?.matches(":popover-open") ?? false;
-      }, id);
+      }, nth);
       if (!open) problems.push(`${key}: its button opens nothing`);
       else await look(key);
       count.popovers++;
