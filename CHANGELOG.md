@@ -760,6 +760,9 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 - **A connection that sends no request within 10 seconds is closed**, as one that does not finish its headers. The time an answer takes has no part in it.
 
 ### Security
+- **The errors already stored lose the query strings they quote** (D-335), as those captured since 0.20.0: in the web addresses of the message, the source and the stack, on the disk and on S3. It is done once, by itself, after the update, and **cannot be undone**. The first pass after the update takes longer. The lines and columns of a stack frame stay, and errors are grouped as before.
+- **The comments pinned to a recording are deleted with it** (D-334), 30 days after its last chunk. Those of the recordings that expired before the update go with the first pass, and this **cannot be undone**.
+- **A shared board or digest gives a ticket without its title** (D-333): its number under *In flight*, and *A ticket* in the findings. What the people who sign in see does not change.
 - **Every server SDK reads the subscription token as it reads the erase token**: without the spaces or the line break around it, and a token that no HTTP header can carry is refused before anything is sent. The message says which option is wrong, never its value. In the Node and Go SDKs, the client object no longer holds the token where printing it shows it: `client.token` is gone from Node.
 - **An erasure reads the person's id as an event does**, without the spaces around it, and a recording is kept under that same id. A recording whose id is empty or over 200 bytes is refused, as such an event already was.
 - **The request log writes the pages and the API calls about one person as `/people/<person>`.**

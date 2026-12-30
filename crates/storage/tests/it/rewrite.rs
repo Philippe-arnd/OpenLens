@@ -263,6 +263,59 @@ fn stored_addresses_lose_what_capture_drops() {
     assert!(contents(root) == before);
 }
 
+/// So do the errors stored before capture cut the addresses they quote
+/// (D-335), in their text and in the columns read from it. Nothing else of
+/// them changes, nor what other events say.
+#[test]
+fn stored_errors_lose_the_query_strings_they_quote() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let t = Utc.with_ymd_and_hms(2026, 11, 20, 9, 0, 0).unwrap();
+    let sent = |event: &str, properties: &str| {
+        let mut e = ev("p", t);
+        (e.event, e.properties) = (event.into(), properties.into());
+        e
+    };
+    let quoted = r#"{"$message":"No \"x\" at https://app.test/reset?token=abc","$source":"https://app.test/a.js?v=1","$stack":"at f (https://app.test/reset?token=abc:3:14)","n":1}"#;
+    let clean = r#"{"$message":"Plain","$stack":"at f (https://app.test/a.js:1:2)"}"#;
+    let other = r#"{"note":"https://app.test/?kept=1"}"#;
+    let (mut w, _) = Writer::open(root, FlushPolicy::default()).unwrap();
+    w.append(&[
+        sent("$error", quoted),
+        sent("$error", clean),
+        sent("$error", "not an object"),
+        sent("export", other),
+    ])
+    .unwrap();
+    w.flush().unwrap();
+    assert_eq!(clean_urls(root, "p").unwrap(), 1);
+    let all = rows(&only_file(root));
+    let texts = |name: &str| {
+        let column = all.column_by_name(name).unwrap();
+        let column = column.as_any().downcast_ref::<StringArray>().unwrap();
+        let mut texts: Vec<String> = column.iter().flatten().map(str::to_owned).collect();
+        texts.sort();
+        texts
+    };
+    let cut = r#"{"$message":"No \"x\" at https://app.test/reset","$source":"https://app.test/a.js","$stack":"at f (https://app.test/reset:3:14)","n":1}"#;
+    let mut left = [cut, clean, other, "not an object"];
+    left.sort_unstable();
+    assert_eq!(texts("properties"), left);
+    let message = r#"No \"x\" at https://app.test/reset"#;
+    assert_eq!(texts("error_message"), [message, "Plain"]);
+    assert_eq!(texts("error_source"), ["https://app.test/a.js"]);
+    assert_eq!(
+        texts("error_stack"),
+        [
+            "at f (https://app.test/a.js:1:2)",
+            "at f (https://app.test/reset:3:14)"
+        ]
+    );
+    let before = contents(root);
+    assert_eq!(clean_urls(root, "p").unwrap(), 0);
+    assert!(contents(root) == before);
+}
+
 /// What a crash cut short holds people's rows, and an erasure looks into
 /// whole files only: the next start deletes it.
 #[test]

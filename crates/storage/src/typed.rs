@@ -17,6 +17,7 @@ use arrow::array::{
 };
 use arrow::datatypes::{DataType, Field};
 use openlens_event::facts::{TTFB_PARTS, VERSION};
+use openlens_event::names::ERROR;
 use openlens_event::{Facts, vital::PARTS};
 
 use crate::{Result, event_schema};
@@ -145,6 +146,37 @@ pub(crate) fn columns<'a>(
     }
     out.push(Arc::new(interrupted.finish()));
     out
+}
+
+/// The typed columns of an `$error`.
+const ERROR_TEXT: [&str; 3] = ["error_message", "error_source", "error_stack"];
+
+/// `batch` with the typed columns of its errors read again from their
+/// `properties`, which changed. The columns it does not have are left to
+/// [`conform`].
+pub(crate) fn reread_errors(batch: &RecordBatch) -> Result<RecordBatch> {
+    let text =
+        |name| -> Option<&StringArray> { batch.column_by_name(name)?.as_any().downcast_ref() };
+    let (Some(events), Some(properties)) = (text("event"), text("properties")) else {
+        return Ok(batch.clone());
+    };
+    let fresh = columns((0..batch.num_rows()).map(|i| {
+        let error = events.value(i) == ERROR && !properties.is_null(i);
+        if error {
+            (ERROR, properties.value(i))
+        } else {
+            ("", "")
+        }
+    }));
+    let (names, schema) = (names(), batch.schema());
+    let mut cols = batch.columns().to_vec();
+    for name in ERROR_TEXT {
+        let new = names.iter().position(|n| n == name);
+        if let (Some(new), Ok(at)) = (new.and_then(|i| fresh.get(i)), schema.index_of(name)) {
+            cols[at] = new.clone();
+        }
+    }
+    Ok(RecordBatch::try_new(schema, cols)?)
 }
 
 /// `batch` with exactly the columns of [`event_schema`], matched by name:

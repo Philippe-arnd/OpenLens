@@ -7,6 +7,7 @@ Status is `accepted`, `amended by D-…` (a later decision changes part of it) o
 ## Adding a decision
 
 1. Take the next free number: one more than the highest in the index, whose rows are not all in number order. Never reuse a gap.
+1. Take the next free number: one more than the highest in the index (today D-335). Never reuse a gap.
 2. Create `D-0xx.md` in this folder: `# D-0xx (YYYY-MM-DD, who, for #issue) Title`, a blank line, `Status: accepted`, a blank line, then **Decision**, **Why** and **Consequences**.
 3. Add its row at the end of the table below.
 4. When it amends or supersedes an earlier decision, say so in its text, then update the earlier file's `Status:` line and its row here. Leave the earlier text as it is.
@@ -213,7 +214,7 @@ Status is `accepted`, `amended by D-…` (a later decision changes part of it) o
 | [D-209](D-209.md) | 2026-12-28 | Findings: a conclusion on a release, a ticket, a feature, an account or the app, from a short list per subject, with its reason, the numbers OpenLens read itself, its author and date; every version kept (#1144) | accepted |
 | [D-210](D-210.md) | 2026-12-28 | Releases: a comparison with the days or the release the caller names, every measure with its interval and samples, no verdict; what a release did is its finding, read by the board, GitHub and the change failure rate (#1145) | amended by [D-252](D-252.md) |
 | [D-211](D-211.md) | 2026-12-28 | Tickets: the metric before and after is measured when someone asks, over the days they choose (`tickets.measure`); the finding on the ticket concludes, and the learning log and the comment on the issue read it (#1146) | amended by [D-278](D-278.md) |
-| [D-212](D-212.md) | 2026-12-28 | The board, the next actions, the digest and the portfolio give the numbers, then the recorded findings in their author's words and by their author's priority, always with the last analysis or *Not analysed yet*; impact × confidence, the cards, the verdicts of the subtraction review and the rewording of cards go (#1148) | accepted |
+| [D-212](D-212.md) | 2026-12-28 | The board, the next actions, the digest and the portfolio give the numbers, then the recorded findings in their author's words and by their author's priority, always with the last analysis or *Not analysed yet*; impact × confidence, the cards, the verdicts of the subtraction review and the rewording of cards go (#1148) | amended by [D-333](D-333.md) |
 | [D-234](D-234.md) | 2026-12-28 | Standing orders: an alert rule as the condition, switching off a flag, a survey or the mood check as the reaction; switched on, stopped and undone by a signed-in admin only, never a token; 90 days, 5 runs and 20 orders at most; what was not read runs nothing (#1090) | accepted |
 | [D-247](D-247.md) | 2026-12-28 | The impact of a change before its merge (`releases.impact`, `openlens-cli impact`, MCP `change_impact`): features touched, people, accounts, revenue, and guardrails with their values, never a verdict; recorded once against the commit that ships (`releases.arm`, write token, from the deploy step), so its release lists them first (#1089) | accepted |
 | [D-250](D-250.md) | 2026-12-28 | Teams that grow: `invite_sent` and `invite_accepted` without an address, `seats` on `identify`, invitations, seats, team activation and days to 3 members per account, an *invited* stage in the lifecycle (#1103) | accepted, amended by [D-251](D-251.md) |
@@ -276,7 +277,7 @@ Status is `accepted`, `amended by D-…` (a later decision changes part of it) o
 | [D-298](D-298.md) | 2026-12-29 | A recording keeps no query string in any address it holds; amends D-289 | amended by [D-365](D-365.md) |
 | [D-300](D-300.md) | 2026-12-29 | A token with the scope `erase` makes one call, the erasure of a person, in one project; it is never told whether the person was known, and any call can be sent again until it answers 200 | accepted |
 | [D-301](D-301.md) | 2026-12-29 | An erasure says whether the person leaves (what they send later is dropped for ever) or withdraws (forgotten up to that moment, measured again after); the moment is used everywhere the id is looked for, and an erasure is done again for as long as something of theirs may come back | accepted |
-| [D-302](D-302.md) | 2026-12-29 | The paths stored before 0.19.1 lose their query string, in the events, on S3 and in the daily tables; it cannot be undone (owner decision) | accepted |
+| [D-302](D-302.md) | 2026-12-29 | The paths stored before 0.19.1 lose their query string, in the events, on S3 and in the daily tables; it cannot be undone (owner decision) | amended by [D-335](D-335.md) |
 | [D-303](D-303.md) | 2026-12-29 | Erasing a person deletes the Ask conversations that hold one of their ids | accepted |
 | [D-304](D-304.md) | 2026-12-29 | With `cookieless` and `identify`, a visitor and a person share no session: it is split at the sign-in, and the first page view of a load goes with the person that the page names | accepted |
 | [D-305](D-305.md) | 2026-12-29 | The files that a new one replaces are listed beside it first, so a day being rewritten is read once and a crash in the middle is finished at the start; changes of files and queries that run again take turns; extends D-271 | accepted |
@@ -325,3 +326,6 @@ Status is `accepted`, `amended by D-…` (a later decision changes part of it) o
 | [D-370](D-370.md) | 2026-12-29 | `meta.db` is written again once, at the first start of 0.21 after the copy, without what older versions deleted from it; a failure never stops the start | accepted |
 | [D-371](D-371.md) | 2026-12-30 | A page sent before its content has its filter bar from the start; the lists that need a query come with the content; amends D-073 | accepted |
 | [D-372](D-372.md) | 2026-12-30 | An availability reads 100% only without any down time, and 0% only without any up time; amends D-145 | accepted |
+| [D-333](D-333.md) | 2026-12-29 | A shared board or digest gives a ticket by its number or as *A ticket*, never by its title (owner decision); amends D-212 | accepted |
+| [D-334](D-334.md) | 2026-12-29 | The comments pinned to a recording are deleted with it, those of recordings already expired too; it cannot be undone (owner decision) | accepted |
+| [D-335](D-335.md) | 2026-12-29 | The errors already stored lose what follows `?` or `#` in the web addresses they quote, on the disk and on S3; it cannot be undone (owner decision); amends D-302 | accepted |

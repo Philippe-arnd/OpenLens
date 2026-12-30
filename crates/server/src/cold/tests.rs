@@ -599,18 +599,26 @@ fn a_cold_day_with_older_versions_is_put_in_order() {
     assert_eq!(t.rows(), 1, "ann once, bob gone");
 }
 
-/// A day that 0.19.1 moved holds the paths as clients sent them (D-302).
+/// A day that 0.19.1 moved holds the paths as clients sent them (D-302), and
+/// 0.20.0 left the addresses of its errors as they were (D-335).
 #[test]
-fn a_cold_day_loses_the_query_strings_of_its_paths() {
+fn a_cold_day_loses_the_query_strings_of_its_paths_and_errors() {
     let t = Tier::new();
     let mut sent = event(t.old, "ann", 1);
     sent.path = Some("/reset?token=abc".into());
-    put_events(t.root(), &[sent]);
+    let mut error = event(t.old, "ann", 2);
+    error.event = "$error".into();
+    error.properties = r#"{"$message":"at https://app.test/?token=abc"}"#.into();
+    put_events(t.root(), &[sent, error]);
     put_rollup(t.root(), t.old);
     t.sync().unwrap();
     assert_eq!(t.offload(), 1);
     let text = fs::read_to_string(t.marker()).unwrap();
-    fs::write(t.marker(), text.replace(SETTLED, "settled")).unwrap();
+    fs::write(
+        t.marker(),
+        text.replace(SETTLED, "settled, addresses cleaned"),
+    )
+    .unwrap();
     let before = on_s3(&t.store, t.old);
 
     assert_eq!(put_in_order(&t.cfg, t.root(), &t.meta).unwrap(), 1);
@@ -619,7 +627,7 @@ fn a_cold_day_loses_the_query_strings_of_its_paths() {
     assert!(left.len() == 1 && left.is_disjoint(&before), "{left:?}");
     let (_, here) = bring_back(&t.cfg, t.root(), &t.meta, "p", t.old).unwrap();
     openlens_storage::take_back(t.root(), "p", t.old, &here.files).unwrap();
-    assert_eq!(t.rows(), 1);
+    assert_eq!(t.rows(), 2);
     let again = openlens_storage::clean_urls_of(t.root(), "p", t.old).unwrap();
     assert_eq!(again, 0, "nothing left to clean");
 }

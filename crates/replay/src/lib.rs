@@ -17,7 +17,7 @@
 //! it for active time and the session digest (#961), never its text. Ids are restricted to a safe alphabet, so they can be
 //! used as path components, and every size is bounded.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::{ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};
@@ -684,6 +684,22 @@ fn prune_one(path: &Path, cutoff: std::time::SystemTime) -> Result<bool> {
 /// Whether a recording of `session` exists (an invalid id has none).
 pub fn exists(root: &Path, project: &str, session: &str) -> bool {
     session_dir(root, project, session).is_ok_and(|d| d.join("info.json").is_file())
+}
+
+/// Those of the sessions `ids` whose recording is not there any more, so
+/// that what is kept with a recording can go with it (D-334). None while the
+/// project has no folder of recordings: a disk that is not mounted looks the
+/// same.
+///
+/// # Errors
+/// When the recordings cannot be listed: nothing is known to be gone then.
+pub fn missing(root: &Path, project: &str, ids: Vec<String>) -> Result<Vec<String>> {
+    let dir = project_dir(root, project)?;
+    if ids.is_empty() || !dir.try_exists()? {
+        return Ok(Vec::new());
+    }
+    let there: HashSet<String> = sessions(&dir)?.into_iter().map(|(id, _)| id).collect();
+    Ok(ids.into_iter().filter(|s| !there.contains(s)).collect())
 }
 
 /// Days the measured cost of recordings is averaged over (#606, D-088).

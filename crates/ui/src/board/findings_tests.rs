@@ -155,21 +155,31 @@ fn a_shared_board_keeps_only_the_conclusions_and_their_dates() {
         "Acme",
         "at_risk",
     ));
+    all.push(crate::analysed::finding(
+        openlens_engine::findings::Kind::Ticket,
+        "Margins are wrong",
+        "improved",
+    ));
     let b = Board {
         latest_release: Some(found(80, "regressed")),
         analysed: Analysed::of(all, "production"),
         ..full()
     };
-    assert!(page(&b).contains("Account Acme: at risk"));
+    let own = page(&b);
+    assert!(own.contains("Account Acme: at risk"));
+    assert!(own.contains("Ticket Margins are wrong: improved"));
     let shared = shared_page(&b);
     let s = said(&shared);
     assert!(s.contains("Release v2: regressed"), "{s}");
+    assert!(s.contains("A ticket: improved"), "{s}");
     assert!(s.contains("Last analysis: 27 Dec 2026"), "{s}");
     assert!(!s.contains("<a "), "{s}");
     for secret in ["claude", "gives up", "hits ", "Look at", "priority", "Acme"] {
         assert!(!s.contains(secret), "{secret}: {s}");
     }
-    assert!(!shared.contains("claude") && !shared.contains("Acme"));
+    for private in ["claude", "Acme", "Margins"] {
+        assert!(!shared.contains(private), "{private}: {shared}");
+    }
 }
 
 /// The frictions are counts (#1060, #1148): the element as escaped text, its
@@ -241,11 +251,11 @@ fn active_accounts_take_the_churn_rates_place_and_name_the_falls() {
     assert!(t.contains("none lost active users"), "{t}");
 }
 
-/// On a share link a ticket in flight keeps what the finding on it
-/// concludes: not why, nor who wrote it (D-212). An account is counted,
-/// never named, as in a shared digest.
+/// On a share link a ticket in flight keeps its number and what the finding
+/// on it concludes: not its title (D-333), nor why, nor who wrote it (D-212).
+/// An account is counted, never named, as in a shared digest.
 #[test]
-fn a_shared_board_gives_no_reason_on_a_ticket_and_names_no_account() {
+fn a_shared_board_names_no_ticket_and_no_account() {
     let mut b = full();
     b.in_flight.tickets = vec![Measured {
         title: "Checkout stalls".into(),
@@ -265,11 +275,16 @@ fn a_shared_board_gives_no_reason_on_a_ticket_and_names_no_account() {
     });
     let html = page(&b);
     let shared = shared_page(&b);
-    for private in ["Fewer people give up", "Ana Doe", "Globex"] {
+    for private in [
+        "Checkout stalls",
+        "Fewer people give up",
+        "Ana Doe",
+        "Globex",
+    ] {
         assert!(html.contains(private), "{private}: {html}");
         assert!(!shared.contains(private), "{private}: {shared}");
     }
-    assert!(shared.contains("Checkout stalls") && shared.contains(">improved<"));
+    assert!(shared.contains("Ticket #7") && shared.contains(">improved<"));
     let t = tile(&shared, "Active accounts").unwrap_or_else(|| panic!("{shared}"));
     assert!(t.contains("of 28") && !t.contains("none lost"), "{t}");
 }
