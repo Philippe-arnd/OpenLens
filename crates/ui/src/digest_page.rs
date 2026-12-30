@@ -69,7 +69,10 @@ pub fn digest(p: &ProjectInfo<'_>, v: &DigestView<'_>) -> Markup {
             "Week of " (monday)
             @if d.week.so_far() { " so far, the first of this app" } @else { ", against the week before" }
         },
-        actions: html! { @if !shared() { (week_picker(p.id, d)) } },
+        actions: html! {
+            @if !shared() { (week_picker(p.id, d)) }
+            @if let DigestEmail::Choice(on) = v.email { (email_switch(p.id, on)) }
+        },
     };
     layout(
         "Weekly digest",
@@ -77,7 +80,7 @@ pub fn digest(p: &ProjectInfo<'_>, v: &DigestView<'_>) -> Markup {
         html! {
             div.digest {
                 (page_head(&head))
-                (by_email(p.id, v.email))
+                (by_email(v.email))
                 @if let Some(p) = &d.population { (crate::population_note(&p.note)) }
                 section.card.pad aria-label="The week in short" { p.dg-story { (d.story.join(" ")) } }
                 div.dg-cards {
@@ -92,22 +95,23 @@ pub fn digest(p: &ProjectInfo<'_>, v: &DigestView<'_>) -> Markup {
     )
 }
 
-/// The email: the reader's own switch, or why there is none. The switch is a
-/// button that sends a form, so it works without a script.
-fn by_email(pid: &str, email: DigestEmail) -> Markup {
-    let said = match email {
-        DigestEmail::Nothing => return html! {},
-        DigestEmail::Choice(on) => {
-            return html! {
-                form.dg-email method="post" action={ "/p/" (pid) "/digest/email" } {
-                    input type="hidden" name="email" value=(if on { "off" } else { "on" });
-                    button.btn type="submit" role="switch" aria-checked=(on) {
-                        "Email me every Monday: " strong { @if on { "On" } @else { "Off" } }
-                    }
-                    @if on { span.muted.small { "For this project, to your own address." } }
-                }
-            };
+/// The reader's own switch: a button that sends a form, so it works without a
+/// script, with its state in a word beside its drawing.
+fn email_switch(pid: &str, on: bool) -> Markup {
+    html! {
+        form.dg-email method="post" action={ "/p/" (pid) "/digest/email" } {
+            input type="hidden" name="email" value=(if on { "off" } else { "on" });
+            button.btn type="submit" role="switch" aria-checked=(on) {
+                "Email me every Monday " span.dg-knob aria-hidden="true" {} strong { @if on { "On" } @else { "Off" } }
+            }
         }
+    }
+}
+
+/// Why the reader has no switch for the email.
+fn by_email(email: DigestEmail) -> Markup {
+    let said = match email {
+        DigestEmail::Nothing | DigestEmail::Choice(_) => return html! {},
         DigestEmail::ToSet(what) => format!("By email: {what}."),
         DigestEmail::NoSender => {
             "By email: not yet, the server has no address to send from. An admin can set it."
@@ -120,7 +124,7 @@ fn by_email(pid: &str, email: DigestEmail) -> Markup {
         DigestEmail::BySettings => "Sent to you by the server's settings.".to_owned(),
         DigestEmail::Unread => "Whether it is emailed to you could not be read now.".to_owned(),
     };
-    html! { p.dg-email.muted { (said) } }
+    html! { p.muted { (said) } }
 }
 
 /// The weeks that can be read, as a form that works without a script.
