@@ -71,6 +71,21 @@ pub(crate) async fn filter_bar(
     Ok(b)
 }
 
+/// The environments of a [`filter_bar`], without the roles and the releases
+/// that take queries: for a page that offers nothing else.
+pub(crate) async fn environments(
+    state: &AppState,
+    project: &str,
+    asked: &str,
+) -> openlens_engine::Result<Vec<String>> {
+    let mut b = openlens_engine::Board {
+        environments: state.query.raw_summary(project).await?.environments,
+        ..openlens_engine::Board::default()
+    };
+    crate::environments::offer(state, project, &mut b, asked).await;
+    Ok(b.environments)
+}
+
 /// The value of a page's `block`, none when it could not be read: the page
 /// says so in its place and shows the others (#1198). Why is in the log.
 fn block<T, E: std::fmt::Display>(project: &str, block: &str, r: Result<T, E>) -> Option<T> {

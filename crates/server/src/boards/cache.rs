@@ -12,6 +12,9 @@ use super::{Parts, Work};
 /// How long a result outlives new data while it is recomputed, at least
 /// ([`served_for`]). Also how often new data lands (the flush).
 pub(super) const STALE: Duration = Duration::from_secs(10);
+/// A page that takes longer shows that it waits
+/// (`crate::streamed`).
+const NOTICED: Duration = Duration::from_millis(500);
 /// Longest a result is reused, even with no new data (settings may change).
 pub(super) const MAX_AGE: Duration = Duration::from_secs(300);
 /// Results kept, all projects and filters together.
@@ -109,9 +112,13 @@ pub(super) fn rest_of(cost: Duration) -> Duration {
 }
 
 /// How long it is served once new data landed, from how long it took: while
-/// it rests, and as long again, for the computation that follows.
+/// it rests, and as long again, for the computation that follows. One that a
+/// reader would see computing ([`NOTICED`]) is served for as long as its
+/// numbers are live: it does not rest, but new data lands a little less often
+/// than every [`STALE`], and a page opened then waited for it (D-483).
 pub(super) fn served_for(took: Duration) -> Duration {
-    rest_of(took).saturating_mul(2).clamp(STALE, MAX_AGE)
+    let least = if took < NOTICED { STALE } else { LIVE };
+    rest_of(took).saturating_mul(2).clamp(least, MAX_AGE)
 }
 
 /// How an attempt at a board ended.

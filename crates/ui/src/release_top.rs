@@ -32,6 +32,8 @@ pub enum TopRelease<'a> {
     Compared(&'a Report),
     /// What was asked for cannot be compared: why, in words.
     Refused(&'a str),
+    /// It takes longer than the page waits for it (D-481).
+    BeingCompared,
     /// It could not be read now.
     Unread,
 }
@@ -49,6 +51,9 @@ pub(crate) fn card(pid: &str, v: &ReleasesView<'_>) -> Markup {
             TopRelease::Refused(why) => section.card.rl-top role="alert" {
                 p { (why) }
                 p { a href=(page) { "Back to the live release" } }
+            },
+            TopRelease::BeingCompared => section.card.rl-top role="status" {
+                p.muted { "The releases are being compared. Reload the page in a moment." }
             },
             TopRelease::Unread => section.card.rl-top role="status" {
                 p.muted { "The comparison could not be read right now. Reload the page in a moment." }

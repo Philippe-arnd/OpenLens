@@ -104,11 +104,17 @@ const MIN_SLOTS: usize = 2;
 
 /// Hot queries that run at once over a pool of `pool` bytes with `threads`
 /// query threads (#748): one per [`POOL_PER_SLOT`] of the pool, at most
-/// the threads, at least [`MIN_SLOTS`]. A board starts some thirty
+/// the threads, at least [`MIN_SLOTS`]. No more than those under a memory
+/// limit that keeps the pool below [`CEILING`]: what a query reads from the
+/// files is outside the pool, on each of its threads, and three at once took
+/// a server of 1 GiB past the 900 MB it promises (D-482). A board starts some thirty
 /// queries; beyond this they only split the pool thinner, so each spills
 /// or fails (*a query ran out of memory beside others*), and add their
 /// memory outside it. No setting (D-014): it follows the pool (D-133).
 pub(crate) fn query_slots(pool: u64, threads: usize) -> usize {
+    if pool < CEILING {
+        return MIN_SLOTS;
+    }
     let by_pool = usize::try_from(pool / POOL_PER_SLOT).unwrap_or(usize::MAX);
     by_pool.min(threads).max(MIN_SLOTS)
 }
@@ -285,9 +291,9 @@ mod tests {
         let large = query_slots(pool_for(Some(2 * gib)), 8);
         assert!(large > small, "{small} {large}");
         assert!(query_slots(CEILING, 4) <= 4);
-        // Each slot keeps about its share of the pool: under a 1 GiB cap,
-        // fewer at once than the threads of an 8-CPU host.
-        assert!(small < 8);
+        // Under a 1 GiB cap, no more than on the smallest server, whatever
+        // the threads (D-482), and each slot keeps its share of the pool.
+        assert_eq!(small, query_slots(FLOOR, 1));
         assert!(pool_for(Some(gib)) / small as u64 >= POOL_PER_SLOT);
     }
 

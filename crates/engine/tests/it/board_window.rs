@@ -246,14 +246,55 @@ async fn a_past_range_reuses_its_kept_period_blocks() {
     let fresh = board(&q, "p", &range, None).await.unwrap();
     assert!(fresh.sessions.count > first.sessions.count);
     let long = openlens_engine::Long::of(&q, "p", &range, None).await;
-    let reused = openlens_engine::board_reusing(&q, "p", &range, None, Some(&kept), &long)
+    // Neither the server's requests nor what the browsers reported of them
+    // are read again (D-480): their queries would fail here.
+    let unread =
+        q.failing_for_tests(&["AS route, sum(", "event = '$pageview' AND path IS NOT NULL"]);
+    let reused = openlens_engine::board_reusing(&unread, "p", &range, None, Some(&kept), &long)
         .await
         .unwrap();
+    assert!(reused.unread.is_empty(), "{:?}", reused.unread);
+    assert_eq!(reused.server, first.server);
+    assert_eq!(reused.capture_coverage, first.capture_coverage);
     assert_eq!(reused.sessions.count, first.sessions.count, "kept");
     assert_eq!(reused.dau_series, first.dau_series);
     // MAU ends now: it is read again.
     assert_eq!(reused.users.mau, fresh.users.mau);
     assert!(reused.users.mau > first.users.mau);
+}
+
+/// The recorded visits of the Heatmap page are looked for in the days of its
+/// clicks, not always in the last 30 (#1519).
+#[tokio::test]
+async fn the_visits_of_a_page_are_those_of_the_period() {
+    let (_dir, q) = store(&[
+        (None, 0..1, 2 * 24),
+        (None, 1..2, 10 * 24),
+        (None, 2..3, 40 * 24),
+    ]);
+    let src = openlens_engine::source(None);
+    let visits = async |window| {
+        let f = Filters {
+            window,
+            ..Filters::default()
+        };
+        openlens_engine::sessions_on_path(&q, "p", &src, &f, "/")
+            .await
+            .unwrap()
+    };
+    let today = Utc::now().date_naive();
+    let days = |from, to| Window::Range {
+        from: today - Duration::days(from),
+        to: today - Duration::days(to),
+    };
+    let of = async |window, user: &str| {
+        let all = visits(window).await;
+        assert_eq!(all.len(), 1, "{all:?}");
+        assert!(all[0].starts_with(user), "{all:?}");
+    };
+    of(days(12, 8), "s1-").await;
+    of(days(42, 38), "s2-").await;
+    assert_eq!(visits(Window::Fixed).await.len(), 2, "the last 30 days");
 }
 
 #[tokio::test]

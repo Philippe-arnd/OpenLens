@@ -30,6 +30,11 @@ def page(name):
     return lambda d: "failed" if get(d, "steps", name, "ok") is False else get(d, "steps", name, "s")
 
 
+def first(name):
+    """Until the page came, with or without the part it does not wait for."""
+    return lambda d: get(d, "steps", name, "first_s") or page(name)(d)
+
+
 def traffic(*path):
     return lambda d: get(d, "steps", "traffic", *path)
 
@@ -60,7 +65,7 @@ TARGETS = [
     ("Age of the live numbers (p95)", age, 60, "s"),
     ("Filtered board, computed", page("filtered board"), 15, "s"),
     ("Retention page", page("retention"), 8, "s"),
-    ("Releases page", page("releases"), 8, "s"),
+    ("Releases page, compared", page("releases"), 8, "s"),
     ("`/capture` p99, a board open", traffic("capture_ms", "p99"), 50, "ms"),
     ("Processor, a board open", traffic("cpu_percent"), 50, "%"),
 ]
@@ -84,6 +89,7 @@ ALSO = [
     ("Start-up work", lambda d: get(d, "steps", "start-up", "s"), "s"),
     ("Default board, another time zone, computed", page("board in another zone"), "s"),
     ("Page of a feature", page("page of a feature"), "s"),
+    ("Releases page, its list", first("releases"), "s"),
     ("The newest releases compared, one pass", page("release counts"), "s"),
     ("Open board, one computation (median)", lambda d: scaled(traffic("board_compute_ms", "p50")(d), 1000), "s"),
     ("Open board, computed", traffic("boards_computed"), "times"),

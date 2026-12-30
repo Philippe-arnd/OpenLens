@@ -468,7 +468,7 @@ pub fn heatmap(p: &ProjectInfo<'_>, v: &HeatmapView<'_>) -> Markup {
     let read = v.read.as_ref().and_then(|r| r.as_ref().ok());
     let line = html! {
         @if v.path.is_empty() {
-            "No page viewed in the last 30 days, " strong { (f.environment) } "."
+            "No page viewed in this period, " strong { (f.environment) } "."
         } @else {
             @if let Some(r) = read {
                 @if let Some(s) = r.scroll { (people(s.people)) " on " }
@@ -568,7 +568,7 @@ fn drawn(p: &ProjectInfo<'_>, v: &HeatmapView<'_>, r: &HeatmapRead<'_>) -> Marku
             }
         }
         @if v.overlay.is_none() {
-            p.muted.small.no-replay { (icon("play")) " No recorded visit of this page yet: with session replays on, the map is also drawn over the page as it was recorded." }
+            p.muted.small.no-replay { (icon("play")) " No recorded visit of this page in this period: with session replays on, the map is also drawn over the page as it was recorded." }
         }
     }
 }
