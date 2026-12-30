@@ -15,6 +15,7 @@ use serde::{Deserialize, Serialize};
 
 pub mod drafts;
 pub mod features;
+pub mod gauge;
 pub mod hours;
 mod jobs;
 pub mod pass;

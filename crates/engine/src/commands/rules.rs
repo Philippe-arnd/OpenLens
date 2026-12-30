@@ -11,6 +11,7 @@ use serde_json::{Map, Value};
 
 use super::{Access, Caller, Command, Error, Host};
 use crate::rules::drafts::{Draft, Drafts, propose};
+use crate::rules::gauge::{Gauge, gauge};
 use crate::rules::pass::Check;
 use crate::rules::replay::{Replay, replay};
 use crate::rules::{MAX_RULES, PREFIX, Rule, State, check_key, incident, key_of};
@@ -46,6 +47,12 @@ pub struct RuleView {
     pub reason: String,
     /// What its last check said; none before the first one.
     pub check: Option<Check>,
+    /// How close its last check was to its limit.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub gauge: Option<Gauge>,
+    /// Why there is no gauge, in words.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub no_gauge: Option<String>,
     /// When it last fired (Unix seconds), if it did.
     pub last_fired: Option<i64>,
     /// It fires now.
@@ -135,16 +142,24 @@ pub fn list<H: Host>(host: &H, project: &str, now: i64) -> Result<Vec<RuleView>,
                 .iter()
                 .filter(|(name, _, _)| key_of(name) == Some(r.key.as_str()))
                 .collect();
+            let state = rule.state_at(now);
+            let check: Option<Check> = r
+                .check
+                .as_deref()
+                .and_then(|c| serde_json::from_str(c).ok());
+            let (gauge, no_gauge) = match gauge(&rule, state, check.as_ref()) {
+                Ok(g) => (Some(g), None),
+                Err(why) => (None, Some(why)),
+            };
             Some(RuleView {
-                state: rule.state_at(now),
+                state,
                 words: rule.words(),
                 updated_at: r.updated_at,
                 by: last.map(|c| c.author.clone()).unwrap_or_default(),
                 reason: last.map(|c| c.reason.clone()).unwrap_or_default(),
-                check: r
-                    .check
-                    .as_deref()
-                    .and_then(|c| serde_json::from_str(c).ok()),
+                check,
+                gauge,
+                no_gauge,
                 last_fired: mine.iter().map(|x| x.1).max(),
                 firing: mine.iter().any(|x| x.2),
                 key: r.key,

@@ -542,6 +542,8 @@ mod tests {
             by: "token wiring".into(),
             reason: "office <hours>".into(),
             check: None,
+            gauge: None,
+            no_gauge: None,
             last_fired: None,
             firing: false,
         }
