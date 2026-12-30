@@ -44,6 +44,10 @@ impl Host for AppState {
             .map_err(|e| e.to_string())?
     }
 
+    fn compare_releases(&self, project: &str, environment: &str) {
+        crate::boards::compare_releases(self, project, environment);
+    }
+
     async fn board(
         &self,
         project: &str,

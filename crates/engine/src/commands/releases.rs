@@ -7,7 +7,8 @@
 //! #1145, D-210): numbers, their samples and their intervals
 //! ([`crate::verdict`]), and no verdict. `releases.list` carries the newest
 //! release's comparison, and each release's open finding (#1144): what the
-//! owner or their agent concluded.
+//! owner or their agent concluded. It also counts what is clearly better and
+//! worse on each of the newest releases ([`crate::release_changes`]).
 //!
 //! Both carry the release notes the git host gave (#574, D-093):
 //! `releases.list` those of the newest releases recorded with a range,
@@ -23,6 +24,7 @@ use super::{Access, Caller, Command, Error, Host};
 use crate::Long;
 use crate::board_verdict::LatestRelease;
 use crate::findings::{self, Finding, Kind};
+use crate::release_changes;
 use crate::releases::{self, Releases};
 use crate::verdict::Report;
 use crate::verdict_read::{self, Against, MAX_BASELINE_DAYS, Scope};
@@ -153,6 +155,49 @@ async fn compare<H: Host>(
     .map_err(engine_err)
 }
 
+/// What the better and worse counts are read with: neither the goals nor the
+/// features a release touched change them.
+fn counts_scope<'a>(
+    environment: &'a str,
+    tz: &'a str,
+    map: Option<&'a (openlens_featuremap::FeatureMap, i64)>,
+    touched: &'a HashMap<String, Vec<String>>,
+) -> Scope<'a> {
+    Scope {
+        environment,
+        tz,
+        map: map.map(|(m, v)| (m, *v)),
+        goals: &[],
+        touched,
+    }
+}
+
+/// Compare the releases of `environment` whose better and worse counts
+/// `releases.list` lacks, and keep them (#1367): what the server runs behind
+/// the pages. Returns how many were compared.
+///
+/// # Errors
+/// The project is unknown, or a query failed.
+pub async fn compare_listed<H: Host>(
+    host: &H,
+    project: &str,
+    environment: &str,
+) -> Result<usize, Error> {
+    let input = ListInput {
+        project: project.to_owned(),
+        environment: Some(environment.to_owned()),
+    };
+    // Before anything is read: an erasure since then drops the counts.
+    let now = chrono::Utc::now();
+    let (r, p) = list(host, &Caller::default(), &input).await?;
+    let map = host.feature_map(&p.id).await;
+    let touched = HashMap::new();
+    let scope = counts_scope(environment, &r.timezone, map.as_ref(), &touched);
+    release_changes::compare(host.query(), &p.id, scope, &r, now)
+        .await
+        .map_err(engine_err)
+}
+
 /// The project's open findings on releases, each saying the newer release
 /// that came out since, when `r` holds one.
 fn on_releases<H: Host>(host: &H, project: &str, r: &Releases) -> Result<Vec<Finding>, Error> {
@@ -211,6 +256,16 @@ impl Command for List {
                 )
                 .await,
             );
+        }
+        // The better and worse counts: those that are kept, and the others
+        // behind the pages (#1367).
+        let map = host.feature_map(&p.id).await;
+        let (tz, touched) = (r.timezone.clone(), HashMap::new());
+        let scope = counts_scope(&environment, &tz, map.as_ref(), &touched);
+        let now = chrono::Utc::now();
+        let put = release_changes::put(host.query(), &p.id, &scope, &mut r, now);
+        if put.await.map_err(engine_err)? {
+            host.compare_releases(&p.id, &environment);
         }
         for x in r.releases.iter_mut().filter(|x| x.events > 0) {
             x.finding = findings::on(&found, Kind::Release, &x.release, &x.environment).cloned();

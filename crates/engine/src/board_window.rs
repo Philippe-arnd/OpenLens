@@ -293,6 +293,7 @@ pub(crate) mod tests {
             deploy: None,
             finding: None,
             runtime: None,
+            changes: None,
         }
     }
 

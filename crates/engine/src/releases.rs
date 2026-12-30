@@ -139,6 +139,11 @@ pub struct Release {
     /// release with traffic: none when it sent no runtime stats.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub runtime: Option<crate::runtime::RuntimeShown>,
+    /// What is clearly better and clearly worse than on the release before
+    /// it (#1367), on the newest releases of the environment compared. Set by
+    /// `releases.list`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub changes: Option<crate::release_changes::ReleaseChanges>,
 }
 
 /// The releases of a project.
@@ -169,6 +174,10 @@ pub struct Releases {
     /// first. Set by `releases.list`.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub armed: Vec<crate::impact::ArmedRelease>,
+    /// How many older releases of the environment compared have no `changes`:
+    /// only the newest [`crate::release_changes::MOST`] do. The others are
+    /// compared by `releases.report`.
+    pub changes_left_out: usize,
     /// The newest release compared with the days before it, by layer, with
     /// its routes (#623): set by `releases.list`.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -671,6 +680,7 @@ impl Traffic {
                     deploy: None,
                     finding: None,
                     runtime: None,
+                    changes: None,
                 }
             })
             .collect();
@@ -701,6 +711,7 @@ impl Traffic {
             deploy_hook: None,
             notes: crate::release_git::ListedNotes::default(),
             armed: Vec::new(),
+            changes_left_out: 0,
             latest: None,
             read_from: self.read_from.clone(),
             kept_per_day: self.kept_per_day,
@@ -832,6 +843,7 @@ fn with_deploys(
             deploy: Some(st),
             finding: None,
             runtime: None,
+            changes: None,
         });
     }
     by_deploys(releases, &ds, &tied, seen, tz);

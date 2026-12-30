@@ -70,6 +70,7 @@ pub(crate) const NOTES: &[(&str, &[&str])] = &[
             NOT_JUDGED,
             "`users_change`, when some users are measured anonymously: the change of `users` against the release before it in the same environment, made before the averages are rounded; use it instead of comparing two `users`.",
             "`latest`: the newest release of the environment compared with the 7 days before it, its measures by layer and its routes, key actions first; `release_report` gives every number.",
+            "`changes`, on the newest 10 releases of the environment (`changes_left_out`: how many older ones have none): how many measures are clearly `better` and `worse` than on the release before it (`with`), the interval of the difference leaving out 0. No verdict: `release_report` with that `with` says which. `state`: `compared`, `not_compared_yet` (being compared: ask again in a few minutes), `no_release_before` or `failed` (tried again later).",
             "`notes`: release notes of the newest releases recorded with a commit range, of `env` when given (merged pull requests read from GitHub hourly, grouped Added/Fixed/Changed, with counts, and `touched`: the features their changed files touched), or `unavailable` saying why there are none.",
             WHO,
         ],

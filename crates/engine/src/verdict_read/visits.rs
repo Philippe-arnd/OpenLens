@@ -23,12 +23,12 @@ pub(super) struct Part<'a> {
 /// The visits of each of `parts` in `environment`. None for a part without
 /// a measure, and for one with a day that has no value any more: it was
 /// counted before these values were kept, and its events are gone.
-pub(super) async fn read<const N: usize>(
+pub(super) async fn read(
     q: &QueryEngine,
     project: &str,
     environment: &str,
     now: DateTime<Utc>,
-    parts: [Part<'_>; N],
+    parts: &[Part<'_>],
 ) -> Result<Vec<Option<Visits>>> {
     let Some(oldest) = parts.iter().map(|p| p.from).min() else {
         return Ok(Vec::new());
@@ -36,7 +36,7 @@ pub(super) async fn read<const N: usize>(
     let back = (now - oldest).num_days().max(0) + 2;
     let table = ("session_day", "vitals");
     let (rolled, unknown) = board_people::days_with(q, project, now, back, table).await?;
-    let mut out = Vec::with_capacity(N);
+    let mut out = Vec::with_capacity(parts.len());
     for p in parts {
         let (first, last) = (p.from.date_naive(), p.to.date_naive());
         if unknown.iter().any(|d| *d >= first && *d <= last) {

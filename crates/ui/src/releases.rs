@@ -306,6 +306,7 @@ mod tests {
             deploy: Some(Status::Succeeded),
             finding: Some(finding("v2", "regressed", "New error: TypeError <x>")),
             runtime: None,
+            changes: None,
         };
         let failed = Release {
             release: "v3".into(),
@@ -333,6 +334,7 @@ mod tests {
             deploy_hook: None,
             notes: Default::default(),
             armed: Vec::new(),
+            changes_left_out: 0,
             latest: None,
             read_from: Some("2026-11-02".into()),
             kept_per_day: Some(100),
@@ -389,6 +391,7 @@ mod tests {
             deploy: None,
             finding: None,
             runtime: None,
+            changes: None,
         };
         let new = Release {
             release: "v2".into(),
@@ -408,6 +411,7 @@ mod tests {
             deploy_hook: None,
             notes: Default::default(),
             armed: Vec::new(),
+            changes_left_out: 0,
             latest: None,
             read_from: Some("2026-11-02".into()),
             kept_per_day: None,
@@ -487,6 +491,7 @@ mod tests {
             deploy: None,
             finding: None,
             runtime: None,
+            changes: None,
         };
         let rt = RuntimeShown {
             restarts: 210,
@@ -515,6 +520,7 @@ mod tests {
                 deploy_hook: None,
                 notes: Default::default(),
                 armed: Vec::new(),
+                changes_left_out: 0,
                 read_from: None,
                 kept_per_day: None,
                 daily: Default::default(),

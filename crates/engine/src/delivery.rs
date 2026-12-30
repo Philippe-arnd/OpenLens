@@ -665,6 +665,7 @@ mod tests {
                 release, conclusion, None,
             )),
             runtime: None,
+            changes: None,
         }
     }
 

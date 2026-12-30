@@ -47,9 +47,12 @@ use crate::verdict::{self, BASELINE_DAYS, Baseline, NewError, Report, Side, Vita
 use crate::whole::among;
 use crate::{Filters, OCCURRENCES, Result, Span, float, int, lookups, source, text};
 
+mod pairs;
 mod period;
 mod used;
 mod visits;
+
+pub(crate) use pairs::counts_of_pairs;
 
 /// Days read (the releases' window).
 const DAYS: i64 = crate::releases::WINDOW_DAYS;
@@ -453,7 +456,7 @@ fn latest_key(scope: &Scope<'_>, releases: &[Release], now: DateTime<Utc>) -> Op
 
 /// The releases of `environment` with traffic in `releases`, oldest first
 /// (by first seen, read in `tz`, then by name).
-fn ordered<'a>(
+pub(crate) fn ordered<'a>(
     releases: &'a [Release],
     environment: &str,
     tz: &str,
@@ -465,6 +468,11 @@ fn ordered<'a>(
         .collect();
     ours.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.release.cmp(&b.1.release)));
     ours
+}
+
+/// Whether `side` has anything to compare a release with.
+fn measured(side: &Side) -> bool {
+    side.sessions > 0 || !side.routes.is_empty() || side.runtime.is_some()
 }
 
 /// The release at `at` in `ours` (oldest first) compared with `against`,
@@ -568,7 +576,7 @@ async fn compare_at(
             to,
         },
     ];
-    let mut read = visits::read(q, project, environment, now, parts)
+    let mut read = visits::read(q, project, environment, now, &parts)
         .await?
         .into_iter();
     current.performance = read.next().flatten();
@@ -578,8 +586,7 @@ async fn compare_at(
     if let Some((m, _)) = map {
         verdict::set_stages(&mut current, m);
     }
-    let compared =
-        previous.sessions > 0 || !previous.routes.is_empty() || previous.runtime.is_some();
+    let compared = measured(&previous);
     let goals = if environment == crate::releases::PRODUCTION {
         goals
     } else {
