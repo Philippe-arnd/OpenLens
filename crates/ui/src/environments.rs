@@ -89,7 +89,8 @@ fn env_select(p: &EnvPick<'_>, e: &Environments, er: &crate::FormErrors, hint: M
 /// zone (for the times shown), the dry runs, the allow-list and the
 /// errors of a host rule just posted (#683).
 pub(crate) fn tab(base: &str, v: &crate::SettingsView<'_>, e: &Environments) -> Markup {
-    let (admin, tz, er) = (v.admin, v.timezone, &v.errors);
+    // The route takes an App maintainer too (#1416).
+    let (wire, tz, er) = (v.wire, v.timezone, &v.errors);
     let relabel = v.relabel.as_ref();
     let allow = v.allow.as_ref();
     let allow_preview = v.allow_preview.as_ref();
@@ -111,9 +112,9 @@ pub(crate) fn tab(base: &str, v: &crate::SettingsView<'_>, e: &Environments) -> 
             h2.mint { (icon("route")) "Environments" }
             p.small { "Each event's environment comes from its page address. The app's own setting wins, then a host rule below, then the usual hostname patterns (localhost, staging., …). A host that nothing matches is stored as " code { "unknown" } " and never counted as production. " code { "ignore" } " drops a host's events at ingestion. Aliases rename an environment the app sends. Rules and aliases apply to events received from now on." }
             @if !e.unclassified.is_empty() {
-                (unclassified(base, admin, e))
+                (unclassified(base, wire, e))
             }
-            @if admin {
+            @if wire {
                 // Only the host rule reports errors on its fields (#683).
                 (crate::components::action_dialog(
                     &crate::components::ActionDialog {
@@ -142,11 +143,11 @@ pub(crate) fn tab(base: &str, v: &crate::SettingsView<'_>, e: &Environments) -> 
             h3 { "Rules" }
             @if e.rules.is_empty() { p.muted.small { "No rule yet." } } @else {
                 div.table-scroll { table.plain {
-                    thead { tr { th { "Host" } th { "Environment" } @if admin { th { span.sr-only { "Actions" } } } } }
+                    thead { tr { th { "Host" } th { "Environment" } @if wire { th { span.sr-only { "Actions" } } } } }
                     tbody { @for r in &e.rules {
                         tr {
                             td.mono { (r.host) } td { (r.env) }
-                            @if admin { td { (action_form(base, "remove", &[("host", r.host.as_str())], "Remove")) } }
+                            @if wire { td { (action_form(base, "remove", &[("host", r.host.as_str())], "Remove")) } }
                         }
                     } }
                 } }
@@ -167,12 +168,12 @@ pub(crate) fn tab(base: &str, v: &crate::SettingsView<'_>, e: &Environments) -> 
                 } }
             }
         }
-        @if admin { (relabel_card(base, e, relabel)) }
-        @if let Some(a) = allow { (allow_card(base, admin, tz, a, allow_preview)) }
+        @if wire { (relabel_card(base, e, relabel)) }
+        @if let Some(a) = allow { (allow_card(base, wire, tz, a, allow_preview)) }
         section.card.wide #env-aliases {
             h2.sky { (icon("route")) "Aliases and visibility" }
             p.small { "An alias stores an environment the app sends under another name (" code { "live-eu" } " → " code { "production" } "), on top of the usual ones (" code { "prod" } ", " code { "stage" } ", " code { "dev" } "); " code { "ignore" } " drops its events. A hidden environment keeps its events and stays readable by name (" code { "?env=" } "), but leaves the environment selector. Production is never aliased or hidden." }
-            @if admin {
+            @if wire {
                 (crate::components::action_dialog(
                     &crate::components::ActionDialog {
                         id: "add-alias",
@@ -194,27 +195,27 @@ pub(crate) fn tab(base: &str, v: &crate::SettingsView<'_>, e: &Environments) -> 
             }
             @if e.aliases.is_empty() { p.muted.small { "No alias." } } @else {
                 div.table-scroll { table.plain {
-                    thead { tr { th { "Sent as" } th { "Stored as" } @if admin { th { span.sr-only { "Actions" } } } } }
+                    thead { tr { th { "Sent as" } th { "Stored as" } @if wire { th { span.sr-only { "Actions" } } } } }
                     tbody { @for a in &e.aliases {
                         tr {
                             td.mono { (a.from) } td { (a.to) }
-                            @if admin { td { (action_form(base, "unalias", &[("from", a.from.as_str())], "Remove")) } }
+                            @if wire { td { (action_form(base, "unalias", &[("from", a.from.as_str())], "Remove")) } }
                         }
                     } }
                 } }
             }
             @if !seen.is_empty() {
                 div.table-scroll { table.plain {
-                    thead { tr { th { "Environment" } th { "Selector" } @if admin { th { span.sr-only { "Actions" } } } } }
+                    thead { tr { th { "Environment" } th { "Selector" } @if wire { th { span.sr-only { "Actions" } } } } }
                     tbody { @for env in &seen {
                         @let hidden = e.hidden.iter().any(|h| h == env);
                         tr {
                             td { (env) }
                             td.small { @if hidden { "hidden" } @else { "shown" } }
-                            @if admin && *env != "production" { td {
+                            @if wire && *env != "production" { td {
                                 @if hidden { (action_form(base, "show", &[("env", *env)], "Show")) }
                                 @else { (action_form(base, "hide", &[("env", *env)], "Hide")) }
-                            } } @else if admin { td {} }
+                            } } @else if wire { td {} }
                         }
                     } }
                 } }
@@ -223,7 +224,7 @@ pub(crate) fn tab(base: &str, v: &crate::SettingsView<'_>, e: &Environments) -> 
         section.card.wide #env-monitors {
             h2.coral { (icon("bolt")) "Checks per environment" }
             p.small { "Production is checked at the app address (General) and gets every alert. Give another environment its own address: it is checked every minute with the same health path, and its certificate daily. At " strong { "notify" } " its incidents are announced like production's; at " strong { "log" } " they are only recorded on Uptime." }
-            @if admin {
+            @if wire {
                 (crate::components::action_dialog(
                     &crate::components::ActionDialog {
                         id: "add-check",
@@ -252,12 +253,12 @@ pub(crate) fn tab(base: &str, v: &crate::SettingsView<'_>, e: &Environments) -> 
             }
             @if e.monitors.is_empty() { p.muted.small { "No environment besides production is checked." } } @else {
                 div.table-scroll { table.plain {
-                    thead { tr { th { "Environment" } th { "Address" } th { "Alerts" } @if admin { th { span.sr-only { "Actions" } } } } }
+                    thead { tr { th { "Environment" } th { "Address" } th { "Alerts" } @if wire { th { span.sr-only { "Actions" } } } } }
                     tbody { @for m in &e.monitors {
                         tr {
                             td { (m.env) } td.mono { (m.url) }
                             td.small { @if m.level == NOTIFY { "notify" } @else { "log only" } }
-                            @if admin { td { (action_form(base, "unmonitor", &[("env", m.env.as_str())], "Remove")) } }
+                            @if wire { td { (action_form(base, "unmonitor", &[("env", m.env.as_str())], "Remove")) } }
                         }
                     } }
                 } }
@@ -270,10 +271,10 @@ pub(crate) fn tab(base: &str, v: &crate::SettingsView<'_>, e: &Environments) -> 
 /// Hosts listed on the notice of hosts without a rule, at most.
 const UNCLASSIFIED_FORMS: usize = 10;
 
-/// The hosts stored as `unknown` with no rule (#802): for an admin, each
+/// The hosts stored as `unknown` with no rule (#802): for who may wire, each
 /// with its environment and the re-classification of the events it
 /// already sent (ticked, with their count); for others, the list.
-fn unclassified(base: &str, admin: bool, e: &Environments) -> Markup {
+fn unclassified(base: &str, wire: bool, e: &Environments) -> Markup {
     let events = |host: &str| -> i64 {
         e.hosts
             .iter()
@@ -284,7 +285,7 @@ fn unclassified(base: &str, admin: bool, e: &Environments) -> Markup {
     html! {
         div.notice role="status" {
             p { (e.unclassified.len()) " host(s) without a rule, stored as unknown. Say which environment each one is:" }
-            @if admin {
+            @if wire {
                 @for h in e.unclassified.iter().take(UNCLASSIFIED_FORMS) {
                     form.inline method="post" action={ (base) "/environments" } {
                         input type="hidden" name="action" value="rule";
@@ -356,11 +357,11 @@ fn relabel_card(
 }
 
 /// *Allowed hosts* (#485): the list, whether it drops anything now, what
-/// it dropped, and for admins a preview of a new list over the last 24
+/// it dropped, and for who may wire a preview of a new list over the last 24
 /// hours before it is saved.
 fn allow_card(
     base: &str,
-    admin: bool,
+    wire: bool,
     tz: &str,
     a: &AllowReport,
     preview: Option<&Result<AllowPreview, String>>,
@@ -398,7 +399,7 @@ fn allow_card(
             } @else if a.status == AllowStatus::Active {
                 p.muted.small { "Nothing dropped since " (since) "." }
             }
-            @if admin {
+            @if wire {
                 form.form-body method="get" action={ (base) "/environments" } {
                     div.form-grid {
                         label.field.wide { "Hosts" input type="text" name="allow" maxlength="4000" value=(draft) placeholder="app.example.com *.example.com"; small { "Separated by spaces. Empty: every host is accepted." } }

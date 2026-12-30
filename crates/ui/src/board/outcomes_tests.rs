@@ -153,7 +153,7 @@ fn each_outcome_opens_its_page_with_the_board_filters() {
     };
     let html = board(&project(), &full(), &f, "h", None, &[]).into_string();
     let tiles = between(&html, r#"id="out-h""#, "</section>");
-    for path in ["/audience", "/features", "/churn", "/errors", "/pages"] {
+    for path in ["/audience", "/map", "/churn", "/errors", "/pages"] {
         let href = detail_url("p1", path, &f).replace('&', "&amp;");
         assert!(
             tiles.contains(&format!(r#"href="{href}""#)),
@@ -346,7 +346,8 @@ fn a_share_link_tells_nothing_about_one_or_two_people() {
 fn reach_moves_as_its_averages_did_before_they_were_rounded() {
     let mut b = full();
     let w = b.window.as_mut().unwrap();
-    (w.current.users, w.previous.users) = (2, 1);
+    w.current.users = 2;
+    w.previous.as_mut().unwrap().users = 1;
     let moved = |b: &Board| outcome(&page(b), "Active users").to_owned();
     assert!(moved(&b).contains("+100%"), "{}", moved(&b));
     b.window.as_mut().unwrap().users_change = Some(0.1);

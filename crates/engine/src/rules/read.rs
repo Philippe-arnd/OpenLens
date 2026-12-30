@@ -122,6 +122,8 @@ pub(crate) struct Got {
     /// There were too many routes or hosts to read: the worst one may be
     /// missing, so it says nothing.
     pub unread: bool,
+    /// When the last thing counted came (Unix seconds), for a count.
+    pub last: Option<i64>,
 }
 
 /// An error group first seen lately.
@@ -201,20 +203,17 @@ fn figure(measure: Measure, v: i64, s: i64) -> Got {
         Measure::ErrorSessions => Got {
             value: (s > 0).then_some(v as f64 * 100.0 / s.max(1) as f64),
             sample: s,
-            note: None,
-            unread: false,
+            ..Got::default()
         },
         Measure::FailedRequests => Got {
             value: Some(v as f64),
             sample: s,
-            note: None,
-            unread: false,
+            ..Got::default()
         },
         _ => Got {
             value: Some(v as f64),
             sample: v,
-            note: None,
-            unread: false,
+            ..Got::default()
         },
     }
 }
@@ -277,10 +276,13 @@ async fn counted(
             None => of(slot),
         }
     };
+    let last = |i: usize, s: &str, only: &str| {
+        format!(", CAST(max(CASE WHEN {s}{only} THEN timestamp END) AS VARCHAR) AS l{i}")
+    };
     for (i, a) in asks.iter().enumerate() {
         let s = a.slot.sql();
         cols.push(match measure {
-            Measure::ActiveUsers => format!("{} AS v{i}", people(a.slot, "")),
+            Measure::ActiveUsers => format!("{} AS v{i}{}", people(a.slot, ""), last(i, &s, "")),
             Measure::ErrorSessions => format!(
                 "count(DISTINCT CASE WHEN {s} AND event = '$error' THEN session_id END) AS v{i}, \
                  count(DISTINCT CASE WHEN {s} THEN session_id END) AS s{i}"
@@ -295,7 +297,9 @@ async fn counted(
                 match success(map, key) {
                     Some(e) => {
                         let e = bind(&mut params, e)?;
-                        format!("count(CASE WHEN {s} AND event = {e} THEN 1 END) AS v{i}")
+                        let only = format!(" AND event = {e}");
+                        let last = last(i, &s, &only);
+                        format!("count(CASE WHEN {s}{only} THEN 1 END) AS v{i}{last}")
                     }
                     None => {
                         if let Some(n) = notes.get_mut(i) {
@@ -305,7 +309,7 @@ async fn counted(
                     }
                 }
             }
-            _ => format!("count(CASE WHEN {s} THEN 1 END) AS v{i}"),
+            _ => format!("count(CASE WHEN {s} THEN 1 END) AS v{i}{}", last(i, &s, "")),
         });
     }
     let who = who(measure);
@@ -319,7 +323,7 @@ async fn counted(
         .enumerate()
         .map(|(i, (note, a))| {
             let (v, s) = (int(r, &format!("v{i}")), int(r, &format!("s{i}")));
-            match measure {
+            let got = match measure {
                 _ if note.is_some() => Got {
                     note,
                     ..Got::default()
@@ -328,6 +332,10 @@ async fn counted(
                     figure_of_people(m, daily, a.slot.ago(now), v, s)
                 }
                 m => figure(m, v, s),
+            };
+            Got {
+                last: text(r, &format!("l{i}")).and_then(|t| instant(&t)),
+                ..got
             }
         })
         .collect())
@@ -497,8 +505,7 @@ fn pick<S: Stat>(a: &Ask, parts: &Parts, rows: &[(usize, S)]) -> Got {
             |s| Got {
                 value: s.figure(a.measure),
                 sample: s.count(),
-                note: None,
-                unread: false,
+                ..Got::default()
             },
         );
     }
@@ -519,7 +526,7 @@ fn pick<S: Stat>(a: &Ask, parts: &Parts, rows: &[(usize, S)]) -> Got {
             value: Some(*v),
             sample: *c,
             note: Some(n.clone()),
-            unread: false,
+            ..Got::default()
         },
     )
 }

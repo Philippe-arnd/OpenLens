@@ -26,6 +26,7 @@ pub mod alerts;
 pub mod announcements;
 pub mod approvals;
 pub mod ask;
+pub mod audit;
 pub mod board;
 pub mod capacity;
 pub mod delivery;
@@ -202,6 +203,9 @@ pub const REGISTRY: &[Spec] = &[
     spec::<ask::Sql>(),
     spec::<ask::Vitals>(),
     spec::<ask::Goals>(),
+    spec::<ask::lookups::GetTrend>(),
+    spec::<ask::lookups::GetPage>(),
+    spec::<ask::lookups::GetFeedback>(),
     spec::<flags::List>(),
     spec::<flags::Update>(),
     // Explore (#507).
@@ -276,6 +280,7 @@ pub const REGISTRY: &[Spec] = &[
     spec::<jobs::SetAvailability>(),
     // Capacity follows the host (#606).
     spec::<capacity::Get>(),
+    spec::<audit::List>(),
     // The S3 destination (#1227).
     spec::<storage::Get>(),
     spec::<storage::DeleteLeftovers>(),
@@ -326,6 +331,7 @@ pub const REGISTRY: &[Spec] = &[
     spec::<frictions::List>(),
     // A feature's health in words (#1062).
     spec::<features::Health>(),
+    spec::<features::Trend>(),
     spec::<features::Handbook>(),
     spec::<features::Subtraction>(),
     // The change brief (#1088).

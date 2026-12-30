@@ -12,7 +12,7 @@ pub(super) const ROUTES: &[super::Route] = &[
         "GET",
         "/api/projects/{project}/errors",
         "read",
-        "Error groups, each with its origin (`server`: raised on a server) and, for a server group, the browser sessions linked to it (`linked`, with `replay` when a recording exists). `origin=browser` or `origin=server` keeps one origin.",
+        "Error groups over the last 28 whole days, the last one yesterday (`from` with today's date reads today), or another period with the board's parameters: `window` (`7d`, `rolling`, or `fixed` for the last 30 days until now), `since`, `from`/`to`. `period` says which days were read, `from` and `to` included, for the groups and for `failed_requests`. Each group with its origin (`server`: raised on a server) and, for a server group, the browser sessions linked to it (`linked`, with `replay` when a recording exists). `origin=browser` or `origin=server` keeps one origin.",
     ),
     (
         "GET",
@@ -138,7 +138,7 @@ pub(super) const ROUTES: &[super::Route] = &[
         "GET",
         "/api/projects/{project}/replays/{session}/digest",
         "read",
-        "One recorded session as a short timeline of moments (#961): pages, U-turns (back within 10 s), clicks with their label and feature, dead clicks (nothing changed within 1 s), rage clicks, fields typed in or corrected (by name, never their value), idle stretches of 10 s or more before an action, errors, failed requests (interrupted ones marked), scroll depth and the end, each with its position and a player link; with the session's `tally` of frictions and errors, its `context` (release, browser, system, device, network) and up to 5 other recorded sessions of the last 14 days with the same error (`same_error`, #1061). `from`/`to` (seconds into the recording) keep a stretch; at most 200 moments, `counts` per kind, `truncated` and `next_from` when cut.",
+        "One recorded session as a short timeline of moments (#961): pages, U-turns (back within 10 s), clicks with their label and feature, dead clicks (nothing changed within 1 s), rage clicks, fields typed in or corrected (by name, never their value), idle stretches of 10 s or more before an action, errors, failed requests (interrupted ones marked), scroll depth and the end, each with its position and a player link; with the session's `tally` of frictions and errors, its `context` (release, browser, system, device, network) and up to 5 other recorded sessions of the last 14 days with the same error (`same_error`, #1061), each with the 3 `features` it used most and `reached`: for each feature it used that has a success event in the map, its name and whether the session sent that event. `from`/`to` (seconds into the recording) keep a stretch; at most 200 moments, `counts` per kind, `truncated` and `next_from` when cut.",
     ),
     (
         "GET",

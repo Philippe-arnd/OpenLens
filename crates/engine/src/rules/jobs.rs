@@ -58,7 +58,7 @@ pub(crate) fn check(meta: &Meta, project: &str, rule: &Rule, now: DateTime<Utc>)
         value: Some(v),
         sample: job.runs.len() as i64,
         note: Some(job.slug.clone()),
-        unread: false,
+        ..Got::default()
     };
     judge(rule, &got, None)
 }

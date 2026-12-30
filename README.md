@@ -88,7 +88,7 @@ openlens.identify(user.id, { role: user.role, account: user.orgId, plan: user.pl
 
 ## 🎯 What you see
 
-- **The Focus board:** the measures of the last 7 days against the 7 before, then the findings, by the priority their author gave. It says when the app was last analysed, or *Not analysed yet*.
+- **The Focus board:** the measures of the last 28 whole days against the 28 before, today apart, then the findings, by the priority their author gave. It says when the app was last analysed, or *Not analysed yet*.
 - **Next actions:** the decisions that wait for you, five at a time.
 - **People:** active users, retention, churn, accounts and plans, all by role. The team's own accounts are left out.
 - **Features:** adoption, completion and task time, the paths to each success, and where people drop off.

@@ -55,6 +55,8 @@ pub struct Draft {
 /// The rules proposed for a project.
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
 pub struct Drafts {
+    /// When they were computed (Unix seconds); 0 when they never were.
+    pub at: i64,
     /// Whole days of history there are, at most [`replay::DAYS`].
     pub history_days: i64,
     /// False when a draft may be missing: the time ran out, or something
@@ -489,12 +491,16 @@ pub async fn propose<H: Host>(
     let since = now - Duration::days(replay::DAYS);
     let Ok(first) = read::first_event(host.query(), &p.id, since, now).await else {
         // Not read is not a new app: nothing is proposed.
-        return Drafts::default();
+        return Drafts {
+            at: now.timestamp(),
+            ..Drafts::default()
+        };
     };
     let history_days = first.map_or(0, |t| replay::whole_days(t, now).min(replay::DAYS));
     let map = host.feature_map(&p.id).await.map(|(m, _)| m);
     let (plans, read) = plans(host, p, map.as_ref()).await;
     let mut out = Drafts {
+        at: now.timestamp(),
         history_days,
         complete: read && (map.is_some() || !has_map(host.meta(), &p.id)),
         drafts: Vec::new(),

@@ -54,7 +54,7 @@ pub(super) const ROUTES: &[super::Route] = &[
         "GET",
         "/api/projects/{project}/incidents",
         "read",
-        "Every incident, newest first, page by page (`uptime.incidents`): `limit` (1 to 100, default 50) and `before` (the previous page's `next`).",
+        "Every incident, newest first, page by page (`uptime.incidents`): `limit` (1 to 100, default 50) and `before` (the previous page's `next`). `told` is there when an announcement follows the incident: the id of the first one published (`announcement`) and the whole `minutes` from the start to its publication (0 when it came before). `told_unread` is there when the announcements cannot be read: nobody knows then whether the users were told.",
     ),
     (
         "GET",

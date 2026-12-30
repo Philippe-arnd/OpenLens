@@ -362,7 +362,7 @@ pub async fn draft<H: Host>(
                 format!("Feature map: {}", one_line(&x.message)),
                 inert(&x.message),
                 vec![inert(&x.evidence)],
-                vec![format!("Feature map: {base}/features")],
+                vec![format!("Feature map: {base}/map")],
                 None,
                 "If we apply the change below, map health does not list it any more.".into(),
             )
@@ -400,13 +400,20 @@ pub async fn draft<H: Host>(
         // A feature its owner or their agent decided to retire (#1082, D-176): `<feature>`.
         "retire" => {
             let (m, v) = map.as_ref().ok_or("No feature map.")?;
-            let x = crate::subtraction::read(host, &p.id, &f.environment, m, *v)
-                .await
-                .map_err(|e| e.to_string())?
-                .features
-                .into_iter()
-                .find(|x| x.key == subject)
-                .ok_or("No feature of the map has this key.")?;
+            let x = crate::subtraction::read(
+                host,
+                &p.id,
+                &f.environment,
+                m,
+                *v,
+                crate::subtraction::EFFORT_DAYS,
+            )
+            .await
+            .map_err(|e| e.to_string())?
+            .features
+            .into_iter()
+            .find(|x| x.key == subject)
+            .ok_or("No feature of the map has this key.")?;
             let plan = crate::subtraction::plan(&x.key)
                 .ok_or("Its key is too long for a flag key (64 characters).")?;
             let steps: String = plan
@@ -425,7 +432,7 @@ pub async fn draft<H: Host>(
                 x.evidence(),
                 vec![
                     format!("Feature: {base}/features/{}", x.key),
-                    format!("Feature map: {base}/features"),
+                    format!("Feature map: {base}/map"),
                 ],
                 Some("task_completion".to_owned()),
                 format!(

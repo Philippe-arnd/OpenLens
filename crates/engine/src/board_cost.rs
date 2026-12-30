@@ -5,9 +5,8 @@
 //! - **Days**: the UTC days the window and its comparison touch. A day
 //!   comes from the rollups when the board would read it there (D-040,
 //!   D-047): closed, rolled up in `person_day` and `session_day` with the
-//!   map in force, and strictly inside the span (its first and last days
-//!   are cut by time, so they are read from the events), whatever the
-//!   reader's zone (D-262).
+//!   map in force, and entirely inside the span (a first or a last day cut
+//!   by time is read from the events), whatever the reader's zone (D-262).
 //! - **Bytes and rows**: those of the stored segments of the days read
 //!   from the events, from the file sizes and the Parquet footers
 //!   (`QueryEngine::day_sizes`); a day with no events costs nothing.
@@ -15,7 +14,7 @@
 //!
 //! A date range or a past release asks for confirmation above
 //! [`CONFIRM_DAYS`] days read from the events; the default window (the
-//! last 7 days, D-161) never asks, and the fixed windows have no estimate.
+//! last 28 days, D-373) never asks, and the fixed windows have no estimate.
 
 use std::collections::BTreeSet;
 
@@ -78,7 +77,7 @@ pub async fn estimate(
     version: Option<i64>,
 ) -> Result<Option<Estimate>> {
     let q = &q.with_params(&f.params()?);
-    let now = Utc::now();
+    let now = crate::period::clock();
     let Some(win) = crate::board_window::resolve(q, project, f, now).await? else {
         return Ok(None);
     };
@@ -98,10 +97,11 @@ pub async fn estimate(
 }
 
 /// The UTC days the span `s` touches at `now`, and whether each is read
-/// from the rollups (`rolled`, strictly inside the span, as
+/// from the rollups (`rolled`, entirely inside the span, as
 /// `board_people::split_span` reads them).
 fn days_of(s: Span, rolled: &BTreeSet<NaiveDate>, now: DateTime<Utc>) -> Vec<(NaiveDate, bool)> {
     let cutoff = (now - Duration::seconds(s.start)).date_naive();
+    let first = crate::board_people::first_whole_day(now, s);
     let until = (now - Duration::seconds(s.end)).date_naive();
     // The span ends before `until`'s first instant when it ends on a UTC
     // midnight: that day is not read.
@@ -113,7 +113,7 @@ fn days_of(s: Span, rolled: &BTreeSet<NaiveDate>, now: DateTime<Utc>) -> Vec<(Na
     cutoff
         .iter_days()
         .take_while(|d| *d <= last)
-        .map(|d| (d, rolled.contains(&d) && d > cutoff && d < until))
+        .map(|d| (d, rolled.contains(&d) && d >= first && d < until))
         .collect()
 }
 
@@ -214,12 +214,11 @@ mod tests {
         assert_eq!(none.bytes, 20 * 1_000_000);
         assert_eq!(none.rows, 20 * 1_000);
         assert!(none.secs > 0.0);
-        // Every day rolled up: only each span's first day, cut by time, is
-        // read from the events.
+        // Every day rolled up: whole days of UTC read no event (D-373).
         let all: BTreeSet<NaiveDate> = sizes.iter().map(|s| s.day).collect();
         let rolled = cost(&win, &f, &all, &sizes, now);
-        assert_eq!(rolled.raw_days, 2, "{rolled:?}");
-        assert_eq!(rolled.rollup_days, 18);
+        assert_eq!(rolled.raw_days, 0, "{rolled:?}");
+        assert_eq!(rolled.rollup_days, 20);
         assert_eq!(rolled.read_days, none.read_days);
         assert!(rolled.bytes < none.bytes);
         // Some rolled: the others are read from the events.

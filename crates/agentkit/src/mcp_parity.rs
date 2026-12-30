@@ -39,6 +39,7 @@ const TOOL_OF: &[(&str, &str)] = &[
     // The S3 destination (#1227).
     ("storage.get", "s3_storage"),
     ("storage.delete_leftovers", "delete_s3_leftovers"),
+    ("audit.list", "audit_log"),
     ("storage.bring_back", "bring_back_cold_days"),
     // The portfolio across projects (#717).
     ("portfolio.get", "portfolio"),
@@ -189,6 +190,8 @@ const TOOL_OF: &[(&str, &str)] = &[
     ("frictions.list", "frictions"),
     // A feature's health in words (#1062).
     ("features.health", "feature_health"),
+    // A feature day by day (#1362).
+    ("features.trend", "feature_trend"),
     // The product handbook (#1081).
     ("features.handbook", "handbook"),
     // The subtraction review (#1082).
@@ -221,13 +224,17 @@ const PENDING: &[&str] = &[
     "subscriptions.record",
     // Ask's own lookups, in Ask's fixed filters (D-057). Agents get the same
     // data from `board`/`insights`, `feature_context`, `errors`, `vitals`,
-    // `goals` and `sql`, whose routes run other code.
+    // `goals` and `sql`, whose routes run other code; the clicks of a page
+    // from `pages` and `frictions`, the feedback from `feedback`.
     "ask.board",
     "ask.feature",
     "ask.errors",
     "ask.vitals",
     "ask.goals",
     "ask.sql",
+    "ask.trend",
+    "ask.page",
+    "ask.feedback",
     // The SQL page's query. The `sql` tool runs the same query through
     // `POST /api/projects/{id}/sql`, which answers a busy engine with a 503
     // and `Retry-After` where the command only has an error text.

@@ -103,6 +103,7 @@ async fn the_last_day_is_the_rate_of_the_churn_page() {
             (last.active_at_start, last.churned),
             (page.active_at_start, page.churned_recent)
         );
+        assert_eq!(page.daily.as_ref(), Some(&told));
         let b = board(&q, "p", &f, map.map(|m| (m, 1))).await.unwrap();
         assert_eq!(last.churn_rate, b.home.churn.unwrap().churn_rate);
         assert!(!told.in_detail_only);

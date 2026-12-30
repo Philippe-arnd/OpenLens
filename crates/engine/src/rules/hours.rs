@@ -28,7 +28,7 @@ pub struct Hours {
 
 /// The instant of a local time. A time the clocks skip reads as the first
 /// one that exists after it; one they repeat, as the first or the last.
-fn instant(tz: Tz, local: NaiveDateTime, last: bool) -> DateTime<Utc> {
+pub(super) fn instant(tz: Tz, local: NaiveDateTime, last: bool) -> DateTime<Utc> {
     let mut t = local;
     // A clock change skips at most a few hours; Samoa once skipped a day.
     for _ in 0..=100 {
@@ -160,6 +160,33 @@ impl Hours {
             upto = a;
         }
         None
+    }
+
+    /// The seconds watched from `from` to `to`, over the days
+    /// [`Self::since`] looks back at most.
+    #[must_use]
+    pub fn watched(&self, from: DateTime<Utc>, to: DateTime<Utc>) -> i64 {
+        if self.always() {
+            return (to - from).num_seconds().max(0);
+        }
+        let mut secs = 0;
+        // Spans never overlap, as in [`Self::since`].
+        let mut upto = to;
+        let today = to.with_timezone(&self.tz).date_naive();
+        for back in 0..=BACK_DAYS {
+            let Some((a, b)) = self.span(today - Duration::days(back)) else {
+                continue;
+            };
+            let (start, end) = (a.max(from), b.min(upto));
+            if start < end {
+                secs += (end - start).num_seconds();
+            }
+            if a <= from {
+                break;
+            }
+            upto = upto.min(a);
+        }
+        secs
     }
 
     /// The same local time as `t`, `days` days before.

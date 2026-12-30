@@ -79,7 +79,7 @@ pub(crate) async fn sql_run(
 /// A text as a CSV cell (RFC 4180 quoting). One that a spreadsheet would run
 /// as a formula is prefixed with `'`, also behind a leading tab or carriage
 /// return, which some of them skip.
-pub(super) fn csv_cell(s: &str) -> String {
+pub(crate) fn csv_cell(s: &str) -> String {
     let s = if s.starts_with(['=', '+', '-', '@', '\t', '\r']) {
         format!("'{s}")
     } else {

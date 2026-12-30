@@ -16,14 +16,19 @@ use super::lifecycle::ev;
 use super::users_rule::{Kind, map};
 
 /// Anonymous users who saw one page each: as many as `days` says of today, of
-/// yesterday, and so on.
+/// yesterday, and so on. Two seconds before the whole days: a board is read at
+/// a whole second (`period::clock`), which can be before the events were made,
+/// and somebody of 7 days ago would then be in the last 7 days.
 fn came(days: &[usize]) -> Vec<Event> {
     let mut evs = Vec::new();
     for (day, people) in (0i64..).zip(days) {
         for _ in 0..*people {
             let who = id(USER, evs.len() as i64);
             let session = format!("s-{who}");
-            evs.push(ev(&who, "$pageview", &session, day * 1_440, "/", "{}"));
+            let mut e = ev(&who, "$pageview", &session, day * 1_440, "/", "{}");
+            e.timestamp -= Duration::seconds(2);
+            e.received_at = e.timestamp;
+            evs.push(e);
         }
     }
     evs
@@ -64,7 +69,10 @@ async fn a_change_is_made_before_the_averages_are_rounded() {
         let m = map();
         let b = board(q, "p", &on_a_window, Some((&m, 1))).await.unwrap();
         let w = b.window.as_ref().unwrap();
-        assert_eq!((w.current.users, w.previous.users), (now, before));
+        assert_eq!(
+            (w.current.users, w.previous.as_ref().unwrap().users),
+            (now, before)
+        );
         assert_eq!(w.users_change.is_some(), daily);
         assert!(w.users_change.is_none_or(|c| (c - 0.1).abs() < 1e-9));
         let search = &b.curves.as_ref().unwrap().features[0];
