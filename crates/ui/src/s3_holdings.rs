@@ -7,10 +7,10 @@ use maud::{Markup, html};
 use openlens_engine::commands::storage::{Holdings, Leftover};
 
 use crate::detail::{Confirm, Pending, confirm_item_href, word_dialog};
-use crate::icon;
-use crate::tables::{Col, TableCard};
+use crate::setting_line::{closed, opened};
 
-/// The page with the bucket read.
+const PAGE: &str = "/settings/storage";
+/// The page with the bucket read, its line open.
 const READ: &str = "/settings/storage?look=s3";
 
 /// What the page shows of [`Holdings`].
@@ -26,55 +26,64 @@ pub struct S3Holdings {
     pub pending: Option<Pending>,
 }
 
-/// The card, then the files that no project here reads once they were
-/// looked for. `cold_days`: the days of events that are on S3 only.
-pub(crate) fn card(s: &S3Holdings, cold_days: usize, cold_on: bool) -> Markup {
+/// The line *What is on S3*, open on the days to bring back and the files
+/// that no project here reads. `cold_days`: the days of events that are on
+/// S3 only.
+pub(crate) fn line(s: &S3Holdings, cold_days: usize, cold_on: bool, open: bool) -> Markup {
+    if open {
+        return opened("on-s3", "What is on S3", content(s, cold_days, cold_on));
+    }
+    let value = html! {
+        @if cold_days == 0 { "No day of events is only there" }
+        @else if cold_days == 1 { "1 day of events is only there" }
+        @else { (cold_days) " days of events are only there" }
+        @if let Some(what) = &s.running { br; "Under way: " (what) }
+        @if let Some(why) = &s.error { br; "The last action stopped before its end: " (why) }
+    };
+    closed(PAGE, "on-s3", "What is on S3", value, "See")
+}
+
+fn content(s: &S3Holdings, cold_days: usize, cold_on: bool) -> Markup {
     html! {
-        section.card.wide #on-s3 aria-labelledby="on-s3-h" {
-            h2 #on-s3-h { (icon("layers")) "On S3 only" }
-            @if let Some(what) = &s.running {
-                p role="status" { span.tag.tone-info { "Under way" } " " (what) ". " a href="/settings/storage" { "See if it is over" } }
+        @if let Some(what) = &s.running {
+            p role="status" { "Under way: " (what) ". " a href="/settings/storage" { "See if it is over" } }
+        }
+        @if let Some(why) = &s.error {
+            p.alert role="alert" { "The last action stopped before its end: " (why) "." }
+        }
+        @if cold_days > 0 {
+            p {
+                (cold_days) @if cold_days == 1 { " day" } @else { " days" } " of events only on S3. "
+                @if cold_on { "To bring them back, first turn off “Move old days to S3”." }
+                @else { "Once they are back they stay here. It takes twice their size on the disk while it runs." }
             }
-            @if let Some(why) = &s.error {
-                p.alert role="alert" { "The last action stopped before its end: " (why) "." }
-            }
-            @if cold_days > 0 {
-                p {
-                    (cold_days) " days of events are not on this server's disk. "
-                    @if cold_on { "To bring them back, turn the cold tier off first." }
-                    @else { "The cold tier is off, so they stay here once they are back. It takes twice their size on the disk while it runs." }
+            @if !cold_on && s.running.is_none() {
+                form.inline method="post" action="/settings/storage/bring-back" {
+                    button.btn type="submit" { "Bring them back" }
                 }
-                @if !cold_on && s.running.is_none() {
-                    form.inline method="post" action="/settings/storage/bring-back" {
-                        button.btn type="submit" { "Bring them back" }
-                    }
-                }
-            }
-            @match &s.read {
-                None => {
-                    p { "Before 0.19.1, deleting a project left its copy in the bucket. No project here reads those files. Their events go after 400 days, as everywhere; the rest stays until an admin deletes it." }
-                    a.btn href={ (READ) "#on-s3" } { "Look for files that no project reads" }
-                },
-                Some(Err(why)) => p.alert role="alert" { "The bucket could not be read: " (why) "." },
-                Some(Ok(h)) => {
-                    @if h.leftovers.is_empty() { p { "Every file there is of a project of this server." } }
-                },
             }
         }
-        @if let Some(Ok(h)) = &s.read { @if !h.leftovers.is_empty() { (list(s, &h.leftovers)) } }
+        @match &s.read {
+            None => {
+                p { "Before 0.19.1, deleting a project left its copy in the bucket. No project here reads those files. Their events go after 400 days, as everywhere; the rest stays until an admin deletes it." }
+                a.btn href={ (READ) "#line-on-s3" } { "Look for files that no project reads" }
+            },
+            Some(Err(why)) => p.alert role="alert" { "The bucket could not be read: " (why) "." },
+            Some(Ok(h)) => {
+                @if h.leftovers.is_empty() { p { "Every file there is of a project of this server." } }
+                @else { (list(s, &h.leftovers)) }
+            },
+        }
+        p { a href=(PAGE) { "Close" } }
     }
 }
 
 fn list(s: &S3Holdings, all: &[Leftover]) -> Markup {
     html! {
-        (TableCard {
-            label: "Files on S3 that no project here reads",
-            head: html! { h2 { (icon("layers")) "Files on S3 that no project here reads" } },
-            cols: &[
-                Col::Shown("Project id"), Col::Num("Days"), Col::Num("Files"),
-                Col::Num("Size"), Col::Shown("From"), Col::Hidden("Delete"),
-            ],
-            body: html! { @for l in all {
+        h3 { "Files that no project here reads" }
+        div.table-scroll { table {
+            thead { tr { th { "Project id" } th.num { "Days" } th.num { "Files" } th.num { "Size" } th { "From" } th { span.sr-only { "Delete" } } } }
+            tbody { @for l in all {
                 tr {
                     td { code { (l.project) } @if l.reused { br; span.small.muted { "older than the project that has this id now" } } }
                     td.num { (l.days) }
@@ -83,10 +92,9 @@ fn list(s: &S3Holdings, all: &[Leftover]) -> Markup {
                     td { @if let (Some(a), Some(b)) = (&l.first_day, &l.last_day) { (a) " to " (b) } @else { "—" } }
                     td { @if s.running.is_none() { a.btn.ghost href=(confirm_item_href(READ, Confirm::Delete, &l.project)) { "Delete…" } } }
                 }
-            } },
-            foot: html! { p.small.muted { (WHOSE) } },
-        }
-        .render())
+            } }
+        } }
+        p.small.muted { (WHOSE) }
         @for l in all.iter().filter(|l| Pending::asks(s.pending.as_ref(), Confirm::Delete, &l.project)) {
             (word_dialog(&format!("Delete the {} files of {} on S3?", l.objects, l.project),
                 html! { (WHOSE) " There is no undo." },
@@ -119,7 +127,7 @@ mod tests {
     #[test]
     fn a_file_is_deleted_only_from_its_own_dialog() {
         let mut s = S3Holdings::default();
-        let page = |s: &S3Holdings| card(s, 0, false).into_string();
+        let page = |s: &S3Holdings| line(s, 0, false, true).into_string();
         assert!(!page(&s).contains("<form"), "nothing to do yet");
         s.read = Some(Ok(Holdings {
             leftovers: vec![left("shop"), left("blog")],
@@ -139,7 +147,7 @@ mod tests {
     fn days_come_back_only_once_the_tier_is_off() {
         let mut s = S3Holdings::default();
         let offered = |s: &S3Holdings, days, on| {
-            let page = card(s, days, on).into_string();
+            let page = line(s, days, on, true).into_string();
             page.contains("action=\"/settings/storage/bring-back\"")
         };
         assert!(!offered(&s, 0, false));
@@ -148,7 +156,10 @@ mod tests {
         s.running = Some("bringing 4 days back".into());
         assert!(!offered(&s, 4, false), "one at a time");
         // The page is the answer to the button: a reload would press it again.
-        let page = card(&s, 4, false).into_string();
+        let page = line(&s, 4, false, true).into_string();
         assert!(page.contains("<a href=\"/settings/storage\">"), "{page}");
+        // Closed, it still says what is under way.
+        let page = line(&s, 4, false, false).into_string();
+        assert!(page.contains("bringing 4 days back") && page.contains("edit=on-s3"));
     }
 }

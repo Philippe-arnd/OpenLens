@@ -210,8 +210,17 @@ pub(crate) async fn instance_home(_: crate::access::Admin) -> Response {
 }
 
 /// `GET /settings/about`.
-pub(crate) async fn about(_: crate::access::Admin) -> Response {
-    html_page(StatusCode::OK, openlens_ui::about())
+pub(crate) async fn about(
+    _: crate::access::Admin,
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Response {
+    let view = openlens_ui::AboutView {
+        address: &crate::public_url(&headers),
+        since: crate::self_usage::started_at(),
+        tz: &auth::tz_for(&state, &headers),
+    };
+    html_page(StatusCode::OK, openlens_ui::about(&view))
 }
 
 /// `GET /me/appearance`.

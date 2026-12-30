@@ -17,9 +17,6 @@
   .form-grid .field textarea { width: 100%; box-sizing: border-box; min-height: 120px; }
   .form-grid fieldset.field label.check { display: inline-flex; align-items: center; gap: 6px; min-height: 28px; margin-right: 14px; font-weight: 400; }
   form.form-foot { margin: 0; }
-  .backup-actions { margin: 0 0 16px; }
-  .card.about .actions { margin-top: 14px; }
-  .card.about .section-head h2 { margin: 0; }
 
   /* Message pages (not found, not available): one empty-state card. */
   .card.empty.message { max-width: 760px; margin: 48px auto; }

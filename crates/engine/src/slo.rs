@@ -178,7 +178,10 @@ pub fn targets(meta: &Meta, project: &str) -> BTreeMap<String, f64> {
 
 /// [`targets`]; an error when they cannot be read, which is not a project
 /// without targets.
-pub(crate) fn read_targets(meta: &Meta, project: &str) -> Result<BTreeMap<String, f64>, MetaError> {
+///
+/// # Errors
+/// They cannot be read.
+pub fn read_targets(meta: &Meta, project: &str) -> Result<BTreeMap<String, f64>, MetaError> {
     let all: BTreeMap<String, f64> = match meta.project_setting(project, SETTING)? {
         None => BTreeMap::new(),
         Some(j) => serde_json::from_str(&j)

@@ -601,7 +601,7 @@ async fn instance_pages_keep_the_project_menu_and_a_breadcrumb() {
         "alerts have their own tab"
     );
     let alerts = body_text(get(&h, "/p/default/settings/alerts", Some(&owner), false).await).await;
-    assert!(alerts.contains("name=\"quiet_start\""));
+    assert!(alerts.contains("Quiet hours"));
     for tab in ["install", "sharing", "data"] {
         let r = get(
             &h,
@@ -654,113 +654,46 @@ fn form_fields(form: &str) -> Vec<(String, String)> {
 
 #[tokio::test]
 async fn the_settings_forms_post_the_fields_their_handlers_read() {
-    // #546 changed the markup of these forms only: each still posts to
-    // the same action the fields its handler reads, and posting the form
-    // back as rendered changes what the page then shows.
+    // Each line posts to the action the fields its handler reads (#1420),
+    // and posting them changes what the page then shows.
     let h = harness();
     let owner = login_cookie(&h).await;
-    let names = |f: &[(String, String)]| {
-        f.iter()
-            .map(|x| x.0.clone())
-            .collect::<std::collections::BTreeSet<_>>()
-    };
-
-    // General: `SaveForm` in server/src/settings/general.rs.
-    let page = body_text(get(&h, "/p/default/settings", Some(&owner), false).await).await;
-    let general = form_fields(form_at(&page, "/p/default/settings"));
-    assert_eq!(
-        names(&general),
-        ["app_url", "name"].map(String::from).into(),
-        "{general:?}"
-    );
-    assert!(form_at(&page, "/p/default/settings").contains("method=\"post\""));
-    let mut body = general
-        .iter()
-        .map(|(n, _)| match n.as_str() {
-            "name" => "name=Renamed%20shop",
-            _ => "app_url=",
-        })
-        .collect::<Vec<_>>()
-        .join("&");
-    // An older form's zone is accepted and ignored (D-137).
-    body.push_str("&timezone=Pacific%2FAuckland");
-    assert_eq!(
-        post_form(&h, "/p/default/settings", &owner, &body).await,
-        StatusCode::SEE_OTHER
-    );
-    let after = body_text(get(&h, "/p/default/settings", Some(&owner), false).await).await;
-    let form = form_at(&after, "/p/default/settings");
-    assert!(
-        form.contains("name=\"name\" value=\"Renamed shop\""),
-        "{form}"
-    );
-    assert!(!after.contains("Pacific/Auckland"), "{form}");
-
-    // Alerts: `AlertsForm`. Every switch on, every threshold changed.
     let uri = "/p/default/settings/alerts";
-    let page = body_text(get(&h, uri, Some(&owner), false).await).await;
-    let alerts = form_fields(form_at(&page, uri));
-    assert_eq!(
-        names(&alerts),
-        [
-            "budget_spent",
-            "cert",
-            "down",
-            "down_wait",
-            "email",
-            "health_path",
-            "quiet_end",
-            "quiet_start",
-        ]
-        .map(String::from)
-        .into(),
-        "{alerts:?}"
-    );
-    let value = |n: &str| match n {
-        "down_wait" => "7",
-        "health_path" => "%2Freadyz",
-        "quiet_start" => "22",
-        "quiet_end" => "6",
-        _ => "",
-    };
-    let body = alerts
-        .iter()
-        .map(|(n, kind)| {
-            if kind == "checkbox" {
-                format!("{n}=on")
-            } else {
-                format!("{n}={}", value(n))
-            }
-        })
-        .collect::<Vec<_>>()
-        .join("&");
-    assert_eq!(
-        post_form(&h, uri, &owner, &body).await,
-        StatusCode::SEE_OTHER,
-        "{body}"
-    );
-    let after = body_text(get(&h, uri, Some(&owner), false).await).await;
-    let form = form_at(&after, uri);
-    for tag in form
-        .split("<input ")
-        .skip(1)
-        .filter(|t| t.contains("type=\"checkbox\""))
-    {
-        let tag = &tag[..tag.find('>').unwrap()];
-        assert!(
-            tag.contains("role=\"switch\"") && tag.contains(" checked"),
-            "{tag}"
-        );
-    }
-    for shown in [
-        "name=\"down_wait\" min=\"1\" max=\"60\" value=\"7\"",
-        "name=\"health_path\" value=\"/readyz\"",
-        "value=\"22\" selected",
-        "value=\"6\" selected",
+    let mut pages = Vec::new();
+    for (line, wanted) in [
+        ("down", [("down_wait", "7"), ("health_path", "%2Freadyz")]),
+        ("quiet", [("quiet_start", "22"), ("quiet_end", "6")]),
     ] {
-        assert!(form.contains(shown), "{shown}: {form}");
+        let at = format!("{uri}?edit={line}");
+        let page = body_text(get(&h, &at, Some(&owner), false).await).await;
+        let open = &page[page.find(&format!("id=\"line-{line}\"")).unwrap()..];
+        let fields = form_fields(form_at(open, uri));
+        let names: Vec<&str> = fields.iter().map(|f| f.0.as_str()).collect();
+        assert_eq!(names, wanted.map(|w| w.0), "{line}");
+        let body = wanted.map(|(name, v)| format!("{name}={v}")).join("&");
+        let saved = post_form(&h, uri, &owner, &body).await;
+        assert_eq!(saved, StatusCode::SEE_OTHER, "{body}");
+        pages.push(body_text(get(&h, &at, Some(&owner), false).await).await);
     }
-    for page in [&page, &after] {
+    for (page, shown) in [
+        (0, "value=\"7\""),
+        (0, "name=\"health_path\" value=\"/readyz\""),
+        (1, "value=\"22\" selected"),
+        (1, "value=\"6\" selected"),
+    ] {
+        assert!(pages[page].contains(shown), "{shown}");
+    }
+    // A switch sends the other value, and nothing else.
+    for name in ["down", "cert", "email"] {
+        let page = body_text(get(&h, uri, Some(&owner), false).await).await;
+        let off = format!("name=\"{name}\" value=\"off\"");
+        assert!(page.contains(&off), "{name} is on");
+        post_form(&h, uri, &owner, &format!("{name}=off")).await;
+        let page = body_text(get(&h, uri, Some(&owner), false).await).await;
+        assert!(!page.contains(&off), "{name} is off");
+        pages.push(page);
+    }
+    for page in &pages {
         // No script but the browser-zone one every dashboard page loads
         // (#858), the add dialog's focus one (#1028 B2), the palette (B3), and the
         // toast and filter ones (B4).

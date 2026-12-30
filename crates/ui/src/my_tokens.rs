@@ -1,6 +1,6 @@
 //! My profile → API tokens (#807, D-127): the reader's own tokens, never
 //! their values, each revocable through the confirmation dialog (#681).
-//! Only admins create tokens, in Settings → API tokens.
+//! Only admins create tokens, in Administration → API tokens.
 
 use super::*;
 
@@ -57,7 +57,7 @@ pub fn my_tokens(v: &MyTokensView) -> Markup {
                             td.when.muted {
                                 (t.last_used.as_deref().map(when).unwrap_or_else(|| "Never used".into()))
                                 @if let Some(c) = &t.last_client { br; span.small { (c) } }
-                                @if t.unused { br; span.tag.tone-warn { "unused, consider revoking" } }
+                                @if t.unused { br; span.small { "Not used for 90 days" } }
                             }
                             td { a.btn.ghost href={ (PAGE) "?revoke=" (crate::url_enc(&t.id)) } { "Revoke…" } }
                         }

@@ -215,11 +215,19 @@ impl Meta {
         name: &str,
         edit: impl FnOnce(Option<String>) -> std::result::Result<(String, T), E>,
     ) -> Result<std::result::Result<T, E>> {
-        let key = format!("project:{id}:{name}");
+        self.edit_setting(&format!("project:{id}:{name}"), edit)
+    }
+
+    /// [`Self::edit_project_setting`] for a setting of the whole instance.
+    pub fn edit_setting<T, E>(
+        &self,
+        key: &str,
+        edit: impl FnOnce(Option<String>) -> std::result::Result<(String, T), E>,
+    ) -> Result<std::result::Result<T, E>> {
         self.with(|c| {
             let tx = c.unchecked_transaction()?;
             let now: Option<String> = tx
-                .query_row("SELECT value FROM settings WHERE key = ?1", [&key], |r| {
+                .query_row("SELECT value FROM settings WHERE key = ?1", [key], |r| {
                     r.get(0)
                 })
                 .optional()?;

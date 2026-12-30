@@ -220,14 +220,15 @@ fn the_survey_editor_posts_the_same_fields_with_one_answer_type_checked() {
 
 #[test]
 fn the_instance_forms_post_the_same_fields() {
-    let team = users(
-        &[],
-        &["d".to_owned()],
-        None,
-        "",
-        None,
-        &crate::FormErrors::new(),
-    )
+    let team = users(&TeamView {
+        rows: &[],
+        projects: &[("d".to_owned(), "D".to_owned())],
+        link: None,
+        q: "",
+        notice: None,
+        errors: &crate::FormErrors::new(),
+        tz: "UTC",
+    })
     .into_string();
     csp_clean(&team);
     assert_eq!(
@@ -240,6 +241,8 @@ fn the_instance_forms_post_the_same_fields() {
         created: None,
         notice: None,
         error: None,
+        errors: crate::FormErrors::new(),
+        tz: "UTC".into(),
         confirm: None,
         pending: None,
         admin_token_agent: None,
@@ -254,7 +257,9 @@ fn the_instance_forms_post_the_same_fields() {
         names(&tokens, "action=\"/settings/tokens\""),
         set(&["label", "owner", "scope", "project"])
     );
-    let storage = storage(&storage_view("/srv/openlens/data")).into_string();
+    let mut view = storage_view("/srv/openlens/data");
+    view.open = Some("copy".into());
+    let storage = storage(&view).into_string();
     assert_eq!(
         names(&storage, "action=\"/settings/storage/s3\""),
         set(&[
@@ -315,14 +320,22 @@ fn storage_view(data_dir: &str) -> StorageView {
         s3: crate::S3Holdings::default(),
         notice: None,
         error: None,
-        failed: None,
+        open: None,
+        errors: crate::FormErrors::new(),
+        confirm_move: false,
+        tz: "UTC".into(),
     }
 }
 
 #[test]
 fn the_storage_page_never_prints_the_full_data_path() {
     let dir = "/home/alice/openlens-data";
-    let html = storage(&storage_view(dir)).into_string();
+    let mut view = storage_view(dir);
+    let mut html = String::new();
+    for line in ["", "runs", "when", "keep", "kept", "copy", "on-s3"] {
+        view.open = Some(line.into());
+        html.push_str(&storage(&view).into_string());
+    }
     csp_clean(&html);
     assert!(
         !html.contains(dir) && !html.contains("/home/alice"),
@@ -344,6 +357,7 @@ fn the_capacity_card_prints_the_engines_reasons_or_why_the_floors_apply() {
     let page = |c: &openlens_engine::capacity::Capacity| {
         let mut v = storage_view("/srv/openlens-data");
         v.capacity = Ok(c.clone());
+        v.open = Some("kept".into());
         let html = storage(&v).into_string();
         csp_clean(&html);
         // Every value's reason, as the engine gives it.
@@ -363,7 +377,7 @@ fn the_capacity_card_prints_the_engines_reasons_or_why_the_floors_apply() {
     let floors = derive(&Inputs::default());
     assert!(!floors.derived);
     let html = page(&floors);
-    assert!(html.contains("The floors apply"), "{html}");
+    assert!(html.contains("The lowest values apply"), "{html}");
     assert!(html.contains(&esc(&floors.reason)), "{html}");
     assert!(
         html.contains("not known yet") && !html.contains(">0 kB<"),
@@ -397,8 +411,8 @@ fn the_capacity_card_prints_the_engines_reasons_or_why_the_floors_apply() {
     });
     assert!(derived.derived, "{}", derived.reason);
     let html = page(&derived);
-    assert!(!html.contains("The floors apply"), "{html}");
-    assert!(html.contains("set by environment"), "{html}");
+    assert!(!html.contains("The lowest values apply"), "{html}");
+    assert!(html.contains("Set by the environment"), "{html}");
     // A failed command says so instead of an empty card.
     let mut v = storage_view("/srv/openlens-data");
     v.capacity = Err("no disk here".into());

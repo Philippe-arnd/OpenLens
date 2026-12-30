@@ -79,7 +79,7 @@ pub(crate) fn specs() -> Vec<ToolSpec> {
         ToolSpec {
             name: "set_instance_status_page",
             effect: Effect::Destructive,
-            description: "Change the instance status page (admin token; only the fields given change): enabled, title (one line, 60 characters at most; empty: Status), projects ([{project, name, link}] in the page's order, at most 20, each with its own status page on; an empty name is the project's name; `link: true` makes the section's icon and name a link to the project's app address, public on the page and in its JSON, off by default; the list replaces the current one). Off by default.",
+            description: "Change the instance status page (admin token; only the fields given change): enabled, title (one line, 60 characters at most; empty: Status), projects ([{project, name, link}] in the page's order, at most 20, each with its own status page on; an empty name is the project's name; `link: true` makes the section's icon and name a link to the project's app address, public on the page and in its JSON, off by default; the list replaces the current one), or `show`, one project to turn on or off, name, link or move without touching the others. Off by default.",
             input_schema: json!({"type":"object","properties":{
                 "enabled": {"description": "Publish the page at /status", "type": "boolean"},
                 "title": {"description": "The page's title", "type": "string", "maxLength": 60},
@@ -87,7 +87,14 @@ pub(crate) fn specs() -> Vec<ToolSpec> {
                     "project": {"type": "string"},
                     "name": {"type": "string", "maxLength": 60},
                     "link": {"type": "boolean", "description": "Link the section's icon and name to the project's app address (public; off by default)"}
-                }, "required": ["project"]}}
+                }, "required": ["project"]}},
+                "show": {"description": "One project to change alone, instead of `projects`", "type": "object", "properties": {
+                    "project": {"type": "string"},
+                    "on": {"type": "boolean", "description": "Shown on the page; its own status page must be on"},
+                    "name": {"type": "string", "maxLength": 60},
+                    "link": {"type": "boolean"},
+                    "place": {"type": "integer", "minimum": 1}
+                }, "required": ["project"]}
             }}),
         },
     ]
@@ -115,7 +122,7 @@ pub(crate) fn call(c: &dyn Api, name: &str, args: &Value) -> Option<Result<Value
             }
         }
         "set_instance_status_page" => {
-            let body: Map<String, Value> = ["enabled", "title", "projects"]
+            let body: Map<String, Value> = ["enabled", "title", "projects", "show"]
                 .iter()
                 .filter_map(|k| args.get(*k).map(|v| ((*k).to_owned(), v.clone())))
                 .collect();

@@ -5,7 +5,7 @@
 
 use super::*;
 pub(crate) use crate::filter_bar::{Ctx, context_bar, context_bar_kept, kept_filters};
-pub(crate) use crate::page_parts::{Edit, more_menu, page_header, summary_card};
+pub(crate) use crate::page_parts::{Edit, page_header, summary_card};
 
 pub(crate) fn tile(accent: &str, glyph: &str, label: &str, value: &str, hint: &str) -> Markup {
     html! {

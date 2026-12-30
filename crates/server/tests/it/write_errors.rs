@@ -31,12 +31,15 @@ async fn the_storage_page_says_when_nothing_was_saved() {
     let uri = "/settings/storage/s3";
     let (status, _) = post_form_body(&h, uri, &owner, save).await;
     assert_eq!(status, StatusCode::OK);
+    // Old days move only once a copy was made.
+    let made = chrono::Utc::now().to_rfc3339();
+    h.state.meta.set_setting("s3:last_ok", &made).unwrap();
     refuse_writes(&h);
 
     for (uri, body) in [
         (uri, "action=save&bucket=second&access_key=AKID"),
         (uri, "action=remove"),
-        ("/settings/storage/cold", "on=on"),
+        ("/settings/storage/cold", "confirm=move"),
         (
             "/settings/storage/backups",
             "schedule=daily&hour=3&weekday=1&keep=2",

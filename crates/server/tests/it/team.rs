@@ -530,7 +530,7 @@ async fn project_settings_do_what_the_cli_does() {
     )
     .unwrap();
     let key = h.state.meta.project("default").unwrap().unwrap().api_key;
-    assert!(html.contains(&key) && html.contains("Wiring check"));
+    assert!(html.contains(&key) && html.contains("What arrives"));
     assert!(!html.contains(" style="));
 
     assert_eq!(
@@ -709,7 +709,7 @@ async fn team_crud_and_the_viewer_time_zone() {
             .to_vec(),
     )
     .unwrap();
-    assert!(html.contains("ana@example.com") && html.contains("active"));
+    assert!(html.contains("ana@example.com") && html.contains("Last sign-in"));
 
     // Her own time zone drives what she reads.
     assert_eq!(

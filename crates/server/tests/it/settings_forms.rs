@@ -71,7 +71,11 @@ async fn a_dialog_that_changes_the_project_opens_for_an_admin_only() {
     let who = serde_json::json!({"email": email, "role": "maintainer", "projects": ["default"]});
     let maintainer = invite(&h, who).await;
     let owner = login_cookie(&h).await;
-    for page in ["install?confirm=rotate", "data?confirm=delete"] {
+    for page in [
+        "install?confirm=rotate",
+        "data?confirm=delete",
+        "data?confirm=erase-data",
+    ] {
         let uri = format!("/p/default/settings/{page}");
         let of = |cookie: String| {
             let (h, uri) = (&h, &uri);

@@ -29,8 +29,8 @@ const VIEWS = [
   ["pages-light", "/p/default/pages", "light", "main table", DESK],
   ["events-light", "/p/default/events", "light", "main table", DESK],
   ["features-light", "/p/default/map", "light", "main table", DESK],
-  ["settings-light", "/p/default/settings", "light", "main .form-card", DESK],
-  ["ai-light", "/settings/ai", "light", "main .form-card", DESK],
+  ["settings-light", "/p/default/settings", "light", "main .card", DESK],
+  ["ai-light", "/settings/ai", "light", "main .card", DESK],
   ["login-light", "/login", "light", "main section.auth-card", DESK, { signedOut: true }],
 ];
 

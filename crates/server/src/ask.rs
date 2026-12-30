@@ -194,7 +194,7 @@ pub(crate) async fn answer(
     deep: bool,
 ) -> Result<Turn, String> {
     let until = Instant::now() + MODEL_TIME;
-    let cfg = llm::config(state).ok_or("Ask is off: set it up in Settings → AI.")?;
+    let cfg = llm::config(state).ok_or("Ask is off: set it up in Administration → AI.")?;
     if usage(state, &p.id)? >= budget() {
         return Err(
             "Today's token budget for this project is used up; it resets at midnight UTC.".into(),
