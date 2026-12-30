@@ -32,6 +32,7 @@ pub const CSS: &str = concat!(
     include_str!("../assets/css/quality.css"),
     include_str!("../assets/css/product.css"),
     include_str!("../assets/css/fidelity.css"),
+    include_str!("../assets/css/v4_tone.css"),
     include_str!("../assets/css/v4_measure.css"),
     include_str!("../assets/css/v4_feature_line.css"),
     include_str!("../assets/css/v4_shapes.css"),
