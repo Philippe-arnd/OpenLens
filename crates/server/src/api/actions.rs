@@ -15,7 +15,7 @@ use axum::{Json, Router};
 use openlens_engine::commands::views::FilteredInput;
 use openlens_engine::commands::{
     Caller, Command, Error, agent_visitors, alerts, explore, features, frictions, goals, journeys,
-    mood, replays, tickets, usage,
+    replays, tickets, usage,
 };
 use openlens_meta::Project;
 use serde::Deserialize;
@@ -67,10 +67,6 @@ pub(super) fn routes() -> Router<AppState> {
         .route("/api/projects/{project}/rhythm", get(rhythm))
         .route("/api/projects/{project}/use-shape", get(use_shape))
         .route("/api/projects/{project}/journeys", get(journeys_export))
-        .route(
-            "/api/projects/{project}/mood",
-            get(mood_state).put(mood_set),
-        )
 }
 
 /// The bearer check, then the project.
@@ -87,7 +83,7 @@ pub(super) async fn open(
 
 /// A command's error as an API answer, as `POST /api/projects/{id}/goals`
 /// answers them.
-fn failed(e: Error) -> Response {
+pub(super) fn failed(e: Error) -> Response {
     match e {
         Error::NotFound => err(StatusCode::NOT_FOUND, "unknown project"),
         Error::Invalid(m) => err(StatusCode::UNPROCESSABLE_ENTITY, &m),
@@ -227,7 +223,7 @@ async fn alert_settings(
     };
     let input = alerts::ProjectInput { project: p.id };
     match alerts::GetSettings::run(&state, &Caller::default(), input).await {
-        Ok(s) => Json(shown(&s)).into_response(),
+        Ok(a) => Json(json!(a)).into_response(),
         Err(e) => failed(e),
     }
 }
@@ -252,6 +248,10 @@ fn merged(stored: &alerts::Settings, change: &Value) -> Result<alerts::Settings,
             return Err(format!(
                 "`{k}` is an alert channel now: POST /api/projects/{{id}}/alert-channels (#800)"
             ));
+        }
+        if k == "email_delivery" {
+            // What was read with the settings (#1407), sent back with them.
+            continue;
         }
         if let Some(why) = alerts::replaced(k) {
             return Err(why);
@@ -289,7 +289,7 @@ async fn alerts_change(
     )
     .await
     {
-        Ok(s) => s,
+        Ok(a) => a.settings,
         Err(e) => return failed(e),
     };
     let settings = match merged(&stored, &change) {
@@ -859,54 +859,6 @@ async fn journeys_export(
     answer(journeys::Export::run(&state, &Caller::default(), input).await)
 }
 
-/// `GET /api/projects/{id}/mood`: `mood.get` (#1083, D-177), whether
-/// the mood check is on and how it asks.
-async fn mood_state(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Path(id): Path<String>,
-) -> Response {
-    let p = match open(&state, &headers, &id).await {
-        Ok(p) => p,
-        Err(r) => return *r,
-    };
-    let input = mood::GetInput { project: p.id };
-    answer(mood::Get::run(&state, &Caller::default(), input).await)
-}
-
-/// The body of `PUT /api/projects/{id}/mood`.
-#[derive(Deserialize)]
-struct MoodBody {
-    on: bool,
-}
-
-/// `PUT /api/projects/{id}/mood` (admin scope): `mood.set` (#1083,
-/// D-177). It changes what the app's users see: an agent files it with
-/// `request_approval` instead, and a person approves it.
-async fn mood_set(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Path(id): Path<String>,
-    Json(b): Json<MoodBody>,
-) -> Response {
-    let p = match open(&state, &headers, &id).await {
-        Ok(p) => p,
-        Err(r) => return *r,
-    };
-    let input = mood::SetInput {
-        project: p.id.clone(),
-        on: b.on,
-    };
-    match mood::Set::run(&state, &Caller::default(), input).await {
-        Ok(on) => {
-            let d = if on { "on" } else { "off" };
-            crate::privacy::audit(&state, &headers, Some(&p.id), "mood.set", d);
-            Json(json!({ "on": on })).into_response()
-        }
-        Err(e) => failed(e),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -916,6 +868,7 @@ mod tests {
         let stored = alerts::Settings::default();
         let mut back = shown(&stored);
         back["cert"] = json!(!stored.cert);
+        back["email_delivery"] = json!({ "state": "failed" });
         let s = merged(&stored, &back).unwrap();
         assert_ne!(s.cert, stored.cert);
         assert_eq!(s.down_wait, stored.down_wait);

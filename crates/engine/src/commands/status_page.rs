@@ -31,9 +31,13 @@ use serde::{Deserialize, Serialize};
 
 use super::instance_status_page::app_address;
 use super::{Access, Caller, Command, Error, Host, announcements, uptime};
-use crate::environments::{MAX_MONITORS, Rules, split_incident_rule};
+use crate::environments::{MAX_MONITORS, Rules};
 use crate::maintenance::{PRODUCTION, Window, covers, running_at, state_at};
 use crate::slo::views::{self, Month, ResponseTimes, Slot};
+
+mod now;
+use now::incident_component;
+pub use now::{EnvironmentState, environment_states};
 
 /// Shortest slug.
 pub const SLUG_MIN: usize = 3;
@@ -599,22 +603,6 @@ impl Public {
     }
 }
 
-/// The component an incident rule is about, and whether the rule takes it
-/// down (`down`, the probe) or only degrades it (`failing`, no longer
-/// raised: #1143). Missing traffic says nothing about a component (#1151,
-/// D-196). The store reads the same rules: `Meta::outage_refs`.
-fn incident_component(rule: &str) -> Option<(&str, &'static str)> {
-    match split_incident_rule(rule) {
-        Some((env, "down")) => Some((env, "down")),
-        Some(_) => None,
-        None => match rule {
-            "down" => Some((PRODUCTION, "down")),
-            "failing" => Some((PRODUCTION, "degraded")),
-            _ => None,
-        },
-    }
-}
-
 fn share(ok: i64, total: i64) -> Option<f64> {
     (total > 0).then_some(ok as f64 / total as f64)
 }
@@ -650,7 +638,7 @@ fn component(
     meta: &Meta,
     project: &str,
     c: &Component,
-    open: &[(&str, &'static str, i64)],
+    open: &[now::Open<'_>],
     windows: &[Window],
     detail: bool,
     now: DateTime<Utc>,
@@ -707,21 +695,7 @@ fn component(
     } else {
         Vec::new()
     };
-    // State: maintenance, then what the open incidents say, then whether
-    // it was checked lately.
-    let (state, since) = if let Some(w) = running_at(windows, env, t) {
-        ("maintenance", Some(w.starts_at))
-    } else if let Some(&(_, s, at)) = open
-        .iter()
-        .filter(|(e, _, _)| *e == env)
-        .max_by_key(|(_, s, _)| rank(s))
-    {
-        (s, Some(at))
-    } else if raw.iter().any(|c| c.0 >= t - STALE_SECS) {
-        ("operational", None)
-    } else {
-        ("unknown", None)
-    };
+    let (state, since) = now::state_of(env, open, windows, &raw, t);
     Ok(PublicComponent {
         name: c.name.clone(),
         state,
@@ -772,11 +746,7 @@ pub fn public(
     };
     let shown: HashSet<&str> = components.iter().map(|c| c.environment.as_str()).collect();
     let refs = meta.outage_refs(project, since_90).map_err(storage)?;
-    let open: Vec<(&str, &'static str, i64)> = refs
-        .iter()
-        .filter(|i| i.ended_at.is_none())
-        .filter_map(|i| incident_component(&i.rule).map(|(env, state)| (env, state, i.started_at)))
-        .collect();
+    let open = now::open(&refs);
     let windows = meta
         .maintenance_windows(project, since_90, t + UPCOMING_DAYS * 86_400)
         .map_err(storage)?;

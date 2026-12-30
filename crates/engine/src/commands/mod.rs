@@ -33,6 +33,7 @@ pub mod delivery;
 pub mod dependencies;
 pub mod deploys;
 pub mod documents;
+pub mod errors;
 pub mod evidence;
 pub mod explore;
 pub mod features;
@@ -54,6 +55,7 @@ pub mod maintenance;
 pub mod mood;
 pub mod orders;
 pub mod pages;
+pub mod people;
 pub mod portfolio;
 pub mod release_notes;
 pub mod releases;
@@ -283,6 +285,8 @@ pub const REGISTRY: &[Spec] = &[
     spec::<storage::BringBack>(),
     // The portfolio across projects (#717).
     spec::<portfolio::Get>(),
+    // The errors of a period.
+    spec::<errors::List>(),
     // What users say (#718).
     spec::<feedback::List>(),
     spec::<feedback::Record>(),
@@ -300,6 +304,7 @@ pub const REGISTRY: &[Spec] = &[
     // What the agent did on a project, and its status lines (#805).
     spec::<setup::GetActivity>(),
     spec::<setup::Note>(),
+    spec::<setup::GetArrivals>(),
     // API tokens belong to a team member (#807, D-127).
     spec::<tokens::List>(),
     spec::<tokens::Create>(),
@@ -332,6 +337,8 @@ pub const REGISTRY: &[Spec] = &[
     spec::<features::Subtraction>(),
     // The change brief (#1088).
     spec::<features::Brief>(),
+    // One value of the map (D-420).
+    spec::<features::SetChurnWindow>(),
     // What the data allow to say (#1095).
     spec::<evidence::Compare>(),
     spec::<evidence::Chart>(),
@@ -340,6 +347,8 @@ pub const REGISTRY: &[Spec] = &[
     spec::<usage::Rhythm>(),
     // The shape of use (#1105).
     spec::<usage::Shape>(),
+    // The people of a period.
+    spec::<people::List>(),
     // The journeys people really take, as a test spec (#1093).
     spec::<journeys::Export>(),
 ];

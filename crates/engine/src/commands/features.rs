@@ -21,6 +21,8 @@
 //! `features.brief` (#1088, D-188) is the change brief: what a coding
 //! agent reads before it touches a feature or a set of files. Written in
 //! [`crate::brief`].
+//!
+//! `features.set_churn_window` (D-420) changes one value of the map.
 
 use serde::{Deserialize, Serialize};
 
@@ -33,6 +35,9 @@ use crate::frictions::Filter;
 use crate::mapdays::MapDays;
 use crate::maphealth::route_for;
 use crate::session_digest::Kind;
+
+mod churn_window;
+pub use churn_window::{ChurnWindow, ChurnWindowInput, SetChurnWindow};
 
 /// The longest key or environment taken, in bytes.
 const MAX_TEXT: usize = 200;
