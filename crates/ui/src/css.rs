@@ -58,6 +58,7 @@ const FILES: &str = concat!(
     include_str!("../assets/css/v4_filter_bar.css"),
     include_str!("../assets/css/v4_nav.css"),
     include_str!("../assets/css/v4_palette.css"),
+    include_str!("../assets/css/v4_more.css"),
     include_str!("../assets/css/v4_home.css"),
     include_str!("../assets/css/v4_actions.css"),
     include_str!("../assets/css/v4_goals.css"),

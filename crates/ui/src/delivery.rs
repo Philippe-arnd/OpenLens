@@ -67,7 +67,7 @@ fn tiles(m: &Metrics, days: i64) -> Markup {
     }
 }
 
-/// The delivery card: the metrics of each environment that shipped, or
+/// The delivery part: the metrics of each environment that shipped, or
 /// a line saying nothing did.
 pub(crate) fn delivery_card(d: &Delivery) -> Markup {
     let shipped: Vec<&Metrics> = d
@@ -76,16 +76,16 @@ pub(crate) fn delivery_card(d: &Delivery) -> Markup {
         .filter(|m| m.source != Source::None)
         .collect();
     html! {
-        details.card.disclose {
-            summary { h2 { "Delivery, last " (d.days) " days" } (icon("chev")) }
-            div.body {
+        section {
+            h3 { "Delivery, last " (d.days) " days" }
+            div.stack {
             p.muted.small { "From the deploy hook's deploys, else from releases reaching live. Each ⓘ gives the definition." }
             @if let Some(day) = &d.read_from { p.muted.small { "Traffic before " (day) " was not read: there are more releases and days than one read returns. Changes seen in traffic only are missing before that day." } }
             @if shipped.is_empty() {
                 p.small.muted { "Nothing shipped in this period yet." }
             }
             @for m in shipped {
-                h3 { (m.environment) }
+                h4 { (m.environment) }
                 (tiles(m, d.days))
             }
             }

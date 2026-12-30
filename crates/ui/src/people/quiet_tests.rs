@@ -50,7 +50,7 @@ fn admin() -> ChurnExtras {
 /// The card of the quiet people.
 fn card(html: &str) -> &str {
     let at = html.find("id=\"quiet\"").unwrap();
-    let end = html[at..].find("More about who left").unwrap();
+    let end = html[at..].find("page-more").unwrap();
     &html[at..at + end]
 }
 
@@ -75,6 +75,11 @@ fn the_page_sets_no_limit_of_its_own() {
     for word in ["Make the flag", "quiet.csv", "days or more"] {
         assert!(!card.contains(word), "{word}: {card}");
     }
+    // The button leads to the first limit.
+    let to = card.split_once("Make a flag for them").unwrap().0;
+    let href = to.rsplit_once("href=\"#").unwrap().1;
+    let id = href.split_once('"').unwrap().0;
+    assert!(card.contains(&format!("id=\"{id}\"")), "{card}");
 }
 
 #[test]

@@ -63,18 +63,18 @@ pub(super) fn being_counted(
     now: openlens_engine::churn::Counting,
     tz: &str,
 ) -> Markup {
-    card(
-        id,
-        title,
-        html! {},
-        html! { p.muted {
-            "These numbers are being counted"
-            @if let Some(since) = now.since {
-                " since " (local_time(&since.format("%Y-%m-%d %H:%M:%S").to_string(), tz, false))
-            }
-            ". They cover 90 days, so this can take a few minutes. Reload the page to see them."
-        } },
-    )
+    card(id, title, html! {}, counting(now, tz))
+}
+
+/// Why numbers of the long count are not there yet.
+fn counting(now: openlens_engine::churn::Counting, tz: &str) -> Markup {
+    html! { p.muted {
+        "These numbers are being counted"
+        @if let Some(since) = now.since {
+            " since " (local_time(&since.format("%Y-%m-%d %H:%M:%S").to_string(), tz, false))
+        }
+        ". They cover 90 days, so this can take a few minutes. Reload the page to see them."
+    } }
 }
 
 /// The last day that the numbers of the long count cover, in a sentence.
@@ -145,7 +145,6 @@ pub fn churn(
                 (curve(b, c, x.goal.as_ref()))
                 div.fv-pair { (when_they_leave(c)) (super::churn_compare::compare(f, c)) }
                 (super::quiet::quiet(pid, f, c, x))
-                (super::churn_compare::folded(pid, f, c))
                 (secondary(pid, f, c, x))
             }
         },
@@ -344,37 +343,31 @@ fn friction(pid: &str, c: &ChurnReport) -> Markup {
     }
 }
 
-/// The rest, in one fold: the win-back flags, the early features, the
+/// The rest, in one fold: every comparison, the last places, the win-back flags, the early features, the
 /// release and the role of arrival, who came back, the lifetime and the
 /// exit survey. Open when one of them could not be read.
 fn secondary(pid: &str, f: &Filters, c: &ChurnReport, x: &ChurnExtras) -> Markup {
     let unread = x.audiences.is_none() || x.exit.is_none();
-    html! {
-        @if let Some(now) = c.counting {
-            (being_counted("later-h", "Early features, arrival release and who came back", now, &f.tz))
+    let body = html! {
+        @match c.counting {
+            Some(now) => (section("The last thing they did, early features and who came back", counting(now, &f.tz))),
+            None => (super::churn_compare::folded(pid, f, c)),
         }
-        details.card.disclose.churn-more open[unread] {
-            summary {
-                h2 { "More about who left" }
-                span.muted.small { "flags, early features, releases, roles, who came back, exit survey" }
-                (icon("chev"))
-            }
-            div.body {
-                (section("In numbers", in_numbers(pid, f, c)))
-                (win_back(pid, x.audiences.as_deref()))
-                @if c.counting.is_none() && !c.friction.is_empty() {
-                    (section("Struggle on the last active day", friction(pid, c)))
-                }
-                (arrivals(c))
-                @if c.counting.is_none() { (section("Who came back", came_back(c))) }
-                (section("Exit survey", exit_survey(c, x)))
-            }
+        (section("In numbers", in_numbers(pid, f, c)))
+        (win_back(pid, x.audiences.as_deref()))
+        @if c.counting.is_none() && !c.friction.is_empty() {
+            (section("Struggle on the last active day", friction(pid, c)))
         }
-    }
+        (arrivals(c))
+        @if c.counting.is_none() { (section("Who came back", came_back(c))) }
+        (section("Exit survey", exit_survey(c, x)))
+    };
+    let note = "all comparisons, the last thing they did, flags, early features, releases, roles, who came back, exit survey";
+    crate::page_parts::more_fold(note, unread, body)
 }
 
 /// A part of the fold, under its own title.
-fn section(title: &str, body: Markup) -> Markup {
+pub(super) fn section(title: &str, body: Markup) -> Markup {
     html! { section { h3 { (title) } (body) } }
 }
 

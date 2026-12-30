@@ -99,7 +99,10 @@ pub(super) fn quiet(pid: &str, f: &Filters, c: &ChurnReport, x: &ChurnExtras) ->
             @if x.admin && (failed || (chosen && !c.quiet.is_empty())) {
                 (flag_dialog(pid, f, c, &x.flag_errors))
             } @else if x.admin && !c.quiet.is_empty() {
-                p.muted.small { "Choose a limit to make a flag for these people or to download the list." }
+                // Whom to list is the reader's choice: the link opens the
+                // filter on its first field.
+                a.btn href="#quiet-days" { (icon("flag")) "Make a flag for them" }
+                span.muted.small { "Choose a limit first, also to download the list." }
             }
         }
     }
@@ -113,7 +116,7 @@ fn limits_form(pid: &str, f: &Filters, q: Quiet) -> Markup {
             summary { (icon("funnel")) "Filter" }
             form.inline method="get" action={ "/p/" (pid) "/churn#quiet" } {
                 (kept(f))
-                label { "Days without activity " input.narrow type="number" name="idle_days" min="0" max="90" value=(typed(q.idle_days)); }
+                label { "Days without activity " input.narrow #quiet-days type="number" name="idle_days" min="0" max="90" value=(typed(q.idle_days)); }
                 label { "Active days lost against the window before " input.narrow type="number" name="min_drop" min="0" max="90" value=(typed(q.min_drop)); }
                 button.btn type="submit" { "Show" }
             }
