@@ -22,6 +22,7 @@ use chrono::{DateTime, NaiveDate, Utc};
 use openlens_query::{VISIT_VITALS, visit_vitals_sql};
 
 use super::*;
+use crate::goals::ReleasePoint;
 use crate::vitals::VITALS_GUIDE;
 
 /// The visits of a span that sent a measure, and those that did well.
@@ -179,11 +180,11 @@ impl Reads<'_> {
     }
 
     /// The visits of each of the `latest` releases over the days read, the
-    /// newest first, by its first measure (`first`). A visit counts in each
+    /// newest first, by its first measure (`first`, in the reader's zone). A visit counts in each
     /// release it was in.
     fn releases_sql(&self, f: &Filters, latest: usize, rolled: &[NaiveDate]) -> Result<String> {
         Ok(format!(
-            "SELECT CAST(min(first_ts) AS VARCHAR) AS first, count(*) AS visits, \
+            "SELECT release, CAST({first} AS VARCHAR) AS first, count(*) AS visits, \
              sum(CASE WHEN {good} THEN 1 ELSE 0 END) AS good \
              FROM (SELECT release, session_id, min(first_ts) AS first_ts, {worst} \
              FROM ({rows}) AS r WHERE release IS NOT NULL GROUP BY release, session_id) AS v \
@@ -191,6 +192,7 @@ impl Reads<'_> {
             good = good_sql(),
             worst = worst_sql(),
             rows = self.rows_by("release, ", f, Span::days(self.back), rolled)?,
+            first = f.local("min(first_ts)")?,
         ))
     }
 
@@ -259,13 +261,16 @@ pub(crate) async fn of_releases(
     f: &Filters,
     r: &Reads<'_>,
     latest: usize,
-) -> Result<Vec<(String, f64)>> {
+) -> Result<Vec<ReleasePoint>> {
     let (rolled, _) = days(q, project, r).await?;
     let rows = q.sql(project, &r.releases_sql(f, latest, &rolled)?).await?;
     let point = |r: &Map<String, Value>| {
         let day = text(r, "first")?;
-        let day = day.get(..10).unwrap_or(&day).to_owned();
-        Some((day, visits_of(r).share?))
+        Some(ReleasePoint {
+            release: text(r, "release")?,
+            day: day.get(..10).unwrap_or(&day).to_owned(),
+            value: visits_of(r).share?,
+        })
     };
     Ok(rows.rows.iter().rev().filter_map(point).collect())
 }

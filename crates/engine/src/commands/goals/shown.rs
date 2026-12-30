@@ -6,8 +6,7 @@ use openlens_featuremap::FeatureMap;
 use serde::Serialize;
 
 use super::GoalChoice;
-use crate::FullBoard;
-use crate::goals;
+use crate::goals::{self, ReleasePoint};
 
 /// The best value of a KPI so far.
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -23,15 +22,6 @@ pub struct Best {
 
 /// The KPIs of Home, in its order: they come first.
 pub const HOME: [&str; 4] = ["churn", "error_rate", "performance", "active_people"];
-
-/// The KPIs whose series has a point per release.
-const BY_RELEASE: [&str; 5] = [
-    "error_rate",
-    "bounce_rate",
-    "avg_secs",
-    "task_completion",
-    "performance",
-];
 
 /// `kpi` as people say it: a feature by its name of the map, not by its key.
 /// Its label otherwise.
@@ -55,19 +45,18 @@ pub(super) fn name(kpi: &str, map: Option<&FeatureMap>) -> String {
     }
 }
 
-/// The best point of `series`, the latest of two equal ones.
-pub(super) fn best(kpi: &str, up: bool, series: &[(String, f64)], b: &FullBoard) -> Option<Best> {
+/// The best point of `series`, the latest of two equal ones. `points` are the
+/// releases it comes from, none for the weeks of another KPI: two releases of
+/// one day are told apart by their value.
+pub(super) fn best(up: bool, series: &[(String, f64)], points: &[ReleasePoint]) -> Option<Best> {
     let (day, value) = series
         .iter()
         .reduce(|a, x| if goals::reached(x.1, a.1, up) { x } else { a })?;
-    let on = |r: &&crate::ReleaseRow| r.first_seen.get(..10) == Some(day.as_str());
-    let release = b
-        .detail
-        .releases
+    let release = points
         .iter()
-        .filter(|_| BY_RELEASE.contains(&kpi))
-        .find(on)
-        .map(|r| r.release.clone());
+        .rev()
+        .find(|p| p.day == *day && p.value.total_cmp(value).is_eq())
+        .map(|p| p.release.clone());
     Some(Best {
         value: *value,
         day: day.clone(),
@@ -125,26 +114,57 @@ mod tests {
         assert_eq!(name("success:checkout", None), "Success rate of checkout");
     }
 
+    /// A release seen first on `day`, with this share of sessions with errors.
+    fn row(release: &str, day: &str, error_rate: f64) -> crate::ReleaseRow {
+        crate::ReleaseRow {
+            release: release.into(),
+            first_seen: format!("{day} 10:00:00"),
+            sessions: 100,
+            error_rate,
+            ..crate::ReleaseRow::default()
+        }
+    }
+
     #[test]
     fn the_best_value_names_its_release_when_it_has_one() {
-        let mut b = FullBoard::default();
-        b.detail.releases = vec![crate::ReleaseRow {
-            release: "v2".into(),
-            first_seen: "2026-12-07 10:00:00".into(),
-            ..crate::ReleaseRow::default()
-        }];
-        let series = [
-            ("2026-11-30".to_owned(), 0.3),
-            ("2026-12-07".to_owned(), 0.1),
+        let mut b = crate::FullBoard::default();
+        // The newest first. Two came on the same day.
+        b.detail.releases = vec![
+            row("v1.2.1", "2026-12-07", 0.05),
+            row("v1.2", "2026-12-07", 0.01),
+            row("v1.1", "2026-11-30", 0.3),
         ];
-        let low = best("error_rate", false, &series, &b).unwrap();
-        assert_eq!((low.value, low.release.as_deref()), (0.1, Some("v2")));
-        let high = best("error_rate", true, &series, &b).unwrap();
-        assert_eq!((high.value, high.release), (0.3, None));
+        let w = goals::Weekly::default();
+        let (_, series) = goals::kpi_values_with(&b, &w, "error_rate");
+        let points = goals::release_points(&b, &w, "error_rate");
+        let low = best(false, &series, &points).unwrap();
+        assert_eq!((low.value, low.release.as_deref()), (0.01, Some("v1.2")));
+        let high = best(true, &series, &points).unwrap();
+        assert_eq!((high.value, high.release.as_deref()), (0.3, Some("v1.1")));
         // A week that starts on the day of a release is not that release.
-        let week = best("churn", false, &series, &b).unwrap();
+        let points = goals::release_points(&b, &w, "churn");
+        let week = best(false, &[("2026-12-07".to_owned(), 0.05)], &points).unwrap();
         assert_eq!((week.day.as_str(), week.release), ("2026-12-07", None));
-        assert_eq!(best("churn", false, &[], &b), None);
+        assert_eq!(best(false, &[], &[]), None);
+    }
+
+    /// What moved a goal names the release too, not the other of that day.
+    #[test]
+    fn two_releases_of_one_day_each_moved_the_goal_by_their_own() {
+        let mut b = crate::FullBoard::default();
+        b.detail.releases = vec![
+            row("v1.2.1", "2026-12-07", 0.05),
+            row("v1.2", "2026-12-07", 0.01),
+            row("v1.1", "2026-11-30", 0.3),
+        ];
+        let goal: goals::Goal = serde_json::from_value(serde_json::json!({
+            "id": "g1", "kpi": "error_rate", "target": 0.02, "up": false,
+            "deadline": "2027-01-31", "baseline": 0.3, "created": "2026-12-01",
+        }))
+        .unwrap();
+        let moves = goals::movers(&b, &goal);
+        let moves: Vec<_> = moves.iter().map(|m| (m.release.as_str(), m.good)).collect();
+        assert_eq!(moves, [("v1.2", true), ("v1.2.1", false)]);
     }
 
     #[test]
