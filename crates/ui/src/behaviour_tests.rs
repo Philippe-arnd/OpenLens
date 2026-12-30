@@ -361,45 +361,108 @@ fn forms_draw_a_longer_funnel_bar_for_a_field_more_sessions_reach() {
     assert!(w[0] > w[1], "{w:?}");
 }
 
+/// The sessions of these paths, none with a success.
+fn flow_of(paths: &[(&[&str], usize)]) -> openlens_engine::Flow {
+    let sessions: Vec<openlens_engine::flows::Session> = paths
+        .iter()
+        .flat_map(|(path, n)| {
+            let path: Vec<String> = path.iter().map(|k| (*k).to_owned()).collect();
+            std::iter::repeat_n((path, None), *n)
+        })
+        .collect();
+    openlens_engine::flows::fold(&sessions, &openlens_engine::FlowQuery::default())
+}
+
+/// Feature flow for these filters, with no first success read.
+fn flow_page(
+    f: &Filters,
+    flow: &openlens_engine::Flow,
+    asked: &openlens_engine::FlowQuery,
+    first: Option<&openlens_engine::first_success::FirstSuccess>,
+) -> String {
+    let names = [("search".to_owned(), "Search".to_owned())];
+    let view = FlowView {
+        flow,
+        days: ("2026-01-01", "2026-01-28"),
+        first,
+        first_note: None,
+        features: &names,
+        asked,
+    };
+    flows(&demo(), &Board::default(), f, &view).into_string()
+}
+
 #[test]
-fn feature_flow_colours_nodes_by_class_and_keeps_the_table_as_a_disclosure() {
-    use openlens_engine::flows::{EXIT, FlowLink, SUCCESS};
-    let link = |step, from: &str, to: &str, sessions| FlowLink {
-        step,
-        from: from.into(),
-        to: to.into(),
-        sessions,
-    };
-    let flow = openlens_engine::Flow {
-        steps: vec![
-            vec![("search".into(), 10)],
-            vec![(SUCCESS.into(), 6), (EXIT.into(), 4)],
-        ],
-        links: vec![link(0, "search", SUCCESS, 6), link(0, "search", EXIT, 4)],
-        sessions: 10,
-        succeeded: 6,
-        partial: true,
-        ..openlens_engine::Flow::default()
-    };
-    let html = flows(
-        &demo(),
-        &Board::default(),
-        &Filters::default(),
-        &flow,
-        &[],
-        &openlens_engine::FlowQuery::default(),
-        None,
-    )
-    .into_string();
+fn feature_flow_draws_three_steps_and_says_the_first_in_words() {
+    let mut flow = flow_of(&[
+        (&["search", "cart", "pay", "done"], 3),
+        (&["search", "cart"], 2),
+        (&["search"], 4),
+        (&["home"], 1),
+    ]);
+    flow.partial = true;
+    let starts = [
+        (vec!["search", "cart"], 5),
+        (vec!["search", "cart", "pay"], 3),
+    ];
+    flow.paths = starts
+        .iter()
+        .map(|(keys, n)| openlens_engine::flows::Start {
+            features: keys.iter().map(|k| (*k).to_owned()).collect(),
+            sessions: *n,
+            people: *n,
+        })
+        .collect();
+    let asked = openlens_engine::FlowQuery::default();
+    let html = flow_page(&Filters::default(), &flow, &asked, None);
     clean(&html);
+    let said = part(&html, "<p class=\"flow-said\">", "</p>");
+    assert!(
+        said.contains("<strong>Search</strong> starts 9 of the 10 sessions. 5 go on to cart."),
+        "{said}"
+    );
+    let drawing = part(&html, "<svg class=\"flow\"", "</svg>");
+    for has in [
+        ">First<",
+        ">Then<",
+        ">And then<",
+        "Search: 9 sessions, 5 go on, 4 stop here",
+    ] {
+        assert!(drawing.contains(has), "{has}: {drawing}");
+    }
+    // Neither the fourth step nor a box for the ends of the sessions.
+    assert!(
+        !drawing.contains(">done<") && !drawing.contains("exit"),
+        "{drawing}"
+    );
+    assert_eq!(drawing.matches("move most").count(), 1, "{drawing}");
+    // The list says the same; the stylesheet takes one of the two away.
+    let list = part(&html, "<div class=\"flow-list\">", "</ol>");
+    assert!(list.contains("cart") && list.contains(">5<"), "{list}");
+    assert!(crate::CSS.contains(".flow-list { display: none; }"));
+    assert!(crate::CSS.contains(".flow-draw, .flow-key { display: none; }"));
     assert!(html.contains("Measured on part of the sessions"));
-    assert!(html.contains("class=\"node s0\"") && html.contains("class=\"node ok\""));
+    // Every step and the ends are in the table, closed.
     let table = part(
         &html,
-        "<details class=\"card disclose flow-table\"",
+        "<details class=\"card disclose flow-table\">",
         "</details>",
     );
-    assert!(table.contains("As a table"));
+    assert!(
+        table.contains("As a table") && table.contains("done"),
+        "{table}"
+    );
+    assert!(table.contains("stops here"), "{table}");
+}
+
+#[test]
+fn a_flow_without_a_session_says_where_features_come_from() {
+    let asked = openlens_engine::FlowQuery::default();
+    let flow = openlens_engine::Flow::default();
+    let html = flow_page(&Filters::default(), &flow, &asked, None);
+    clean(&html);
+    assert!(html.contains("No session used a feature in this period."));
+    assert!(!html.contains("flow-table") && !html.contains("<svg class=\"flow\""));
 }
 
 /// Changing a filter keeps the view on screen: the forms and the words that
@@ -407,19 +470,11 @@ fn feature_flow_colours_nodes_by_class_and_keeps_the_table_as_a_disclosure() {
 #[test]
 fn feature_flow_keeps_its_view_when_a_filter_changes() {
     let page = |asked: openlens_engine::FlowQuery| {
-        flows(
-            &demo(),
-            &Board::default(),
-            &Filters {
-                internal: true,
-                ..Filters::default()
-            },
-            &openlens_engine::Flow::default(),
-            &[],
-            &asked,
-            None,
-        )
-        .into_string()
+        let f = Filters {
+            internal: true,
+            ..Filters::default()
+        };
+        flow_page(&f, &openlens_engine::Flow::default(), &asked, None)
     };
     let after = page(openlens_engine::FlowQuery {
         from: Some("export".into()),
@@ -448,58 +503,55 @@ fn feature_flow_keeps_its_view_when_a_filter_changes() {
 }
 
 #[test]
-fn feature_flow_shows_the_paths_to_success_that_left_the_board() {
-    // #620: the board's "Paths to value" is on Feature flow's "Paths to
-    // success" tab, with the features' names.
-    let flow = openlens_engine::Flow::default();
-    let j = openlens_engine::Journey {
-        success: "export_done".into(),
-        feature: "export".into(),
-        path: vec!["home".into(), "search".into()],
-        users: 5,
-        share: 0.5,
+fn feature_flow_shows_the_way_to_a_first_success_in_every_view() {
+    use openlens_engine::first_success::{Before, FirstSuccess, Way};
+    let first = FirstSuccess {
+        days: 90,
+        reached: 9,
+        features: vec![Before {
+            feature: "search".into(),
+            people: 7,
+            share: 0.78,
+        }],
+        paths: vec![Way {
+            features: vec!["home".into(), "search".into()],
+            people: 5,
+            share: 0.56,
+        }],
+        left_out: false,
     };
-    let taken = [j];
-    let names = [("search".to_owned(), "Search".to_owned())];
-    let render = |to_success, paths| {
+    let flow = openlens_engine::Flow::default();
+    let card = |to_success, first: Option<&FirstSuccess>| {
         let asked = openlens_engine::FlowQuery {
             to_success,
             ..Default::default()
         };
-        flows(
-            &demo(),
-            &Board::default(),
-            &Filters::default(),
-            &flow,
-            &names,
-            &asked,
-            paths,
-        )
-        .into_string()
-    };
-    let html = render(true, Some(&taken[..]));
-    clean(&html);
-    let card = part(&html, r#"id="pts-h""#, "</section>");
-    assert!(card.contains("Paths to success"), "{card}");
-    let path = part(card, "<ul class=\"journeys\">", "</ul>");
-    assert!(
-        path.find(">home<") < path.find(">Search<")
-            && path.find(">Search<") < path.find("export_done"),
-        "{path}"
-    );
-    assert!(path.contains("5 users"), "{path}");
-    // Not on the tab that starts from the start.
-    assert!(!render(false, None).contains(r#"id="pts-h""#));
-    // Without a path, the card says why; paths that could not be read are
-    // not "none" (#1198).
-    let card = |paths| {
-        let html = render(true, paths);
+        let html = flow_page(&Filters::default(), &flow, &asked, first);
+        clean(&html);
         part(&html, r#"id="pts-h""#, "</section>").to_owned()
     };
-    let none = card(Some(&taken[..0]));
+    for to_success in [false, true] {
+        let card = card(to_success, Some(&first));
+        assert!(card.contains("The way to a first success"), "{card}");
+        assert!(card.contains(">90 days<"), "{card}");
+        assert!(
+            card.contains("<strong>7 of 9</strong> go through Search."),
+            "{card}"
+        );
+        let path = part(&card, "<ol class=\"paths-list\">", "</ol>");
+        assert!(path.find(">home<") < path.find(">Search<"), "{path}");
+        assert!(path.contains(">5<"), "{path}");
+    }
+    // Without a path, the card says why; a way that could not be read is
+    // not "none" (#1198).
+    let empty = FirstSuccess {
+        days: 90,
+        ..FirstSuccess::default()
+    };
+    let none = card(true, Some(&empty));
     assert!(none.contains("No path yet"), "{none}");
-    let unread = card(None);
-    assert!(unread.contains("not available right now"), "{unread}");
+    let unread = card(true, None);
+    assert!(unread.contains("could not be read"), "{unread}");
     assert!(!unread.contains("No path yet"), "{unread}");
 }
 

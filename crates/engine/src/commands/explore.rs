@@ -813,9 +813,6 @@ pub struct FlowsInput {
     /// `success`: only sessions that reached a success event.
     #[serde(default)]
     pub to: Option<String>,
-    /// Leave `first_success` out, for a page that does not show it.
-    #[serde(default)]
-    pub flow_only: bool,
 }
 
 /// How sessions move between features, and how people get to a first success.
@@ -867,7 +864,7 @@ impl Command for Flows {
         let daily = q.daily(&p.id).await.map_err(|e| unavailable(e.into()))?;
         let on_days = f.on_days_of(daily);
         let first = async {
-            let (map, version) = map.as_ref().filter(|_| !input.flow_only)?;
+            let (map, version) = map.as_ref()?;
             Some(first_success(q, &p.id, (map, *version), f).await)
         };
         let (flow, first) = futures::join!(
@@ -889,7 +886,7 @@ impl Command for Flows {
             flow: flow.map_err(unavailable)?,
             period,
             first_success,
-            first_success_note: why.filter(|_| !input.flow_only).map(str::to_owned),
+            first_success_note: why.map(str::to_owned),
         })
     }
 }

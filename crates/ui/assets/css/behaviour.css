@@ -13,24 +13,5 @@
 
   /* Forms: the summary line under each form's title. */
   .table-card .table-head .form-sum { flex-basis: 100%; margin: 0; font-size: 13.5px; color: var(--ink-2); }
-
-  /* Heatmap: ranked bars (most clicked elements) and scroll depth. */
-
-  /* Feature flow: accent tints, --good, --bad. */
-  svg.sankey .node.s0 { fill: color-mix(in oklab, var(--accent) 45%, var(--surface)); }
-  svg.sankey .node.s1 { fill: color-mix(in oklab, var(--accent) 60%, var(--surface)); }
-  svg.sankey .node.s2 { fill: color-mix(in oklab, var(--accent) 74%, var(--surface)); }
-  svg.sankey .node.s3 { fill: color-mix(in oklab, var(--accent) 87%, var(--surface)); }
-  svg.sankey .node.s4 { fill: var(--accent); }
-  svg.sankey .node.ok { fill: var(--good); }
-  svg.sankey .node.exit { fill: var(--bad); }
-  svg.sankey .ribbon { fill: color-mix(in oklab, var(--accent) 20%, transparent); }
-  svg.sankey .ribbon:hover { fill: color-mix(in oklab, var(--accent) 42%, transparent); }
-  .flow-key { display: flex; flex-wrap: wrap; gap: 6px 16px; margin: 10px 0 0; }
-  .flow-key .key::before { content: ""; display: inline-block; width: 10px; height: 10px; margin-right: 6px; border-radius: 2px;
-    vertical-align: -1px; background: color-mix(in oklab, var(--accent) 60%, var(--surface)); }
-  .flow-key .key.ok::before { background: var(--good); }
-  .flow-key .key.exit::before { background: var(--bad); }
-  .flow-table .scroll { overflow-x: auto; }
 }
 

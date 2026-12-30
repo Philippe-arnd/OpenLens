@@ -294,10 +294,6 @@
   details.table-view summary { cursor: pointer; font-size: 13px; color: var(--ink-2); margin: 6px 0; }
 
   /* Feature flow (#224) */
-  .sankey-scroll { overflow-x: auto; }
-  svg.sankey { width: 100%; min-width: 640px; height: auto; display: block; }
-  svg.sankey .ribbon.drop { fill: color-mix(in oklab, var(--bad) 18%, transparent); }
-  svg.sankey .slabel { font-size: 12.5px; fill: var(--ink); paint-order: stroke; stroke: var(--surface); stroke-width: 3px; }
 
   /* Goals part 2 (#272) */
   input.narrow { width: 9em; }
