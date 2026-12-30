@@ -44,9 +44,13 @@ fn a_comparison_gives_numbers_their_samples_and_interval_and_no_verdict() {
         assert!(c.p_value.is_some());
         assert_eq!(lo > 0.0, bad == 80, "only the spike excludes zero: {c:?}");
         let json = serde_json::to_string(&r).unwrap();
-        for word in ["healthy", "regressed", "inconclusive", "worse"] {
+        for word in ["healthy", "regressed", "inconclusive"] {
             assert!(!json.contains(word), "{word}: {json}");
         }
+        // Only the measure whose change is clear says worse (D-397).
+        let worse = usize::from(bad == 80);
+        assert_eq!((r.better, r.worse), (0, worse), "{json}");
+        assert_eq!(json.contains(r#""clear":"worse""#), bad == 80, "{json}");
     }
 }
 
@@ -238,4 +242,89 @@ fn a_guardrail_crossed_and_a_goal_are_given_with_their_bar() {
     let of = |kind: &str| r.checks.iter().find(|c| c.kind == kind).unwrap();
     assert!(of("guardrail").note.contains("breached"));
     assert!(of("goal").note.contains("target 120"));
+}
+
+/// #1366: the direction is a definition, and a change is clear when its
+/// interval leaves out zero, whatever its size.
+#[test]
+fn a_change_is_clear_when_its_interval_leaves_out_zero_and_for_nothing_else() {
+    let with = |release: &str, sessions: i64, bad: i64, succeeded: i64| Side {
+        completion: true,
+        features: vec![FeatureUse {
+            feature: "checkout".into(),
+            sessions,
+            succeeded,
+        }],
+        ..side(release, sessions / 2, sessions, bad)
+    };
+    // Fewer errors is better, fewer tasks completed is worse.
+    let r = against(
+        &with("v2", 400, 8, 200),
+        Some(&with("v1", 400, 120, 320)),
+        &[],
+    );
+    assert_eq!(check(&r, "error_rate").higher_is_better, Some(false));
+    assert_eq!(check(&r, "error_rate").clear, Some(BETTER));
+    assert_eq!(check(&r, "task_completion").clear, Some(WORSE));
+    assert_eq!(check(&r, "checkout").clear, Some(WORSE));
+    assert_eq!((r.better, r.worse), (1, 2));
+    // The bounce rate did not move; sessions per user has no interval.
+    assert_eq!((r.unclear, r.without_range), (1, 1));
+
+    // A change of 33 points on three sessions: the interval holds zero.
+    let r = against(&with("v2", 3, 1, 1), Some(&with("v1", 500, 0, 400)), &[]);
+    let c = check(&r, "error_rate");
+    assert!(c.difference.is_some_and(|d| d > 0.3), "{c:?}");
+    assert!(c.interval.is_some_and(|(low, _)| low <= 0.0), "{c:?}");
+    assert_eq!((c.clear, r.worse), (None, 0));
+    // Nothing before: no interval, and nothing is clear.
+    let r = against(&with("v2", 400, 300, 10), None, &[]);
+    assert_eq!((r.better, r.worse, r.unclear), (0, 0, 0));
+    assert_eq!(r.without_range, 5);
+}
+
+/// A goal and a guardrail on a measure already there are the same measure,
+/// and a new error is listed, never counted.
+#[test]
+fn each_measure_is_counted_once_and_a_new_error_is_not() {
+    let goal = |kpi: &str, guard: &str| Goal {
+        id: "g".into(),
+        kpi: kpi.into(),
+        target: 0.01,
+        up: false,
+        deadline: "2027-01-01".into(),
+        owner: String::new(),
+        baseline: 0.1,
+        created: "2026-11-01".into(),
+        guardrails: vec![crate::goals::Guardrail {
+            kpi: guard.into(),
+            limit: 0.30,
+            up: false,
+        }],
+        releases: None,
+    };
+    let prev = side("v1", 150, 500, 10);
+    let mut cur = side("v2", 120, 400, 80);
+    cur.new_errors = vec![NewError {
+        fingerprint: "f".into(),
+        users: 80,
+        count: 90,
+        ..NewError::default()
+    }];
+    let plain = against(&cur, Some(&prev), &[]);
+    assert_eq!(plain.worse, 1);
+    let r = against(
+        &cur,
+        Some(&prev),
+        &[
+            goal("error_rate", "bounce_rate"),
+            goal("avg_secs", "error_rate"),
+        ],
+    );
+    let clear = |kind: &str| r.checks.iter().find(|c| c.kind == kind).unwrap().clear;
+    assert_eq!(clear("goal"), Some(WORSE));
+    assert_eq!(clear("errors"), None);
+    assert_eq!((r.better, r.worse, r.unclear), (0, 1, plain.unclear));
+    // The average session was not a measure yet: it has no interval.
+    assert_eq!(r.without_range, plain.without_range + 1);
 }

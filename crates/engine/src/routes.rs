@@ -838,14 +838,15 @@ pub fn checks(current: &[RouteStat], previous: &[RouteStat]) -> Vec<Check> {
             .iter()
             .find(|p| p.requests > 0 && p.method == c.method && p.route == c.route);
         if let Some(now) = Value::share(c.errors, c.requests) {
-            out.push(Check::of(
+            let errors = Check::of(
                 "route",
                 format!("5xx:{}", c.name()),
                 format!("5xx of {}", label(c)),
                 now,
                 p.and_then(|p| Value::share(p.errors, p.requests)),
                 &crate::shares::words,
-            ));
+            );
+            out.push(errors.toward(false));
         }
         let mut p95 = Check::of(
             "route",
@@ -857,7 +858,7 @@ pub fn checks(current: &[RouteStat], previous: &[RouteStat]) -> Vec<Check> {
         );
         // The request to open (#607).
         p95.exemplar.clone_from(&c.slowest);
-        out.push(p95);
+        out.push(p95.toward(false));
     }
     out
 }
