@@ -59,7 +59,7 @@ pub fn retired_by(flag: &str) -> Option<&str> {
 }
 
 /// What a feature cost over the window.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, serde::Deserialize)]
 pub struct Effort {
     /// Releases that changed its code.
     pub releases: i64,

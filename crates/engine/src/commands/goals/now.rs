@@ -8,7 +8,7 @@
 //! read stays in this file: a block that was not looks like one without
 //! data, so [`Now`] answers the KPIs it was asked for and no other.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use openlens_featuremap::FeatureMap;
 
@@ -18,6 +18,7 @@ use crate::board_blocks::{Block, Blocks};
 use crate::board_detail::releases_table;
 use crate::commands::subscriptions;
 use crate::goals::{self, Behind, Weekly, WeeklyPart};
+use crate::ranges::Range;
 use crate::{Board, Detail, EngineError, Filters, FullBoard, Long, retention_cohorts};
 
 /// The KPIs asked for, and what they are read from.
@@ -86,6 +87,26 @@ fn part_of(kpi: &str) -> Option<WeeklyPart> {
         k if crate::not_great::is_kpi(k) => WeeklyPart::NotGreat,
         _ => return None,
     })
+}
+
+/// The value now of each of `kpis`, with its 95% range when it has one, for
+/// what is shipped (D-386).
+///
+/// # Errors
+/// [`Error::Unavailable`] when a number that one of them needs cannot be
+/// read.
+pub(crate) async fn values<H: Host>(
+    host: &H,
+    project: &str,
+    map: Option<(&FeatureMap, i64)>,
+    kpis: BTreeSet<String>,
+) -> Result<BTreeMap<String, (Option<f64>, Option<Range>)>, Error> {
+    let now = read(host, project, map, kpis, false).await?;
+    if let Some(why) = &now.unread {
+        return Err(Error::Unavailable(why.clone()));
+    }
+    let of = |k: &String| (now.value(k), now.behind(k).spread.range());
+    Ok(now.kpis.iter().map(|k| (k.clone(), of(k))).collect())
 }
 
 /// Read `kpis` for `project`, over production and the days of UTC. With

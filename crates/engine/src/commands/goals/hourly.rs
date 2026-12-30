@@ -318,6 +318,27 @@ pub fn measured(meta: &Meta, project: &str) -> Result<Measured, Error> {
     ))
 }
 
+/// The goals that are missed, and whether each one ended: those that ended
+/// so, and those that the last pass saw missed.
+///
+/// # Errors
+/// The goals or the last pass cannot be read.
+pub(crate) fn missed(meta: &Meta, project: &str) -> Result<Vec<(String, bool)>, Error> {
+    let seen = measured(meta, project)?.0;
+    let late = |g: &Goal| {
+        seen.iter()
+            .any(|(id, _, status)| *id == g.id && status == Status::Missed.label())
+    };
+    Ok(stored(meta, project)?
+        .into_iter()
+        .filter(|g| match &g.ended {
+            Some(e) => e.status() == Status::Missed,
+            None => late(g),
+        })
+        .map(|g| (g.id, g.ended.is_some()))
+        .collect())
+}
+
 /// How sure each value of [`measured`] is, by goal id (D-376), so that a page
 /// can say how a goal stands without its board. Empty before the first pass
 /// that stored it.

@@ -62,6 +62,7 @@ pub mod candidates;
 pub mod capacity;
 /// The share of the pages served that a browser reported (#1099, D-241).
 pub mod capture_coverage;
+pub mod card_curves;
 pub mod churn;
 /// How much a share varies between people (#1095, D-243).
 pub mod clusters;
