@@ -6,13 +6,13 @@
 
 use crate::draw::Tone;
 use crate::rows::{ListLine, line_title, list_line};
+use crate::rule_dialog::{RuleForm, rule_dialog};
 use crate::*;
-use openlens_engine::commands::rules::{ChangeView, Declined, Replayed, RuleView};
+use openlens_engine::commands::rules::{ChangeView, Declined, RuleView};
 use openlens_engine::rules::drafts::{Draft, Drafts};
-use openlens_engine::rules::hours::DAYS;
 use openlens_engine::rules::pass::Outcome;
 use openlens_engine::rules::replay::Replay;
-use openlens_engine::rules::{Against, Condition, MEASURES, Rule, State};
+use openlens_engine::rules::{Condition, State};
 
 /// Which of the facts told without any rule are switched on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -57,6 +57,10 @@ pub struct RulesPage<'a> {
     pub tz: &'a str,
     /// What was just done, for the message at the top.
     pub done: Option<&'a str>,
+    /// Why the rules cannot be read, when only the form can show.
+    pub rules_lost: Option<&'a str>,
+    /// The rule being added or changed, in a dialog over the page.
+    pub form: Option<&'a RuleForm<'a>>,
 }
 
 /// The alerts an upgrade stopped, until someone has decided on each draft
@@ -181,7 +185,9 @@ pub fn rules_page(p: &ProjectInfo<'_>, v: &RulesPage<'_>) -> Markup {
             @if v.changes_lost {
                 p.alert role="status" { "The history of the rules cannot be read now, so nothing can be undone or brought back here." }
             }
-            @if live.is_empty() { (nothing(v)) } @else {
+            @if let Some(why) = v.rules_lost { p.alert role="status" { "The rules cannot be read now: " (why) } }
+            @else if live.is_empty() { (nothing(v)) }
+            @else {
                 section.card.wide.rules aria-labelledby="rules-h" {
                     h2 #rules-h { "Your rules" }
                     p.muted { "The bar is the value now, the mark is the limit. A rule warns when it passes its limit, and again when it comes back." }
@@ -191,8 +197,27 @@ pub fn rules_page(p: &ProjectInfo<'_>, v: &RulesPage<'_>) -> Markup {
             (drafts(&base, v))
             (always(p, v))
             (folded(&base, v))
+            @if let Some(f) = v.form { (rule_dialog(&base, f, &kept(&base, f.key, v))) }
         },
     )
+}
+
+/// What the dialog of a stored rule adds under its form; nothing for a new
+/// rule.
+fn kept(base: &str, key: &str, v: &RulesPage<'_>) -> Markup {
+    let one = format!("{base}/{}", url_enc(key));
+    let watched = |r: &&RuleView| matches!(r.state, State::Active | State::Paused);
+    let stored = v.rules.iter().filter(watched).any(|r| r.key == key);
+    html! {
+        @if stored && v.admin {
+            details.r-kept {
+                summary { "Pause, remove or undo" }
+                (pause_form(&one))
+                div.s-act { (undo(&one, key, v)) }
+                div { "History: " (history(key, v)) }
+            }
+        }
+    }
 }
 
 /// The rules that cannot be read, each with the form that removes it.
@@ -344,7 +369,6 @@ fn now(r: &RuleView) -> Markup {
 
 /// A rule: a line that opens on who set it, why, and its last check.
 fn rule(base: &str, r: &RuleView, v: &RulesPage<'_>) -> Markup {
-    let one = format!("{base}/{}", url_enc(&r.key));
     let (words, tone) = standing(r, v.tz);
     let mut facts = vec![
         ("Why", html! { (r.reason) }),
@@ -383,21 +407,17 @@ fn rule(base: &str, r: &RuleView, v: &RulesPage<'_>) -> Markup {
             span.r-last { @match r.last_fired { Some(t) => { span.muted.small { "Last alert " } (day(t, v.tz)) }, None => span.muted { "Never fired" } } }
         },
         facts,
-        actions: html! { @if v.admin { (actions(base, &one, r, v)) } },
+        actions: html! { @if v.admin { (actions(base, r)) } },
         open: false,
     })
 }
 
 /// What an admin does with a rule.
-fn actions(base: &str, one: &str, r: &RuleView, v: &RulesPage<'_>) -> Markup {
+fn actions(base: &str, r: &RuleView) -> Markup {
+    let one = format!("{base}/{}", url_enc(&r.key));
     html! {
         a.btn.sm href={ (base) "/edit?key=" (url_enc(&r.key)) } { "Edit" span.sr-only { " " (r.key) } }
         @if r.state == State::Paused { (button(&format!("{one}/resume"), "Resume", &r.key, "btn sm", &[])) }
-        (undo(one, &r.key, v))
-        details {
-            summary.small { "Pause or remove" span.sr-only { " " (r.key) } }
-            (pause_form(one))
-        }
     }
 }
 
@@ -510,7 +530,7 @@ fn folded(base: &str, v: &RulesPage<'_>) -> Markup {
 
 /// The replay in words, then when: a few times as a line, more of them
 /// folded.
-fn replay_words(r: &Replay) -> Markup {
+pub(crate) fn replay_words(r: &Replay) -> Markup {
     html! {
         p.small { (r.words()) "." }
         @if let Some(n) = r.note.as_ref().filter(|_| r.read) { p.muted.small { (n) "." } }
@@ -586,143 +606,11 @@ fn draft(base: &str, d: &Draft, v: &RulesPage<'_>) -> Markup {
     }
 }
 
-/// The form of one rule.
-#[derive(Debug, Clone, Default)]
-pub struct RuleForm<'a> {
-    /// Its key, when it has one.
-    pub key: &'a str,
-    /// The key names a rule or a draft already: it is not typed.
-    pub known: bool,
-    /// The rule as filled in.
-    pub rule: Rule,
-    /// Why, as typed.
-    pub reason: &'a str,
-    /// Why it was refused, or could not be tried.
-    pub error: Option<&'a str>,
-    /// What trying it on the history said.
-    pub tried: Option<&'a Replayed>,
-    /// The reader's zone, offered for the hours.
-    pub tz: &'a str,
-}
-
-fn condition_words(c: Condition) -> &'static str {
-    match c {
-        Condition::Above => "is above the value",
-        Condition::Below => "is below the value",
-        Condition::Nothing => "is nothing during the window",
-        Condition::Rises => "rises by more than the value, in percent",
-        Condition::Falls => "falls by more than the value, in percent",
-    }
-}
-
-fn hour(name: &str, hours: std::ops::RangeInclusive<u8>, value: Option<u8>) -> Markup {
-    html! {
-        select name=(name) {
-            option value="" selected[value.is_none()] { "All day" }
-            @for h in hours { option value=(h) selected[value == Some(h)] { (format!("{h:02}:00")) } }
-        }
-    }
-}
-
-/// The page that adds or edits a rule. *Try it* sends the same fields with
-/// GET and shows how often the rule would have fired.
-pub fn rule_form(p: &ProjectInfo<'_>, f: &RuleForm<'_>) -> Markup {
-    let base = base(p);
-    let r = &f.rule;
-    let day = |i: usize| {
-        ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
-            .get(i)
-            .copied()
-            .unwrap_or_default()
-    };
-    let title = if f.known { "Edit a rule" } else { "Add a rule" };
-    layout(
-        "Alert rules",
-        Some(p),
-        html! {
-            div.heading { div {
-                h1 { (title) }
-                p.muted { a href=(base) { "← Alert rules" } @if f.known { " · " code { (f.key) } } " · production only" }
-            } }
-            @if let Some(e) = f.error { p.alert role="alert" { (e) } }
-            @if let Some(t) = f.tried {
-                section.card.wide aria-labelledby="tried-h" {
-                    h2 #tried-h { (icon("clock")) "On the last weeks" }
-                    p { strong { (t.words) } }
-                    (replay_words(&t.replay))
-                }
-            }
-            form.card.form-card.wide method="post" action=(base) {
-                @if f.known { input type="hidden" name="key" value=(f.key); input type="hidden" name="known" value="1"; }
-                div.form-grid {
-                    @if !f.known {
-                        label.field { "Short name"
-                            input type="text" name="key" value=(f.key) required maxlength="80" pattern="[a-z0-9._\\-]+" placeholder="silence";
-                            small { "a-z, 0-9, - _ and . Your agent uses it to name the rule." }
-                        }
-                    }
-                    label.field { "Measure"
-                        select name="measure" { @for m in MEASURES { option value=(m.as_str()) selected[*m == r.measure] { (m.words(None)) } } }
-                    }
-                    label.field { "Of what"
-                        input type="text" name="subject" value=(r.subject.as_deref().unwrap_or_default()) maxlength="300" placeholder="POST /api/orders";
-                        small { "A route, a host, a job, a feature's key, or LCP, INP, CLS, FCP, TTFB. Empty for the whole app, or for any route, host or job." }
-                    }
-                    label.field { "Warn when it"
-                        select name="condition" { @for c in [Condition::Above, Condition::Below, Condition::Nothing, Condition::Rises, Condition::Falls] {
-                            option value=(c.as_str()) selected[c == r.condition] { (condition_words(c)) }
-                        } }
-                    }
-                    label.field { "Value"
-                        input type="number" name="value" min="0" step="any" value=[r.value.map(|v| v.to_string())];
-                        small { "Percent, milliseconds, days, a rating or a count, as the measure. For a job, percent of what is usual for it: 200 is twice as long. Empty for nothing." }
-                    }
-                    label.field { "Over (minutes)"
-                        input type="number" name="window_minutes" min="5" max="10080" required value=(r.window_minutes);
-                        small { "60 is an hour, 1440 a day. For nothing: how long the silence lasts." }
-                    }
-                    label.field { "Compared with"
-                        select name="against" { @for a in [Against::Week, Against::Day, Against::Previous] {
-                            option value=(a.as_str()) selected[a == r.against] { (a.words()) }
-                        } }
-                        small { "For a rise or a fall only." }
-                    }
-                    label.field { "Smallest sample"
-                        input type="number" name="min_sample" min="0" max="1000000" value=(r.min_sample);
-                        small { "No verdict under this many sessions, requests, calls or check-ins. 0: none asked." }
-                    }
-                    label.field { "Wait before telling (minutes)"
-                        input type="number" name="wait_minutes" min="0" max="1440" value=(r.wait_minutes);
-                    }
-                    label.field { "Watch from" (hour("from_hour", 0..=23, r.from_hour)) }
-                    label.field { "Watch until" (hour("to_hour", 1..=24, r.to_hour)) small { "Before the first hour: the next day." } }
-                    label.field { "Time zone of the hours and days"
-                        (crate::components::zone_field("tz", "", r.tz.as_deref().unwrap_or(f.tz), None, &FormErrors::new()))
-                    }
-                    fieldset.field {
-                        legend { "Days" }
-                        small.muted { "None ticked: every day." }
-                        @for (i, d) in DAYS.iter().enumerate() {
-                            label.check { input type="checkbox" name={ "day_" (d) } value="1" checked[r.days.iter().any(|x| x == d)]; " " (day(i)) }
-                        }
-                    }
-                    (reason_field(f.reason))
-                }
-                label.check { input type="checkbox" name="urgent" value="1" checked[r.urgent]; " Urgent: quiet hours never hold it" }
-                div.form-foot {
-                    button.btn.primary type="submit" name="state" value="active" { "Save and watch" }
-                    button.btn type="submit" name="state" value="draft" { "Keep as a draft" }
-                    button.btn.ghost type="submit" name="try" value="1" formmethod="get" formaction={ (base) "/edit" } formnovalidate { "Try it on the last weeks" }
-                }
-            }
-        },
-    )
-}
-
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used)]
     use super::*;
+    use openlens_engine::rules::Rule;
 
     fn info() -> ProjectInfo<'static> {
         ProjectInfo {
@@ -807,12 +695,33 @@ mod tests {
             "token wiring",
             "office &lt;hours&gt;",
             "Never fired",
-            "/p/shop/rules/silence/restore",
-            "name=\"change\" value=\"7\"",
+            "/p/shop/rules/edit?key=silence",
         ] {
             assert!(html.contains(part), "{part}");
         }
         assert!(!html.contains("<hours>"));
+        // Pause, remove and undo are in the dialog of the rule, and in that
+        // of a new one there is nothing to undo.
+        let form = RuleForm {
+            key: "silence",
+            known: true,
+            ..RuleForm::default()
+        };
+        v.form = Some(&form);
+        let html = rules_page(&info(), &v).into_string();
+        for part in [
+            "/p/shop/rules/silence/restore",
+            "name=\"change\" value=\"7\"",
+            "/p/shop/rules/silence/pause",
+            "/p/shop/rules/silence/remove",
+        ] {
+            assert!(html.contains(part), "{part}");
+        }
+        let form = RuleForm::default();
+        v.form = Some(&form);
+        let html = rules_page(&info(), &v).into_string();
+        assert!(!html.contains("/restore") && !html.contains("/pause"));
+        v.form = None;
         v.admin = false;
         let html = rules_page(&info(), &v).into_string();
         assert!(html.contains("No event for 2 h"));
@@ -885,32 +794,5 @@ mod tests {
         assert!(html.contains(&when(kept.at, "UTC")));
         assert!(html.contains("Some suggestions may be missing"));
         assert!(!html.contains("OpenLens is reading"), "{html}");
-    }
-
-    #[test]
-    fn the_form_keeps_what_was_filled_in() {
-        let f = RuleForm {
-            key: "silence",
-            known: true,
-            rule: Rule {
-                condition: Condition::Nothing,
-                window_minutes: 90,
-                from_hour: Some(8),
-                to_hour: Some(24),
-                days: vec!["sat".into()],
-                tz: Some("Europe/Paris".into()),
-                ..Rule::default()
-            },
-            error: Some("hours: wrong"),
-            tz: "UTC",
-            ..RuleForm::default()
-        };
-        let html = rule_form(&info(), &f).into_string();
-        assert!(html.contains("role=\"alert\">hours: wrong"));
-        assert!(html.contains("value=\"90\""));
-        assert!(html.contains("<option value=\"24\" selected>24:00"));
-        assert!(html.contains("name=\"day_sat\" value=\"1\" checked"));
-        assert!(html.contains("<option value=\"Europe/Paris\" selected>"));
-        assert!(html.contains("formmethod=\"get\""));
     }
 }

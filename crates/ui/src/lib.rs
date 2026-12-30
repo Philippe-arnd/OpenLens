@@ -116,6 +116,7 @@ mod release_verdict;
 mod releases;
 mod replays_page;
 mod routes_page;
+mod rule_dialog;
 mod rules_page;
 mod s3_holdings;
 mod searches;
@@ -197,7 +198,8 @@ pub use project_settings::*;
 pub use releases::*;
 pub use replays_page::*;
 pub use routes_page::routes_page;
-pub use rules_page::{AlwaysOn, RuleForm, RulesPage, rule_form, rules_page};
+pub use rule_dialog::{RuleForm, Watch};
+pub use rules_page::{AlwaysOn, RulesPage, rules_page};
 pub use s3_holdings::S3Holdings;
 pub(crate) use shell::{Crumbs, NAV, layout, layout_in, layout_with, population_note};
 pub use shell::{
