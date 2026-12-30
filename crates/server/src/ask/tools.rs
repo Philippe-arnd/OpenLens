@@ -289,7 +289,12 @@ pub(super) async fn run_tool(
         "vitals" => match ask_cmd::Vitals::run(state, &caller, project).await {
             Ok(v) => {
                 let facts = facts::vitals(&v, &base);
-                Found::new(fit::vitals(&v), "Web Vitals", base, facts)
+                Found::new(
+                    fit::vitals(&v),
+                    "Web Vitals",
+                    facts::vitals_page(&base),
+                    facts,
+                )
             }
             Err(e) => Found::words(failed(&e)),
         },

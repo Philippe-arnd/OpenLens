@@ -251,10 +251,10 @@ fn page(p: &cmd::Page, base: &str) -> Found {
     }
     let days = cmd::FRICTION_DAYS;
     match &p.frictions {
-        None => text.push_str("\nthe frictions could not be read"),
+        None => text.push_str("\nwhere people struggled could not be read"),
         Some(all) => {
             text.push_str(&format!(
-                "\n\nfrictions in the recorded sessions of the last {days} days\nwhat\tsessions with it\trecorded sessions on the page"
+                "\n\nstruggles in the recorded sessions of the last {days} days\nwhat\tsessions with it\trecorded sessions on the page"
             ));
             for x in all {
                 let what = cell(&struggle(x.kind, x.element.as_deref()));
@@ -285,7 +285,7 @@ fn page(p: &cmd::Page, base: &str) -> Found {
         fact(
             Some(n),
             text,
-            "Frictions",
+            "Struggle",
             &format!("last {days} days"),
             &link,
         )

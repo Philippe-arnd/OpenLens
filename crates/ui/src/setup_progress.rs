@@ -109,7 +109,7 @@ fn explain(s: &ProjectSetup, key: &str) -> (&'static str, Action) {
             )),
         ),
         "map" => (
-            "The feature map names the app's features, their pages and their success events. Every number on the board is read through it.",
+            "The feature map names the app's features, their pages and their success events. Every number about a feature is read through it.",
             prompt(map_prompt(name, id)),
         ),
         "release" => (

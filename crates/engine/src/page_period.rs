@@ -195,16 +195,6 @@ impl PagePeriod {
         f.clause_span(self.current, self.now)
     }
 
-    /// [`PagePeriod::clause`] over the period before; none without one.
-    ///
-    /// # Errors
-    /// An invalid filter.
-    pub fn clause_before(&self, f: &Filters) -> Result<Option<String>> {
-        self.previous
-            .map(|s| f.clause_span(s, self.now))
-            .transpose()
-    }
-
     /// Today, when the period ends just before it: what a page offers beside
     /// a period of whole days.
     #[must_use]
