@@ -414,7 +414,12 @@ fn run(cli: Cli) -> Result<bool, String> {
             project,
             feature,
             days,
-        } => voice::feedback(&client()?, project, feature.as_deref(), *days),
+            theme,
+            cursor,
+        } => {
+            let texts = [("feature", feature), ("theme", theme), ("cursor", cursor)];
+            voice::feedback(&client()?, project, &texts, *days)
+        }
         Command::Accounts {
             project,
             sort,

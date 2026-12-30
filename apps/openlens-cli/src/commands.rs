@@ -566,6 +566,12 @@ pub(super) enum Command {
         /// Days of the period, 1 to 90.
         #[arg(long)]
         days: Option<i64>,
+        /// One theme of the feature, by its id: only its texts.
+        #[arg(long)]
+        theme: Option<String>,
+        /// `next` of the answer before, for the texts after it.
+        #[arg(long)]
+        cursor: Option<String>,
     },
     /// Account health (#719), when the app sends `account`: per account
     /// its users, active users and their share, weekly return, churned

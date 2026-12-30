@@ -135,6 +135,13 @@ impl Command for Health {
                 None => None,
             }
         };
+        let ask = crate::feedback::Ask {
+            feature: Some(key.as_str()),
+            days: DAYS,
+            texts: caller.detail,
+            latest: 1,
+            ..Default::default()
+        };
         let (usage, errors, roles, speed, visits, found, said, completion, mood, ai) = futures::join!(
             read::usage(q, &p.id, &map, &days, &f, &key, feature.success.as_deref()),
             read::errors(q, &p.id, &map, &days, &f, &key, &paths),
@@ -142,17 +149,7 @@ impl Command for Health {
             read::speed(q, &p.id, &src, &f, &pages),
             read::performance(q, &p.id, &src, &f, &pages),
             super::frictions::compute(host, &p, FRICTION_DAYS, &only, false),
-            crate::feedback::feedback(
-                q,
-                &p.id,
-                Some(&map),
-                &f,
-                Some(key.as_str()),
-                DAYS,
-                caller.detail,
-                1,
-                None
-            ),
+            crate::feedback::feedback(q, &p.id, Some(&map), &f, &ask),
             completion,
             // How people feel on its pages (#1120): said, never weighed.
             crate::mood_score::feature(q, &p.id, &src, &f, &key, DAYS),
