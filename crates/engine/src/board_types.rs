@@ -134,6 +134,14 @@ pub struct FeatureUse {
     pub success_of: i64,
     /// Declared in the feature map.
     pub declared: bool,
+    /// The period before, and what changed since (#1312); none when there is
+    /// none to compare with.
+    #[serde(flatten)]
+    pub before: Option<FeatureBefore>,
+    /// Why this feature alone has no period before: the map did not hold it
+    /// under this key.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub no_before: Option<String>,
 }
 
 impl FeatureUse {
@@ -206,11 +214,26 @@ pub struct Board {
     /// curves; none for a window longer than a month.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub curves: Option<Curves>,
+    /// Who is new, back and gone since the period before (#1311); none
+    /// without a window, or without a period before to compare with.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub movement: Option<Movement>,
+    /// The errors that hit the most sessions of the period, and all its
+    /// sessions with one (#1313); none without a window.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub top_errors: Option<TopErrors>,
     /// Web Vitals at p75, last 7 days.
     pub vitals: Vec<Vital>,
+    /// The visits where every page did well (D-374); none without a measure.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub performance: Option<performance::Performance>,
     /// The features used in the last 30 days, the most used first, then the
     /// declared ones nobody used.
     pub features: Vec<FeatureUse>,
+    /// Those whose use changed the most since the period before (#1312);
+    /// none without one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub feature_moves: Option<FeatureMoves>,
     /// Users per role, last 30 days.
     pub roles: Vec<RoleUsers>,
     /// The churn rate and median lifetime of the Churn page (#616); none
@@ -317,6 +340,12 @@ pub struct Board {
     /// Outcomes (#953, D-149). None: `sessions` already covers those 7 days.
     #[serde(skip)]
     pub sessions_7d: Option<Sessions>,
+    /// [`Self::mood`] over the last 7 days, read with [`Self::sessions_7d`].
+    #[serde(skip)]
+    pub mood_7d: Option<mood_score::MoodScore>,
+    /// Today so far, beside a window of whole days (D-373).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub today: Option<Today>,
     /// The lifecycle of the window (#708, D-111), the same numbers as the
     /// `lifecycle` command for these filters; none when the window has no
     /// account created, no anonymous visitor and no active existing user

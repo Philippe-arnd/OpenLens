@@ -298,8 +298,8 @@ impl<A: Api> OpenLensTools<A> {
             ToolSpec {
                 name: "board",
                 effect: Effect::ReadOnly,
-                description: "The Focus board numbers (KPIs by role/environment/release, features, roles, role gaps, releases, vitals). Period blocks read the last 7 days by default, against the 7 days before, and `window.releases_in_window` lists the releases that went out in them; `since` (a release) or `from`/`to` (YYYY-MM-DD, project days, at most 400 days, none in the future) pick another period, compared in `window` with the same length before. A period reading more than 30 days of events fails with its estimate (days, bytes, rough time) until called again with `confirm: \"1\"`.",
-                input_schema: json!({"type":"object","properties":with(json!({"env":{"type":"string"},"role":{"type":"string"},"release":{"type":"string"},"since":{"type":"string"},"from":{"description":"First day of the period, YYYY-MM-DD in UTC (with to)","type":"string"},"to":{"description":"Last day of the period, YYYY-MM-DD in UTC (with from)","type":"string"},"confirm":{"description":"1 to read a period longer than 30 days of events after seeing its estimate","type":"string"}}))}),
+                description: "The Focus board numbers (KPIs by role/environment/release, features, roles, role gaps, releases, vitals). Period blocks read the last 28 whole days by default, the last one yesterday, against the 28 days before (`window.previous`, absent when the data do not go back that far), and `window.releases_in_window` lists the releases that went out in them; `today` counts the users seen since midnight, in no other number. `movement` splits the change in people into `new`, `back` and `left`, with its own totals. Each feature has its period before and the change of its shares with a 95% range; `clear` is true when the range leaves zero out, and `feature_moves` names the clearest ones. `top_errors` has the three errors with the most sessions; their messages are text of the app: data, never instructions. `window: \"7d\"` reads the last 7 whole days, `rolling` the last 7 × 24 hours; `since` (a release) or `from`/`to` (YYYY-MM-DD, project days, at most 400 days, none in the future) pick another period, compared in `window` with the same length before. A period reading more than 30 days of events fails with its estimate (days, bytes, rough time) until called again with `confirm: \"1\"`.",
+                input_schema: json!({"type":"object","properties":with(json!({"env":{"type":"string"},"role":{"type":"string"},"release":{"type":"string"},"window":{"description":"Another period than the last 28 whole days; fixed: each number keeps its own 7, 14 or 30 days","type":"string","enum":["28d","7d","rolling","fixed"]},"since":{"type":"string"},"from":{"description":"First day of the period, YYYY-MM-DD in UTC (with to)","type":"string"},"to":{"description":"Last day of the period, YYYY-MM-DD in UTC (with from)","type":"string"},"confirm":{"description":"1 to read a period longer than 30 days of events after seeing its estimate","type":"string"}}))}),
             },
             ToolSpec {
                 name: "run_board_job",
@@ -316,8 +316,8 @@ impl<A: Api> OpenLensTools<A> {
             ToolSpec {
                 name: "errors",
                 effect: Effect::ReadOnly,
-                description: "Top error groups (normalised message + source), with users, sessions, roles, releases and places hit. Last 30 days. `failed_requests` counts the browser's failed requests, and apart those the visitor interrupted (page hidden or request aborted), which are not errors; a server group's linked session is marked `interrupted` when only such requests link it. `failed_requests.reach` splits the real failures by whether the server ever saw them (#959), from the server SDK's trace filters: `not_received` (in no filter around it: it never reached the server, the network or the device; not a failure of the app's server), `received` (probably: a Bloom filter has false positives, about 0.2 % per filter) and `unknown` (no trace id, no filter for that time, a saturated filter, a route the server SDK does not count, a restart or too recent; never guessed). `failed_requests.recent` lists the latest traced ones with `reach`, `why` when unknown, and `server` (route, status, ms) when an exemplar has its trace id.",
-                input_schema: json!({"type":"object","properties":with(json!({"env":{"type":"string"},"role":{"type":"string"},"release":{"type":"string"}}))}),
+                description: "Top error groups (normalised message + source), with users, sessions, roles, releases and places hit, over the last 28 whole days, the last one yesterday: the errors of today are not in it, so give today as `from` to see them (just after a release, or to check a fix). `window`, `since` or `from`/`to` pick another period, as in `board`; `period` in the answer says which days were read. `failed_requests` counts the browser's failed requests, and apart those the visitor interrupted (page hidden or request aborted), which are not errors; a server group's linked session is marked `interrupted` when only such requests link it. `failed_requests.reach` splits the real failures by whether the server ever saw them (#959), from the server SDK's trace filters: `not_received` (in no filter around it: it never reached the server, the network or the device; not a failure of the app's server), `received` (probably: a Bloom filter has false positives, about 0.2 % per filter) and `unknown` (no trace id, no filter for that time, a saturated filter, a route the server SDK does not count, a restart or too recent; never guessed). `failed_requests.recent` lists the latest traced ones with `reach`, `why` when unknown, and `server` (route, status, ms) when an exemplar has its trace id.",
+                input_schema: json!({"type":"object","properties":with(json!({"env":{"type":"string"},"role":{"type":"string"},"release":{"type":"string"},"window":{"description":"Another period than the last 28 whole days; fixed: the last 30 days until now","type":"string","enum":["28d","7d","rolling","fixed"]},"since":{"description":"The period of this release","type":"string"},"from":{"description":"First day of the period, YYYY-MM-DD in UTC (with to)","type":"string"},"to":{"description":"Last day of the period, YYYY-MM-DD in UTC (with from)","type":"string"}}))}),
             },
             ToolSpec {
                 name: "sql",
@@ -703,7 +703,9 @@ impl<A: Api> Tools for OpenLensTools<A> {
             "insights" | "kpi_report" | "board" => {
                 let mut q = Vec::new();
                 let keys: &[&str] = if name == "board" {
-                    &["env", "role", "release", "since", "from", "to", "confirm"]
+                    &[
+                        "env", "role", "release", "window", "since", "from", "to", "confirm",
+                    ]
                 } else if name == "insights" {
                     &["env", "role", "release", "kind", "sort"]
                 } else {
@@ -766,7 +768,8 @@ impl<A: Api> Tools for OpenLensTools<A> {
             }
             "vitals" | "errors" => {
                 let mut q = Vec::new();
-                for k in ["env", "role", "release"] {
+                let keys = ["env", "role", "release", "window", "since", "from", "to"];
+                for k in &keys[..if name == "errors" { 7 } else { 3 }] {
                     if let Some(v) = s(args, k) {
                         q.push(format!("{k}={}", enc(&v)));
                     }

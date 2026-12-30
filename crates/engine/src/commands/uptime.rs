@@ -359,6 +359,16 @@ impl Command for SetTarget {
     }
 }
 
+/// When the users were told about an incident.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Told {
+    /// The first announcement published that follows it.
+    pub announcement: i64,
+    /// Whole minutes from the incident's start to its publication: 0 when
+    /// it was published before the start.
+    pub minutes: i64,
+}
+
 /// An incident of the paged list.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct PagedIncident {
@@ -377,6 +387,10 @@ pub struct PagedIncident {
     /// It started during planned maintenance of its component (#563): it
     /// was not announced while the window ran.
     pub planned: bool,
+    /// When the users were told; none when no announcement follows it, or
+    /// when they cannot be read ([`IncidentPage::told_unread`]).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub told: Option<Told>,
 }
 
 /// One page of incidents.
@@ -386,6 +400,10 @@ pub struct IncidentPage {
     pub incidents: Vec<PagedIncident>,
     /// The `before` of the next page, when there may be one.
     pub next: Option<i64>,
+    /// The announcements cannot be read: nobody knows whether the users
+    /// were told.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub told_unread: bool,
 }
 
 /// The input of `uptime.incidents`.
@@ -427,6 +445,18 @@ pub fn incidents(
             meta.maintenance_windows(project, first, now.max(first + 1))
                 .unwrap_or_default()
         });
+    // The announcements that follow them, in one read (#1372).
+    let ids = rows.iter().map(|r| r.id);
+    let told = match (ids.clone().min(), ids.max()) {
+        (Some(first), Some(last)) => meta.first_announcements(project, first, last),
+        _ => Ok(Vec::new()),
+    };
+    let told_unread = told.is_err();
+    let told: HashMap<i64, (i64, i64)> = told
+        .unwrap_or_default()
+        .into_iter()
+        .map(|(incident, id, at)| (incident, (id, at)))
+        .collect();
     Ok(IncidentPage {
         incidents: rows
             .into_iter()
@@ -434,6 +464,10 @@ pub fn incidents(
                 minutes: (r.ended_at.unwrap_or(now) - r.started_at).max(0) / 60,
                 planned: crate::maintenance::held_component(&r.rule).is_some_and(|c| {
                     crate::maintenance::running_at(&windows, c, r.started_at).is_some()
+                }),
+                told: told.get(&r.id).map(|&(announcement, at)| Told {
+                    announcement,
+                    minutes: (at - r.started_at).max(0) / 60,
                 }),
                 id: r.id,
                 rule: r.rule,
@@ -443,6 +477,7 @@ pub fn incidents(
             })
             .collect(),
         next,
+        told_unread,
     })
 }
 

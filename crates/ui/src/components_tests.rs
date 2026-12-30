@@ -177,6 +177,19 @@ fn a_filter_the_board_does_not_list_stays_selected() {
             "{form}"
         );
     }
+    // The last 7 days go on from page to page; the default says nothing.
+    for (window, kept) in [
+        (openlens_engine::Window::Whole { days: 7 }, true),
+        (openlens_engine::Window::DEFAULT_PAGE, false),
+    ] {
+        let f = Filters {
+            window,
+            ..Filters::default()
+        };
+        let html = context_bar("p1", &b, &f, "", true).into_string();
+        let role = pop_form(&html, "Role");
+        assert_eq!(role.contains(r#"name="window" value="7d""#), kept, "{role}");
+    }
     // Without a filter, nothing is added.
     let html = context_bar("p1", &b, &Filters::default(), "", true).into_string();
     let role = pop_form(&html, "Role");

@@ -6,7 +6,7 @@
 //! (`invite_accepted`, #1103), activated when the map declares success events,
 //! paid when someone pays (their plan resolves to a paid plan of the
 //! map's `plans:`, #714; without `plans:`, a success event carries
-//! revenue), retention when the window ends now. An internal tool,
+//! revenue), retention when the window ends now or yesterday. An internal tool,
 //! where everyone is identified, sees account → activated → retained
 //! with no setting (D-014).
 //!
@@ -138,10 +138,10 @@ pub struct LifecycleLine {
     /// When the window has anonymous traffic.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub visitor_rate: Option<VisitorRate>,
-    /// When the window ends now.
+    /// When the window ends now, or as today starts (D-373).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub retention: Option<Retention>,
-    /// The existing base (#1006, D-159), when the window ends now.
+    /// The existing base (#1006, D-159), when there is a retention.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub existing: Option<Existing>,
 }
@@ -366,8 +366,11 @@ pub(crate) async fn compute(
     } else {
         String::new()
     };
-    let churn_cut = before(now, r.churn_days * 86_400);
-    let week = before(now, 7 * 86_400);
+    // Retention is judged where the window ends: now, or, for whole days,
+    // the start of today (D-373). A window in the past has none.
+    let judged = span.end == 0 || matches!(f.window, crate::Window::Whole { .. });
+    let churn_cut = before(now, span.end + r.churn_days * 86_400);
+    let week = before(now, span.end + 7 * 86_400);
     // Each person's group: from the people rows, or from the events for
     // what they do not hold (the plan, the landing channel).
     let (in_rows, keyed, key) = match by {
@@ -425,8 +428,8 @@ pub(crate) async fn compute(
     // the existing base (#1006, D-159): those who signed up before it and have
     // an event in it, with the cohort's 7-day and churn rules. The latter only
     // for a window that ends now, like retention.
-    let whom = if span.end == 0 {
-        "s.signup IS NOT NULL".to_owned()
+    let whom = if judged {
+        format!("s.signup IS NOT NULL{until}")
     } else {
         format!("s.signup >= {start}{until}")
     };
@@ -547,7 +550,7 @@ pub(crate) async fn compute(
         invited: total.invited > 0,
         activated: !r.success_list.is_empty(),
         paid,
-        retention: span.end == 0,
+        retention: judged,
         daily,
         span,
     };
@@ -602,7 +605,7 @@ pub async fn lifecycle(
     by: By,
 ) -> Result<Lifecycle> {
     let q = &q.with_params(&f.params()?);
-    let now = Utc::now();
+    let now = crate::period::clock();
     let win = crate::board_window::resolve(q, project, f, now).await?;
     let span = win.as_ref().map_or(Span::days(30), |w| w.current);
     let back = (span.start / 86_400 + 2).max(90);

@@ -2,38 +2,6 @@
 
 use super::*;
 
-/// The time window of the board's period blocks (D-161, D-060).
-#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, serde::Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Window {
-    /// Each block keeps its fixed window (7, 14 or 30 days): what alerts,
-    /// goals, the digest, Ask and shared boards read.
-    #[default]
-    Fixed,
-    /// The last 7 × 24 hours against the 7 × 24 hours before, whatever
-    /// the releases (D-161, as the portfolio's D-149): the board pages.
-    /// The releases first seen in it are markers on its daily chart.
-    /// It was "since the current release" (D-055), named `release`, which
-    /// still reads as this one.
-    #[serde(alias = "release")]
-    Rolling,
-    /// From the first day to the last, both included, in the reader's
-    /// days (D-137), against the same length before (D-060). At most 400
-    /// days, none in the future, within the 400 days kept (D-015).
-    Range {
-        /// First day.
-        from: chrono::NaiveDate,
-        /// Last day (today at the latest).
-        to: chrono::NaiveDate,
-    },
-    /// While `release` was the environment's newest: from its first event
-    /// to the first event of the next release, or now (D-060).
-    Since {
-        /// The release, one `releases.list` shows for the environment.
-        release: String,
-    },
-}
-
 /// Filters every board number honours. No other knobs (D-014).
 #[derive(Debug, Clone, Serialize, serde::Deserialize)]
 pub struct Filters {
@@ -49,8 +17,7 @@ pub struct Filters {
     /// The time zone (IANA name) where a day and a week start: the
     /// reader's, else UTC (D-137). A project owns none.
     pub tz: String,
-    /// The window of the board's period blocks (D-161): fixed unless a
-    /// board page asks for the rolling 7 days.
+    /// The window of the period blocks: fixed unless a page asks for one.
     #[serde(default)]
     pub window: Window,
 }

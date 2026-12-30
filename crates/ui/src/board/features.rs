@@ -50,7 +50,7 @@ fn change(users: Option<&FeatureCurve>) -> Markup {
     html! { span.delta.flat { (text) } }
 }
 
-/// "Used by this week" for the default window, else "Used by".
+/// "Used by this week" for the last 7 × 24 hours, else "Used by".
 fn used_by(b: &Board) -> &'static str {
     match &b.window {
         Some(w) if w.days == 7 && w.release.is_none() && w.until.is_none() => "Used by this week",
@@ -101,6 +101,8 @@ pub(super) fn features(pid: &str, f: &Filters, b: &Board) -> Markup {
             .as_ref()
             .and_then(|c| c.features.iter().find(|x| x.key == key))
     };
+    // Nothing to compare with is not "New": the data start with the period.
+    let compared = b.window.as_ref().is_none_or(|w| w.previous.is_some());
     html! {
         section.stack aria-labelledby="use-h" {
             div.section-head {
@@ -137,7 +139,7 @@ pub(super) fn features(pid: &str, f: &Filters, b: &Board) -> Markup {
                                             (super::charts::bar_with(adoption, &format!("{} · {}", pct(adoption), compact(x.users))))
                                         }
                                         td { (curve(b, c)) }
-                                        td.num { (change(c)) }
+                                        td.num { (change(c.filter(|_| compared))) }
                                         td {
                                             @if let Some(s) = signals.first() {
                                                 span class={ "tag tone-" (s.tone) } { (s.label) }

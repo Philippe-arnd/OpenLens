@@ -14,7 +14,7 @@
 use serde::Serialize;
 
 use crate::population::{all_per_day, all_per_day_between};
-use crate::{Filters, OCCURRENCES, Result, Span, int, text};
+use crate::{Filters, OCCURRENCES, PagePeriod, Result, Span, int, text};
 use openlens_query::QueryEngine;
 
 /// One group of errors.
@@ -78,7 +78,7 @@ pub struct LinkedSession {
     pub interrupted: bool,
 }
 
-/// The browser's failed requests of the last 30 days (#971): real
+/// The browser's failed requests of a period (#971): real
 /// failures, and those the visitor interrupted, counted apart.
 #[derive(Debug, Clone, Default, Serialize, PartialEq)]
 pub struct FailedRequests {
@@ -219,7 +219,47 @@ pub(crate) fn linked_sql(base: &str, src: &str, w: &str) -> String {
     )
 }
 
-/// The top 20 error groups of the last 30 days, most users first.
+/// The days read when the filters name no period: for what keeps the window
+/// it was given (Ask, tickets, findings).
+const FIXED_DAYS: i64 = 30;
+
+/// The errors of one period: what the Errors page and its API read.
+#[derive(Debug)]
+pub struct ErrorsReport {
+    /// The period, as the board's for the same filters (D-373).
+    pub period: PagePeriod,
+    /// The top 20 groups, most users first.
+    pub groups: Vec<ErrorGroup>,
+    /// The browser's failed requests. A failed read leaves the groups.
+    pub failed: Result<FailedRequests>,
+}
+
+/// The error groups of `origin` and the browser's failed requests, over the
+/// period of `f`: the last 28 whole days when a page or a command was asked
+/// for no other.
+///
+/// # Errors
+/// A period the board refuses, or groups that cannot be read.
+pub async fn errors_report(
+    q: &QueryEngine,
+    project: &str,
+    src: &str,
+    f: &Filters,
+    origin: Origin,
+) -> Result<ErrorsReport> {
+    let period = f.period(q, project, FIXED_DAYS).await?;
+    let (groups, failed) = futures::join!(
+        groups_in(q, project, src, f, &period, origin),
+        failed_in(q, project, src, f, &period)
+    );
+    Ok(ErrorsReport {
+        groups: groups?,
+        failed,
+        period,
+    })
+}
+
+/// The top 20 error groups of the period of `f`, most users first.
 pub async fn error_groups(
     q: &QueryEngine,
     project: &str,
@@ -238,8 +278,20 @@ pub async fn error_groups_of(
     f: &Filters,
     origin: Origin,
 ) -> Result<Vec<ErrorGroup>> {
+    let period = f.period(q, project, FIXED_DAYS).await?;
+    groups_in(q, project, src, f, &period, origin).await
+}
+
+async fn groups_in(
+    q: &QueryEngine,
+    project: &str,
+    src: &str,
+    f: &Filters,
+    period: &PagePeriod,
+    origin: Origin,
+) -> Result<Vec<ErrorGroup>> {
     let q = &q.with_params(&f.params()?);
-    let w = f.clause(30)?;
+    let w = period.clause(f)?;
     let base = format!(
         "WITH e AS (SELECT nullif(distinct_id, '{SERVER_ID}') AS uid, \
            on_day(nullif(distinct_id, '{SERVER_ID}'), timestamp) AS who, session_id, timestamp, role, release, \
@@ -346,7 +398,7 @@ pub async fn error_groups_of(
         .collect())
 }
 
-/// The browser's failed requests of the last 30 days over `src`, the
+/// The browser's failed requests of the period of `f` over `src`, the
 /// interrupted ones apart (#971). Users are people: the `$server` pseudo
 /// user is none.
 pub async fn failed_requests(
@@ -355,8 +407,19 @@ pub async fn failed_requests(
     src: &str,
     f: &Filters,
 ) -> Result<FailedRequests> {
+    let period = f.period(q, project, FIXED_DAYS).await?;
+    failed_in(q, project, src, f, &period).await
+}
+
+async fn failed_in(
+    q: &QueryEngine,
+    project: &str,
+    src: &str,
+    f: &Filters,
+    period: &PagePeriod,
+) -> Result<FailedRequests> {
     let q = &q.with_params(&f.params()?);
-    let w = f.clause(30)?;
+    let (w, span) = (period.clause(f)?, period.span());
     let sql = format!(
         "SELECT sum(CASE WHEN NOT i THEN occ ELSE 0 END) AS failed, \
                 {failed} AS failed_users, \
@@ -364,11 +427,8 @@ pub async fn failed_requests(
                 {interrupted} AS interrupted_users \
          FROM (SELECT on_day(nullif(distinct_id, '{SERVER_ID}'), timestamp) AS uid, {INTERRUPTED} AS i, {OCCURRENCES} AS occ \
                FROM {src} WHERE {w} AND event = '$request_failed') x",
-        failed = all_per_day(
-            "count(DISTINCT CASE WHEN NOT i THEN uid END)",
-            Span::days(30)
-        ),
-        interrupted = all_per_day("count(DISTINCT CASE WHEN i THEN uid END)", Span::days(30)),
+        failed = all_per_day("count(DISTINCT CASE WHEN NOT i THEN uid END)", span),
+        interrupted = all_per_day("count(DISTINCT CASE WHEN i THEN uid END)", span),
     );
     let (rows, traced) = futures::join!(
         q.sql(project, &sql),
@@ -387,20 +447,21 @@ pub async fn failed_requests(
     // Whether the server saw them (#959): a failed read of the server's
     // side leaves them unknown, never the page without its numbers.
     let traced = traced.unwrap_or_default();
-    let (split, recent) = reach_of(q, project, &traced, out.failed).await;
+    let (split, recent) = reach_of(q, project, &traced, out.failed, span).await;
     out.reach = split;
     out.recent = recent;
     Ok(out)
 }
 
 /// The reach split of `failed` requests whose traced ones are `traced`
-/// (newest first), and the latest classified; on the parameters of `q`
+/// (newest first) over `span`, and the latest classified; on the parameters of `q`
 /// (`$env`). Unknown when the server's side cannot be read.
 async fn reach_of(
     q: &QueryEngine,
     project: &str,
     traced: &[crate::reach::read::Failed],
     failed: i64,
+    span: Span,
 ) -> (ReachSplit, Vec<crate::reach::read::Classified>) {
     use crate::reach::{Reach, read};
     let mut split = ReachSplit {
@@ -431,7 +492,7 @@ async fn reach_of(
     }
     // Beside the users of the failed requests: counted as they are.
     let daily = q.daily(project).await.unwrap_or_default();
-    split.not_received_users = Span::days(30).mean(daily.of_all(), users.len() as i64);
+    split.not_received_users = span.mean(daily.of_all(), users.len() as i64);
     split.unknown = (failed - split.received - split.not_received).max(0);
     let recent = read::recent(q, project, "$env", traced, &verdicts)
         .await

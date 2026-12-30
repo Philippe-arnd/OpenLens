@@ -56,6 +56,7 @@ mod summary;
 pub use openlens_storage::DaySize;
 pub use openlens_storage::rollup::last_closed;
 pub use rollup::{DayFeatures, ERROR_COUNT, INTERACTION, OCCURRENCES, SAMPLE_WEIGHT};
+pub use rollup::{PAINTED_WHEN_SHOWN_MS, VISIT_VITALS, visit_vitals_sql, waited};
 use summary::FactsCache;
 pub use summary::RawSummary;
 mod typed;
@@ -591,6 +592,18 @@ impl QueryEngine {
         })
         .await
         .map_err(|e| QueryError::Storage(format!("stored days task: {e}")))?
+    }
+
+    /// The first UTC day `project` has data of (`openlens_storage::first_day`);
+    /// none without any. Listings only.
+    pub async fn first_day(&self, project: &str) -> Result<Option<chrono::NaiveDate>, QueryError> {
+        let (root, project) = (self.root.clone(), project.to_owned());
+        tokio::task::spawn_blocking(move || {
+            openlens_storage::first_day(&root, &project)
+                .map_err(|e| QueryError::Storage(e.to_string()))
+        })
+        .await
+        .map_err(|e| QueryError::Storage(format!("first day task: {e}")))?
     }
 
     /// Run one read-only SQL query on `project`'s events.

@@ -30,6 +30,7 @@ fn said(w: &Window) -> String {
     match w {
         Window::Range { from, to } => format!("From {from} to {to}"),
         Window::Since { release } => format!("While {release} was the newest release"),
+        Window::Whole { days } => format!("The last {days} days"),
         Window::Rolling => "The last 7 days".to_owned(),
         Window::Fixed => "The last 7, 14 and 30 days".to_owned(),
     }

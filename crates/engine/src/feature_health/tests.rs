@@ -37,6 +37,7 @@ fn fine() -> Measures {
             ..PageHealth::default()
         }],
         speed: Some((1200.0, 100)),
+        performance: None,
         said: Some(Said {
             total: 12,
             rated: 10,
@@ -660,6 +661,82 @@ async fn addresses_that_differ_by_an_id_are_one_page() {
         .await
         .unwrap();
     assert_eq!((errors.sessions, errors.with_errors), (20, 20));
+}
+
+/// Performance on the pages is that of Home, on the same visits: a visit
+/// counts once, and one slow page is enough for it not to be good. A page
+/// without a measured visit has no share.
+#[tokio::test]
+async fn performance_on_the_pages_is_that_of_home() {
+    let vital = |visit: &str, path: &str, name: &str, value: i64| {
+        let mut e = crate::whole::tests::event(visit, visit, "$vital");
+        e.uuid = format!("{visit}-{path}-{name}");
+        e.path = Some(path.into());
+        e.properties = format!(r#"{{"$name":"{name}","$value":{value}}}"#);
+        e
+    };
+    let seen = |visit: &str, path: &str| {
+        let mut e = crate::whole::tests::event(visit, visit, "$pageview");
+        e.path = Some(path.into());
+        e
+    };
+    let all = [
+        vital("both", "/a", "LCP", 1_000),
+        vital("both", "/b", "LCP", 5_000),
+        vital("click", "/a", "INP", 100),
+        // Painted once its tab was shown: not a measure.
+        vital("behind", "/b", "LCP", 120_000),
+        seen("silent", "/a"),
+        seen("silent-too", "/c"),
+    ];
+    let (_dir, q) = crate::whole::tests::engine(&all, 100);
+    let f = crate::Filters::default();
+    let pages = ["/a", "/b", "/c"].map(|p| (p.to_owned(), 1));
+    let read = read::performance(&q, "p", "events", &f, &pages);
+    let (by, whole) = read.await.unwrap();
+    assert_eq!(by.get("/a"), Some(&Visits::of(2, 2)));
+    assert_eq!(by.get("/b"), Some(&Visits::of(0, 1)));
+    assert_eq!(by.get("/c"), None);
+    assert_eq!(Visits::default().share, None, "never 0%");
+    assert_eq!(whole, Visits::of(1, 2));
+    let home = crate::board(&q, "p", &f, None).await.unwrap().home;
+    assert_eq!(home.performance.unwrap().now, whole);
+}
+
+/// The slowest page comes first, and those without a measure last. The part
+/// that weighs most is given in ms, of the whole load.
+#[tokio::test]
+async fn the_slowest_page_comes_first_with_its_heaviest_part_in_ms() {
+    let mut m = fine();
+    let page = |path: &str, p75| PageHealth {
+        path: path.into(),
+        p75,
+        ..PageHealth::default()
+    };
+    m.pages = vec![
+        page("/none", None),
+        page("/fast", Some(900.0)),
+        page("/slow", Some(2_900.0)),
+        page("/none-too", None),
+    ];
+    let h = describe("export", "Export", "production", m);
+    let order: Vec<_> = h.pages.iter().map(|p| p.path.as_str()).collect();
+    assert_eq!(order, ["/slow", "/fast", "/none", "/none-too"]);
+
+    let mut e = crate::whole::tests::event("u", "s", "$vital");
+    e.path = Some("/slow".into());
+    e.properties = r#"{"$name":"LCP","$value":2900,"$ttfb":1300,"$load_delay":700,"$load_time":500,"$render_delay":400}"#.into();
+    let (_dir, q) = crate::whole::tests::engine(&[e], 100);
+    let f = crate::Filters::default();
+    let pages = [("/slow".to_owned(), 1)];
+    let (speed, _) = read::speed(&q, "p", "events", &f, &pages).await.unwrap();
+    let cause = speed[0].cause.as_ref().unwrap();
+    let ms = |v: Option<f64>| v.map(f64::round);
+    assert_eq!((cause.cause, cause.samples), ("first_byte", 1));
+    assert_eq!(
+        (ms(cause.part_ms), ms(cause.load_ms)),
+        (Some(1300.0), Some(2900.0))
+    );
 }
 
 /// Too many slow first bytes to read them all: the latest are read, the
