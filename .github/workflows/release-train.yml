@@ -29,6 +29,7 @@ permissions:
   contents: write
   actions: write
   issues: write
+  attestations: read # the provenance of the image already tested
 
 concurrency:
   group: release-train
@@ -80,6 +81,8 @@ jobs:
             [ "$n" = 0 ] || skip "$n open issue(s) labelled $l"
           done
           echo "::notice::releasing $tag at ${commit::7} ($unreleased changelog entries; $behind newer commits on main are not in it)"
+          # What release.yml will do with the image. Only said here: it looks again.
+          GITHUB_OUTPUT='' timeout 120 scripts/release/tested-image.sh "$tag" "$commit" || true
           echo "go=true" >> "$GITHUB_OUTPUT"
       - name: release
         if: steps.d.outputs.go == 'true' && !(github.event_name == 'workflow_dispatch' && inputs.dry_run)

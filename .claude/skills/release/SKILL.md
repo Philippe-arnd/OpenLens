@@ -26,7 +26,7 @@ attaches the README and site images to the release (no PR), and
 
 ## Ask: "release now" / "what would be released?"
 1. `gh workflow run release-train.yml -f dry_run=true`, then read its notice: it says why it would or would not release, at which commit, and how many newer commits on `main` are not in it.
-2. To take the head of `main`: `gh workflow run ci.yml --ref main` and `gh workflow run release.yml --ref main`, wait until both are green, then do step 1 again.
+2. To take the head of `main`: `gh workflow run ci.yml --ref main`. If its commit has no build release `vX.Y.Z-YYMMDD-sha` (a docs-only push makes none), also `gh workflow run publish.yml --ref main -f snapshot=true`. Wait until `ci.yml` and the `Image` run of the build release are green, then do step 1 again: it also says whether the release takes that image or builds one.
 3. To release now: `gh workflow run release-train.yml -f dry_run=false`.
 
 ## Ask: "hold the release"
@@ -45,7 +45,7 @@ Open (or label) an issue with `release-hold` and say why. Remove the label to le
 ## A release is done when
 - the tag `sdk/go/vX.Y.Z` points at the same commit as `vX.Y.Z`, and `go list -m github.com/Philippe-arnd/OpenLens/sdk/go@vX.Y.Z` resolves it;
 - the GitHub release `vX.Y.Z` exists, not a pre-release, with binaries, SDK bundles, chart and `SHA256SUMS`;
-- `ghcr.io/philippe-arnd/openlens:vX.Y.Z` and `:X.Y` exist, and the `Image` run (with the upgrade and rollback check) is green;
+- `ghcr.io/philippe-arnd/openlens:vX.Y.Z` and `:X.Y` exist, and the `Image` run is green: its summary says whether it took the image already tested of the build release (same digest, `scripts/release/tested-image.sh`) or built one, and why;
 - the chart `oci://ghcr.io/philippe-arnd/charts/openlens --version X.Y.Z` is published (`k8s.yml` green);
 - the release has `openlens-k8s.yaml`, `openlens-coolify.yaml` and `openlens-swarm.yaml`, generated at publication on that tag (`scripts/release/deploy-files.sh`);
 - the Pages site shows `vX.Y.Z`;
