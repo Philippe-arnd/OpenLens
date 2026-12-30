@@ -40,7 +40,7 @@ async fn each_kind_has_its_count_and_its_last_time() {
     let (h, p) = TestHost::new();
     h.set_map(
         openlens_featuremap::parse(
-            "features:\n  - key: orders\n    name: Orders\n    routes: ['/orders']\n  - key: export\n    name: Export\n    success: exported\n  - key: unused\n    name: Unused\n    routes: ['/unused']\n",
+            "version: 1\nfeatures:\n  - key: orders\n    name: Orders\n    entry: {routes: ['/orders']}\n  - key: export\n    name: Export\n    success: exported\n  - key: unused\n    name: Unused\n    entry: {routes: ['/unused']}\n",
         )
         .map
         .unwrap(),
