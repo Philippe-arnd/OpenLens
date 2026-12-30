@@ -238,7 +238,7 @@ async fn the_errors_page_tells_the_origin_and_links_a_server_error_to_its_replay
     // The period is picked as on the board (D-373); this project started
     // today, so today is its period, and it is offered no other today.
     assert!(all.contains("Today so far") && all.contains(r#"name="from""#));
-    assert!(!all.contains("Today is not in it"));
+    assert!(!all.contains(">See today<"));
     let earlier = (chrono::Utc::now() - chrono::Duration::days(3)).format("%Y-%m-%d");
     let query = format!("?origin=server&from={earlier}&to={earlier}");
     let past = page(&query).await;

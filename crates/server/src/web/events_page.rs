@@ -16,6 +16,9 @@ use super::{html, project};
 use crate::board_query::BoardQuery;
 use crate::{AppState, auth};
 
+/// Lines of the page before *Show more*.
+const LINES: usize = 25;
+
 /// Days read when the address chooses none, up to now: the newest events are
 /// those that people look for here.
 const DAYS: i64 = 28;
@@ -93,7 +96,7 @@ pub(super) async fn events(
         before_id: some(&q.before_id),
         // As sent: the value of a row, spaces included.
         after: q.after.clone(),
-        limit: 100,
+        limit: LINES,
     };
     let map = crate::load_map(&state, &p.id).await;
     let m = map.as_ref().map(|(m, _)| m);

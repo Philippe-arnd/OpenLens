@@ -1,6 +1,5 @@
 /* UI v4: the Releases page (#1368) */
 @layer components {
-  .rl-env { display: flex; gap: 8px; margin: 0; } .rl-env select { min-height: 36px; }
   :is(.rl-top, .rl-list) { margin: 0 0 20px; } :is(.rl-top, .rl-list) h2 { font-size: var(--step-1); }
   :is(.rl-top, .rl-list) .up { color: var(--better-text); } :is(.rl-top, .rl-list) .down { color: var(--lost-text); }
   .rl-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 16px; }
@@ -9,14 +8,16 @@
   .rl-side { min-width: 0; }
   .rl-side h3 { display: flex; align-items: center; gap: 8px; margin: 0 0 4px; font-size: var(--step-1); color: inherit; }
   .rl-measure { display: flex; align-items: baseline; gap: 12px; padding: 6px 0; color: var(--ink); }
-  a.rl-measure { min-height: 34px; border-top: 1px solid var(--line-2); } a.rl-measure:hover { background: var(--raised); text-decoration: none; }
+  a.rl-measure { min-height: 40px; border-top: 1px solid var(--line-2); } a.rl-measure:hover { background: var(--raised); text-decoration: none; }
+  h3 + a.rl-measure { border-top: 0; }
   .rl-what { flex: 1; min-width: 0; font-weight: 500; overflow-wrap: anywhere; }
   .rl-measure .num { white-space: nowrap; } .rl-measure strong { font-size: 17px; font-weight: 600; }
   .rl-change { flex: 0 0 74px; text-align: right; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
   .rl-side.up .rl-change { color: var(--better-text); } .rl-side.down .rl-change { color: var(--lost-text); }
   .rl-foot { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px 20px; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line-2); }
   .rl-all { flex: 1 1 280px; min-width: 0; } .rl-all[open] { flex-basis: 100%; }
-  .rl-all > summary { color: var(--muted); cursor: pointer; } .rl-all > summary .icon { margin-left: 6px; }
+  .rl-foot > a { text-decoration: underline; }
+  .rl-all > summary { list-style: none; color: var(--muted); cursor: pointer; } .rl-all > summary::-webkit-details-marker { display: none; } .rl-all > summary .icon { margin-left: 6px; }
   .rl-line { padding: 4px 0; border-top: 1px solid var(--line-2); overflow-wrap: anywhere; } .rl-line p { margin: 0 0 4px; }
   .rl-name { flex: 0 1 120px; min-width: 60px; font-size: var(--step-2); font-weight: 600; overflow-wrap: anywhere; }
   .rl-state { flex: 1 1 200px; display: flex; align-items: center; gap: 10px; min-width: 0; }
@@ -27,7 +28,6 @@
   .rl-list .ll-facts dt { flex-basis: 110px; } .rl-list .table-card { margin: 14px 0 0; }
   /* A phone: the name and the counts, the state under them, then the days. */
   @media (max-width: 640px) {
-    .rl-env select { min-height: 44px; font-size: 16px; }
     .rl-list .lline > summary { gap: 2px 12px; }
     .rl-name { flex: 1 1 0; } .rl-counts { order: 1; flex: 0 1 auto; } .rl-state { order: 2; flex: 0 0 100%; } .rl-days { order: 3; flex: 0 0 100%; color: var(--muted); }
     .rl-list .ll-facts div { flex-direction: column; gap: 0; } .rl-list .ll-facts dt { flex-basis: auto; }

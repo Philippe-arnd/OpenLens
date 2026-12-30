@@ -75,6 +75,9 @@ fn a_mean_has_its_answers_beside_it_and_its_bars_have_their_numbers() {
         "{html}"
     );
     assert!(html.contains("1: 1 answer, 2: 0 answers, 3: 2 answers, 4: 3 answers, 5: 4 answers"));
+    let marks = html.split("class=\"marks ").nth(1).unwrap();
+    let marks = marks.split("</svg>").next().unwrap();
+    assert_eq!(marks.matches("<text").count(), 5, "each mark has its name");
     assert!(html.contains("After order_paid, 1 person in 10"));
     assert!(!html.contains("has the lowest mark"), "one mean only");
 }

@@ -7,7 +7,7 @@
 //! file lays them out.
 
 use crate::draw::Tone;
-use crate::list_cells::{bar_cell, cell, count_of, names};
+use crate::list_cells::{bar_cell, cell, count_of, fold, names, said_cell};
 use crate::rows::{ListLine, line_title, list_line, show_more};
 use crate::*;
 use openlens_engine::feedback::{FeedbackGroup, FeedbackItem, FeedbackReport, Found, Source};
@@ -91,7 +91,6 @@ fn whole(
             line: report.map_or_else(|_| html! {}, line),
             actions: html! {},
         }))
-        (crate::board::moved::feedback(v.home))
         @match report {
             Err(why) => (empty_state("idea", why, None)),
             Ok(r) if r.all() == 0 => {
@@ -101,7 +100,7 @@ fn whole(
                 @if r.surveys_unread { p.muted.small { "The answers to surveys could not be read now." } }
                 @if grouped {
                     (what_comes_back(p, f, v, r))
-                    (crate::list_cells::fold("By feature", "", by_feature(p, f, v, r), false))
+                    (fold("By feature", "", html! { div { (by_feature(p, f, v, r, false)) } }, false))
                 } @else {
                     section.card {
                         div.title-row {
@@ -109,17 +108,26 @@ fn whole(
                             (crate::glossary::bubble("by-feature", "this list", html! { "Where people were when they wrote, or what they wrote about." }))
                         }
                         (most_written(v, r))
-                        (by_feature(p, f, v, r))
+                        (by_feature(p, f, v, r, true))
                     }
                 }
                 @if !r.texts { p.muted { "Only admins read what users wrote." } }
-                (latest(p, f, v, r, &[]))
+                @if r.texts {
+                    (fold(if v.older { "Older" } else { "Latest" }, "the texts one by one", html! { div { (texts(p, f, v, r, &[])) } }, v.older))
+                }
             }
         }
         @if let Some(s) = v.themes {
-            @if grouped { (crate::list_cells::fold("Themes", "", switch(p, s), false)) }
-            @else { section.card { h2 { "Themes" } (switch(p, s)) } }
+            @if grouped { (fold("Themes", "", switch(p, s), false)) }
+            @else if s.on || s.unread { section.card { h2 { "Themes" } (switch(p, s)) } }
+            @else {
+                details.card.disclose {
+                    summary { "An AI model can group these texts by what they say." span.btn.sm { "Set it up" } }
+                    div.body { (switch(p, s)) }
+                }
+            }
         }
+        div.fb-mood { (crate::board::moved::feedback(v.home)) }
         (crate::copy_button::script())
     }
 }
@@ -151,7 +159,7 @@ fn since_name(r: &FeedbackReport) -> Option<String> {
 /// A line of either list: its name, its texts and those since the release.
 fn count_cells(n: i64, most: i64, new: Option<&str>, came: Option<i64>) -> Markup {
     html! {
-        (bar_cell(TEXTS, &compact(n), n as f64 / most.max(1) as f64, Tone::Use))
+        (bar_cell(TEXTS, &compact(n), n as f64 / most.max(1) as f64, Tone::Ink))
         @if let Some(name) = new { (cell((name, false), since(came, n))) }
     }
 }
@@ -292,18 +300,19 @@ fn most_written(v: &FeedbackView<'_>, r: &FeedbackReport) -> Markup {
 }
 
 /// One line per feature: its counts for everyone, its latest texts for who
-/// may read them.
+/// may read them. `first_open` opens the first one.
 fn by_feature(
     p: &ProjectInfo<'_>,
     f: &Filters,
     v: &FeedbackView<'_>,
     r: &FeedbackReport,
+    first_open: bool,
 ) -> Markup {
     let most = r.groups.iter().map(FeedbackGroup::all).max().unwrap_or(0);
     let new = since_name(r);
     html! {
         (head("Feature", new.as_deref()))
-        @for g in &r.groups {
+        @for (i, g) in r.groups.iter().enumerate() {
             @let name = g.feature.as_deref().map_or("No feature found", |k| v.name(k));
             (list_line(&ListLine {
                 id: None,
@@ -318,14 +327,18 @@ fn by_feature(
                         a.btn.sm href={ "/p/" (p.id) "/features/" (url_enc(key)) } { "The feature" }
                     }
                 },
-                open: false,
+                open: first_open && i == 0,
             }))
         }
     }
 }
 
 fn group_facts(g: &FeedbackGroup) -> Vec<(&'static str, Markup)> {
-    let mut out = vec![(
+    let mut out = Vec::new();
+    if !g.latest.is_empty() {
+        out.push(("The latest", quotes(&g.latest)));
+    }
+    out.push((
         "They are",
         html! { ul.plain-list {
             @for (r, n) in g.by_rating.iter().rev().filter(|x| x.1 > 0) { li { (r) " / 5: " (compact(*n)) } }
@@ -333,38 +346,30 @@ fn group_facts(g: &FeedbackGroup) -> Vec<(&'static str, Markup)> {
                 ("No rating", g.unrated), ("Not great", g.not_great), ("Surveys", g.surveys), ("Recorded", g.recorded),
             ] { @if n > 0 { li { (what) ": " (compact(n)) } } }
         } },
-    )];
-    if !g.latest.is_empty() {
-        out.push(("The latest", quotes(&g.latest)));
-    }
+    ));
     out
 }
 
-/// The latest texts, one line each, for who may read them.
-fn latest(
+/// The latest texts, one line each.
+fn texts(
     p: &ProjectInfo<'_>,
     f: &Filters,
     v: &FeedbackView<'_>,
     r: &FeedbackReport,
     own: &[(&str, &str)],
 ) -> Markup {
-    if !r.texts {
-        return html! {};
-    }
     let mut next = own.to_vec();
     next.extend(r.next.as_deref().map(|n| ("cursor", n)));
+    let today = crate::events::today_in(&f.tz);
     html! {
-        section.card {
-            h2 { (if v.older { "Older" } else { "Latest" }) }
-            @for i in &r.latest { (text_line(p.id, v, &f.tz, i)) }
-            @if r.latest.is_empty() { p.muted { "No text here." } }
-            @if r.next.is_some() { (show_more(&href(p, f, &next), "Show more")) }
-            @if v.older { p.small { a href=(href(p, f, own)) { "Back to the latest" } } }
-        }
+        @for i in &r.latest { (text_line(p.id, v, &crate::events::said(&i.at, &f.tz, today), i)) }
+        @if r.latest.is_empty() { p.muted { "No text here." } }
+        @if r.next.is_some() { (show_more(&href(p, f, &next), "Show more")) }
+        @if v.older { p.small { a href=(href(p, f, own)) { "Back to the latest" } } }
     }
 }
 
-fn text_line(pid: &str, v: &FeedbackView<'_>, tz: &str, i: &FeedbackItem) -> Markup {
+fn text_line(pid: &str, v: &FeedbackView<'_>, sent: &str, i: &FeedbackItem) -> Markup {
     let feature = i.feature.as_deref().map_or("No feature", |k| v.name(k));
     list_line(&ListLine {
         id: None,
@@ -373,8 +378,8 @@ fn text_line(pid: &str, v: &FeedbackView<'_>, tz: &str, i: &FeedbackItem) -> Mar
                 @if i.text.is_empty() { span.muted { "No text" } } @else { q { (i.text) } }
                 @if let Some(from) = heard(i.source) { " " span.muted.small { "(" (from) ")" } }
             }
-            (cell(("Feature", false), html! { (feature) }))
-            (cell(("Sent", true), html! { span.muted { (local_time(&i.at, tz, false)) } }))
+            (said_cell(("Feature", false), html! { (feature) }))
+            (said_cell(("Sent", true), html! { span.muted { (sent) } }))
         },
         facts: vec![
             ("Rating", rating(i)),
@@ -433,7 +438,12 @@ fn one_page(
                 p.muted { "Only admins read what users wrote." }
             }
         }
-        (latest(p, f, v, r, &own))
+        @if r.texts {
+            section.card {
+                h2 { (if v.older { "Older" } else { "Latest" }) }
+                (texts(p, f, v, r, &own))
+            }
+        }
     }
 }
 
@@ -461,7 +471,7 @@ fn switch(p: &ProjectInfo<'_>, s: &Status) -> Markup {
             }
         } @else {
             p { "Off. When on, once a day, the new texts of each feature with " (MIN_TEXTS) " texts or more go to the AI model set for this server, which groups them into themes. Only the texts are sent, never who wrote them. Only admins see the themes, and a model run on this server keeps the texts on it." }
-            @if s.model.is_none() { p.muted.small { "No AI model is set yet. An owner sets one in Administration → AI." } }
+            @if s.model.is_none() { p.muted.small { "No AI model is set yet. An owner sets one in " a href="/settings/ai" { "Administration → AI" } "." } }
             form.inline method="post" action=(action) {
                 input type="hidden" name="on" value="on";
                 button type="submit" { "Turn on" }

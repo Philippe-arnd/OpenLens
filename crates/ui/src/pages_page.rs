@@ -3,8 +3,10 @@
 
 use super::*;
 use crate::draw::Tone;
-use crate::list_cells::{and_list, bar_cell, cell, days_line, fold, names, search_box};
-use crate::rows::{Choice, ListLine, line_title, list_line, segmented, show_more};
+use crate::list_cells::{
+    Column, and_list, bar_cell, days_line, fold, names, said_cell, search_box,
+};
+use crate::rows::{Choice, ListLine, choice_menu, code_title, list_line, show_more};
 use openlens_engine::PageStats;
 
 /// Friction groups listed on the Pages page, the most widespread first.
@@ -12,10 +14,13 @@ const STRUGGLE_ROWS: usize = 8;
 
 /// The orders of the list: their name in the address, and in words.
 const ORDERS: [(&str, &str); 3] = [
-    ("people", "Most people"),
-    ("views", "Most views"),
-    ("path", "Address"),
+    ("people", "Most people first"),
+    ("views", "Most views first"),
+    ("path", "By address"),
 ];
+
+const WITHOUT: Column<'static> = ("Clicks without effect", true);
+const FAST: Column<'static> = ("Fast visits", false);
 
 /// Pages more that *Show more* asks for, and the most one read gives.
 const MORE: usize = 25;
@@ -160,7 +165,7 @@ pub fn pages(p: &ProjectInfo<'_>, b: &Board, f: &Filters, v: &PagesView<'_>) -> 
                 @else if v.unread > 0 { p.muted.small { (compact(v.unread as i64)) (if v.unread == 1 { " recording is" } else { " recordings are" }) " not read yet and not counted." } }
                 div.list-head {
                     (search_box(&format!("/p/{}/pages", p.id), "search", "Find a page", v.search, f, &kept))
-                    (segmented("Order", &orders))
+                    (choice_menu("pages-order", "Order", &orders))
                 }
                 @if v.list.is_empty() && !v.search.is_empty() {
                     p.muted { "No page viewed in this period has “" (v.search) "” in its address." }
@@ -168,7 +173,7 @@ pub fn pages(p: &ProjectInfo<'_>, b: &Board, f: &Filters, v: &PagesView<'_>) -> 
                     @let install = format!("/p/{}/settings/install", p.id);
                     (empty_state("route", "No page view in this period. They arrive as soon as the SDK runs on a page.", Some(("Check the install", install.as_str()))))
                 } @else {
-                    (names("Page", &[("People", true), ("Clicks without effect", true), ("Fast visits", false)]))
+                    (names("Page", &[("People", true), WITHOUT, FAST]))
                     @for x in v.list { (line(p.id, f, v, x, max)) }
                     @if !missing.is_empty() { p.muted.small { "No " (missing.join(" or ")) " received yet; the browser SDK's auto-capture sends them." } }
                     @if v.list.len() < total && v.list.len() < MOST {
@@ -251,18 +256,18 @@ fn line(pid: &str, f: &Filters, v: &PagesView<'_>, x: &PageStats, max: i64) -> M
     list_line(&ListLine {
         id: None,
         cells: html! {
-            (line_title(&x.path, &note.join(". ")))
+            (code_title(&x.path, &note.join(". ")))
             (bar_cell("People", &compact(x.all_visitors), x.all_visitors as f64 / max.max(1) as f64, Tone::Use))
-            (cell(("Clicks without effect", true), html! {
+            (said_cell(WITHOUT, html! {
                 @match &x.recorded {
-                    Some(r) => { "in " strong.num { (r.without_effect) } " of " (r.sessions) (if r.sessions == 1 { " session" } else { " sessions" }) },
-                    None => span.muted { "Not recorded" },
+                    Some(r) => { span.fc-words { "Clicks without effect " } "in " strong.num { (r.without_effect) } " of " (r.sessions) (if r.sessions == 1 { " session" } else { " sessions" }) },
+                    None => span.muted { span.fc-words { "Clicks: " } "Not recorded" },
                 }
             }))
-            (cell(("Fast visits", false), html! {
+            (said_cell(FAST, html! {
                 @match x.fast.as_ref().and_then(|m| m.share) {
-                    Some(share) => (crate::feature_line::ring(share)),
-                    None => span.muted { "Not measured" },
+                    Some(share) => { span.num { (pct(share)) } span.fc-words.muted { " fast" } },
+                    None => span.muted { span.fc-words { "Speed: " } "Not measured" },
                 }
             }))
         },

@@ -279,20 +279,25 @@ fn meaning(v: &FeaturePage<'_>, m: FeatureMeasure) -> Markup {
 
 fn chart(v: &FeaturePage<'_>, o: &FeatureOverview<'_>) -> Markup {
     let m = o.shown;
+    let shown = o.trend.and_then(|t| Some((t, m.of(t)?, m.drawn(t)?)));
+    let about = html! {
+        (meaning(v, m))
+        @if let Some((t, x, _)) = shown { " Now: " (sentence(m, t, x, o.compared)) }
+    };
     html! {
         div.fv-chart {
+            @if o.trend.is_some_and(|t| t.unread.contains(&Part::Goals)) {
+                p.muted.small { "The goals could not be read now." }
+            }
             div.title-row {
                 h2 { (m.name()) ", per day" }
-                (bubble("number-about", m.name(), meaning(v, m)))
+                (bubble("number-about", m.name(), about))
             }
             @if let Some(days) = o.at_most {
                 p.muted.small { "These numbers are counted over " (days) " days at most: the last ones of the period." }
             }
-            @match o.trend.and_then(|t| Some((t, m.of(t)?, m.drawn(t)?))) {
-                Some((t, x, line)) => {
-                    p.fv-says { (sentence(m, t, x, o.compared)) }
-                    (days(m, t, x, line, o.compared))
-                }
+            @match shown {
+                Some((t, x, line)) => (days(m, t, x, line, o.compared)),
                 None if m.missing(o.trend) == UNREAD => {
                     p.muted { "This number could not be read right now. Reload the page in a moment." }
                 }
@@ -434,7 +439,7 @@ fn struggle(pid: &str, health: Option<&FeatureHealth>) -> Markup {
                 div.title-row {
                     h2 #struggle-h { "Where people struggle" }
                     (bubble("struggle-about", "this list", html! {
-                        "The sessions it touched, out of the recorded ones of the last " (FRICTION_DAYS) " days. The change is that of their share of the sessions on that page, against the " (FRICTION_DAYS) " days before."
+                        "The sessions it touched, out of the recorded ones of the last " (FRICTION_DAYS) " days. The arrow is how their share of the sessions on that page moved against the " (FRICTION_DAYS) " days before: flat when nothing clearly changed, absent when nothing was recorded then."
                     }))
                 }
                 span.muted.small { "Last " (FRICTION_DAYS) " days" }
@@ -457,11 +462,11 @@ fn friction(pid: &str, g: &Group) -> Markup {
     let n = g.examples.len();
     html! {
         span.fv-n { strong.num { (compact(g.sessions as i64)) } span.sr-only { @if g.sessions == 1 { " session: " } @else { " sessions: " } } }
+        span.fv-change { (friction_change(g)) }
         span.fv-what {
             span { (crate::struggle::what(g)) }
             code { (g.page.as_deref().unwrap_or(BEFORE_FIRST_PAGE)) }
         }
-        span.fv-change { (friction_change(g)) }
         @if n > 0 {
             span.fv-watch {
                 span aria-hidden="true" { (icon("play")) "Watch" }
@@ -476,7 +481,7 @@ fn friction(pid: &str, g: &Group) -> Markup {
 /// How the share of its page's sessions moved.
 fn friction_change(g: &Group) -> Markup {
     let Some(was) = g.before.share else {
-        return html! { span.muted.small { "No recording before" } };
+        return html! { span.sr-only { "No recording before. " } };
     };
     if g.before.sessions == 0 {
         return html! { span.fv-new { "New" } };
@@ -485,10 +490,7 @@ fn friction_change(g: &Group) -> Markup {
         .interval
         .is_some_and(|(low, high)| low > 0.0 || high < 0.0);
     let change = Some(Change { before: was, clear });
-    html! {
-        (trend_arrow(g.share, change))
-        span.small.muted aria-hidden="true" { (change_words(g.share, change)) }
-    }
+    html! { span title=(change_words(g.share, change)) { (trend_arrow(g.share, change)) } }
 }
 
 /// The performance of its pages, the slowest first.
@@ -498,7 +500,7 @@ fn pages(health: Option<&FeatureHealth>) -> Markup {
             || (h.pages.is_empty() && h.unread.contains(&Unread::Pages))
     };
     html! {
-        section.card aria-labelledby="its-pages-h" {
+        section.card.fv-pages aria-labelledby="its-pages-h" {
             div.title-row {
                 h2 #its-pages-h { "Performance of its pages" }
                 (bubble("its-pages-about", "this list", html! {
@@ -517,11 +519,15 @@ fn pages(health: Option<&FeatureHealth>) -> Markup {
 }
 
 fn page(p: &PageHealth) -> Markup {
-    let share = p.performance.as_ref().and_then(|v| v.share);
+    let Some(share) = p.performance.as_ref().and_then(|v| v.share) else {
+        return html! {
+            div.bd-row { span.bd-top { span.bd-name { (p.path) } span.muted.small { "Not measured" } } }
+        };
+    };
     breakdown_row(&Breakdown {
         name: &p.path,
-        fill: share.unwrap_or(0.0),
-        number: &share.map_or_else(|| "Not measured".to_owned(), pct),
+        fill: share,
+        number: &pct(share),
         note: &heaviest(p).unwrap_or_default(),
         tone: Tone::Use,
         href: None,

@@ -11,6 +11,7 @@ use openlens_engine::{Origin, ReleaseMarker};
 
 use super::*;
 use crate::draw::Tone;
+use crate::list_cells::{Column, bar_cell, cell, fold, names, said_cell};
 use crate::measure::{Chart, Day, GoalLine, Release, big_chart};
 use crate::rows::{Choice, ListLine, copy_text, line_title, list_line, segmented};
 
@@ -93,13 +94,12 @@ pub fn errors(p: &ProjectInfo<'_>, b: &Board, f: &Filters, v: &ErrorsView<'_>) -
                         strong { (compact(s.period.errored)) } " of " (sessions(s.period.sessions)) " met one, "
                     }
                     (days_read(&list.period.from, &list.period.to)) "."
-                    @if let Some(href) = &today { " Today is not in it: " a href=(href) { "see today" } "." }
+                    @if let Some(href) = &today { " " a href=(href) { "See today" } }
                 },
                 actions: html! {},
             }))
             (curve(v))
-            div.list-tools { (segmented("Where the errors are raised", &origins)) }
-            (groups(p, f, v))
+            (groups(p, f, v, &segmented("Where the errors are raised", &origins)))
             @if !unread.is_empty() {
                 p.alert role="alert" { "Could not be read now: " (unread.join(", ")) "." }
             }
@@ -217,11 +217,18 @@ fn chart(s: &Sessions, v: &ErrorsView<'_>, goal: Option<&str>) -> Markup {
     })
 }
 
-/// The errors, in two lists when the app has a release.
-fn groups(p: &ProjectInfo<'_>, f: &Filters, v: &ErrorsView<'_>) -> Markup {
+/// The columns of the errors that still happen, and of the others.
+const SESSIONS: Column<'static> = ("Sessions", true);
+const PER_DAY: Column<'static> = ("Per day", true);
+const WHEN: Column<'static> = ("When", true);
+const LAST_SEEN: Column<'static> = ("Last seen", true);
+
+/// The errors, in two lists when the app has a release. `origins` chooses
+/// where they are raised.
+fn groups(p: &ProjectInfo<'_>, f: &Filters, v: &ErrorsView<'_>, origins: &Markup) -> Markup {
     let list = v.list;
     if list.unread.iter().any(|u| u.part == Part::Groups) {
-        return not_read("Errors");
+        return html! { div.list-tools { (origins) } (not_read("Errors")) };
     }
     if list.groups.is_empty() {
         let none = match list.origin {
@@ -231,23 +238,25 @@ fn groups(p: &ProjectInfo<'_>, f: &Filters, v: &ErrorsView<'_>) -> Markup {
                 "No server errors in this period. A server SDK sends them (see sdk/SERVER.md)."
             }
         };
-        return empty_state("alert", none, None);
+        return html! { div.list-tools { (origins) } (empty_state("alert", none, None)) };
     }
     let release = list.newest_release.as_ref();
     let quiet = |g: &&ListedError| g.seen_since_release == Some(false);
     let (gone, still): (Vec<&ListedError>, Vec<&ListedError>) = list.groups.iter().partition(quiet);
+    let most = list.groups.iter().map(|g| g.group.sessions).max();
+    let most = most.unwrap_or(1).max(1);
     let shown = |of: &[&ListedError], gone: bool| {
         let key = if gone { "gone" } else { "still" };
+        let columns: &[Column<'_>] = if gone {
+            &[SESSIONS, LAST_SEEN]
+        } else {
+            &[SESSIONS, PER_DAY, WHEN]
+        };
         html! {
             div.err-list {
-                div.err-heads aria-hidden="true" {
-                    span { "Error" }
-                    span.err-n { "Sessions" }
-                    @if gone { span.err-when { "Last seen" } }
-                    @else { span.err-days { "Per day" } span.err-when { "Began" } }
-                }
+                (names("Error", columns))
                 @for (i, g) in of.iter().enumerate() {
-                    (line(p, f, release, g, (format!("err-{key}-{}", i + 1).as_str(), gone)))
+                    (line(p, f, release, g, most, (format!("err-{key}-{}", i + 1).as_str(), gone)))
                 }
             }
         }
@@ -255,12 +264,15 @@ fn groups(p: &ProjectInfo<'_>, f: &Filters, v: &ErrorsView<'_>) -> Markup {
     let listed = list.groups.len() as i64;
     html! {
         section.card aria-labelledby="err-still" {
-            h2 id="err-still" { (if release.is_some() { "Still happening" } else { "Errors" }) }
-            p.muted.small {
-                "The most sessions first."
-                @if let Some(n) = list.groups_total.filter(|n| *n > listed) {
-                    " Of " (compact(n)) " errors, the " (listed) " with the most sessions are on this page."
-                }
+            div.title-row {
+                h2 id="err-still" { (if release.is_some() { "Still happening" } else { "Errors" }) }
+                (crate::glossary::bubble("err-list-about", "this list", html! {
+                    "The errors met by the most sessions come first. The small bars are the days of an error, drawn against its worst day."
+                }))
+            }
+            div.list-head { (origins) }
+            @if let Some(n) = list.groups_total.filter(|n| *n > listed) {
+                p.muted.small { "Of " (compact(n)) " errors, the " (listed) " with the most sessions are on this page." }
             }
             @if still.is_empty() {
                 p { "None of these errors came back since the newest release." }
@@ -286,16 +298,17 @@ fn second(t: &str) -> String {
     t.get(..19).unwrap_or(t).replace(' ', "T")
 }
 
-/// A word on when an error began.
-fn began(g: &ListedError, release: Option<&NewestRelease>, tz: &str) -> String {
+/// A word on when an error began. The red says the same as "New".
+fn began(g: &ListedError, release: Option<&NewestRelease>, tz: &str) -> Markup {
     let first = local_time(&g.group.first_seen, tz, false);
-    let day = crate::tables::day_label(first.get(..10).unwrap_or(&first));
+    let day = first.get(..10).unwrap_or(&first);
+    let day = days_read(day, day);
     match release {
         Some(r) if second(&g.group.first_seen) >= second(&r.first_seen) => {
-            format!("New since {}", r.release)
+            html! { span.tone-text.tone-worse { "New since " (r.release) } }
         }
-        _ if g.first_seen_before => format!("Before {day}"),
-        _ => format!("Since {day}"),
+        _ if g.first_seen_before => html! { "Before " (day) },
+        _ => html! { "Since " (day) },
     }
 }
 
@@ -318,12 +331,14 @@ fn counts(v: &[(String, i64)]) -> String {
 }
 
 /// One error: its message, its place, its sessions and when, then what helps
-/// to act on it. `id` is its element's, `gone` for one of the second list.
+/// to act on it. `most` is the largest number of sessions of the page, `id`
+/// its element's, `gone` for one of the second list.
 fn line(
     p: &ProjectInfo<'_>,
     f: &Filters,
     release: Option<&NewestRelease>,
     l: &ListedError,
+    most: i64,
     (id, gone): (&str, bool),
 ) -> Markup {
     let g = &l.group;
@@ -333,16 +348,15 @@ fn line(
     let points: Vec<Option<f64>> = l.days.iter().flatten().map(|n| Some(*n as f64)).collect();
     let met = sessions(g.sessions);
     let cells = html! {
-        span.err-mark { (icon("alert")) }
         (line_title(&message, place))
-        span.err-n { strong.num { (compact(g.sessions)) } span.sr-only { " sessions" } }
+        (bar_cell(SESSIONS.0, &compact(g.sessions), g.sessions as f64 / most as f64, Tone::Ink))
         @if gone {
-            span.err-when.small { span.sr-only { "Last seen " } (last) }
+            (cell(LAST_SEEN, html! { (last) }))
         } @else {
-            span.err-days {
-                @if !points.is_empty() { (crate::shapes::day_bars(&format!("{met} over the period"), &points, Tone::Use)) }
-            }
-            span.err-when.small { (began(l, release, &f.tz)) }
+            (said_cell(PER_DAY, html! {
+                @if !points.is_empty() { (crate::shapes::day_bars(&format!("{met} over the period"), &points, Tone::Worse)) }
+            }))
+            (said_cell(WHEN, began(l, release, &f.tz)))
         }
     };
     let mut facts = vec![
@@ -463,17 +477,19 @@ fn beside(p: &ProjectInfo<'_>, f: &Filters, v: &ErrorsView<'_>) -> Markup {
     if said.is_empty() && v.dependencies.is_none() {
         return html! {};
     }
-    html! {
-        details.card.err-beside aria-labelledby="err-beside" {
-            summary {
-                h2 id="err-beside" { "Requests that failed" }
-                span.muted.small { (if said.is_empty() { "None measured".to_owned() } else { said.join(", ") }) }
-            }
+    let note = if said.is_empty() {
+        "None measured".to_owned()
+    } else {
+        said.join(", ")
+    };
+    let body = html! {
+        div.err-beside {
             @if let Some(r) = failed.filter(|r| r.failed + r.interrupted > 0) { (failed_requests(r, &f.tz)) }
             @if let Some(r) = routes { (server_routes(p.id, r)) }
             @if let Some(d) = v.dependencies { (crate::dependencies_table::dependencies(d)) }
         }
-    }
+    };
+    fold("Requests that failed", &note, body, false)
 }
 
 /// The browser's failed requests on the Errors page (#971): the real

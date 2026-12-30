@@ -28,10 +28,8 @@
   .replay-size { display: block; padding: 8px 12px; color: var(--muted); font-size: 13px; }
   .comments summary { cursor: pointer; font-weight: 600; } .comments details[open] > summary { margin-bottom: 10px; }
   .same-error { margin-top: 18px; } .same-error h2 { margin-bottom: 10px; }
-  .same-list a.lline { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) minmax(0, 1.2fr) minmax(0, 1.2fr); } .same-list a > span { min-width: 0; overflow-wrap: anywhere; }
   @media (scripting: none) { .ol-loading { display: none; } }
   @media (max-width: 640px) {
-    .same-list a.lline { grid-template-columns: minmax(0, 1fr); }
     a.moment, .comments :is(summary, .btn, button) { min-height: 44px; } .comments summary { align-content: center; }
     a.ol-c-at { display: inline-flex; align-items: center; min-height: 44px; min-width: 44px; }
   }

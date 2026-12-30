@@ -78,7 +78,6 @@ const FILES: &str = concat!(
     include_str!("../assets/css/v4_routes.css"),
     include_str!("../assets/css/v4_replays.css"),
     include_str!("../assets/css/v4_pages.css"),
-    include_str!("../assets/css/v4_forms.css"),
     include_str!("../assets/css/v4_flags.css"),
     include_str!("../assets/css/v4_surveys.css"),
     include_str!("../assets/css/v4_feedback.css"),

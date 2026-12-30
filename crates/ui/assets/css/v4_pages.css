@@ -2,28 +2,38 @@
 @layer components {
   .ll-names { display: flex; gap: 4px 24px; padding: 0 26px 8px 0; font-size: var(--step--1); color: var(--muted); }
   .ll-names > span:first-child { flex: 1 1 260px; }
-  :is(.ll-names > span + span, .ll-cell) { flex: 0 0 118px; min-width: 0; }
+  :is(.ll-names > span + span, .ll-cell) { flex: 0 1 118px; min-width: 0; }
   :is(.ll-names > span, .ll-cell).wide { flex-basis: 176px; }
-  .ll-cell { overflow-wrap: anywhere; }
-  .ll-bar { display: flex; align-items: center; gap: 10px; } .ll-bar strong { flex: 0 0 48px; }
+  .ll-cell { overflow-wrap: anywhere; } .ll-title code { font-size: .94em; }
+  .ll-bar { display: flex; align-items: center; gap: 12px; } .ll-bar strong { flex: 0 0 64px; text-align: right; font-size: 17px; font-weight: 600; }
+  /* The column of the bars, the first beside the title. */
+  .card:has(.ll-bar) :is(.ll-names > :nth-child(2), .ll-title + .ll-cell) { flex-basis: 292px; } .card:has(.ll-bar) .ll-names > :nth-child(2) { padding-left: 76px; }
+  .marks rect { fill: var(--c); } .marks text { font-size: 11px; fill: var(--muted); }
   /* A list sent before its slow column: the whole page takes its place. */
   .list-waiting:not(:last-child) { display: none; }
   /* A line and its switch, a button that posts. */
-  .ll-switched { display: grid; grid-template-columns: minmax(0, 1fr) 78px; gap: 0 14px; border-top: 1px solid var(--line-2); }
+  .ll-switched { display: grid; grid-template-columns: minmax(0, 1fr) 74px; border-top: 1px solid var(--line-2); }
   .ll-switched:has(> .ll-names) { border-top: 0; } .ll-switched > .lline { border-top: 0; }
-  .ll-switch { padding-top: 12px; } .ll-names + .ll-switch { padding-top: 0; }
+  .ll-switched > :first-child { grid-area: 1 / 1 / 2 / -1; } .ll-switched :is(.ll-names, .lline > summary, a.lline) { padding-right: 144px; }
+  .ll-switch { grid-area: 1 / 2; align-self: start; padding-top: 10px; translate: -44px; } .ll-names + .ll-switch { padding-top: 0; }
   .sw-btn { display: inline-flex; align-items: center; gap: 8px; min-width: 68px; min-height: 36px; padding: 0; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; }
   .sw-btn::before { content: ""; width: 36px; height: 20px; border-radius: 10px; background: radial-gradient(circle 8px at 10px 50%, var(--surface) 95%, transparent) var(--muted); }
   .sw-btn[aria-checked=true]::before { background: radial-gradient(circle 8px at 26px 50%, var(--surface) 95%, transparent) var(--ink); }
-  .list-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 16px; margin: 0 0 16px; }
+  .list-head { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 12px; margin: 0 0 16px; }
   .list-head .search-row { flex: 0 1 420px; }
-  @media (min-width: 641px) { .ll-name { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; } }
+  .choice .icon { color: var(--muted); }
+  @media (min-width: 641px) { :is(.lline > summary, a.lline, .ll-row):has(> .ll-cell) { flex-wrap: nowrap; } .ll-name { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; } }
   @media (max-width: 640px) {
     .ll-names, .ll-names + .ll-switch { display: none; } .sw-btn { min-height: 44px; }
-    .lline .ll-title { flex-basis: 100%; }
+    /* The title and its arrow, the number and its bar, then the other values on one line. */
+    :is(.lline > summary, a.lline, .ll-row):has(> .ll-cell) { justify-content: space-between; gap: 4px 14px; padding: 12px 0; }
+    :is(.lline > summary, a.lline):has(> .ll-cell) > .icon:last-child { top: 14px; }
+    .lline .ll-title:has(~ .ll-cell) { flex-basis: 100%; padding-right: 26px; }
     .lline :is(.ll-cell, .ll-cell.wide) { flex: 0 1 auto; font-size: var(--step--1); }
-    .lline .ll-bar { display: inline-flex; min-width: 0; } .lline .ll-bar strong { flex: none; } .lline .ll-bar .thin { width: 72px; flex: none; }
+    .lline .ll-title ~ .ll-cell:has(> .ll-bar) { flex: 1 1 100%; } .lline .ll-bar strong { flex: none; }
     .ll-name { color: var(--muted); }
-    .list-head > * { flex: 1 1 100%; }
+    .ll-switched :is(.lline > summary, a.lline) { min-height: 66px; padding-right: 0; }
+    .ll-switch { align-self: end; justify-self: end; padding: 0; translate: 0; } .ll-switched .ll-cell:nth-last-child(2) { padding-right: 82px; }
+    .list-head .search-row { flex: 1 1 100%; }
   }
 }

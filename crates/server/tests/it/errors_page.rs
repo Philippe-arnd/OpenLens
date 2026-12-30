@@ -44,7 +44,7 @@ async fn an_error_not_seen_since_the_newest_release_is_in_the_second_list() {
         panic!("one list only: {html}")
     };
     assert!(still.contains("Still happening") && still.contains("new one"));
-    assert!(still.contains("New since v2") && !still.contains("old one"));
+    assert!(still.contains("tone-worse\">New since v2") && !still.contains("old one"));
     assert!(gone.contains("old one") && gone.contains("Last seen"));
     // The text for the agent can be selected; its button waits for a script.
     assert!(html.contains("Text for your agent") && html.contains(r#"copy" type="button" hidden"#));

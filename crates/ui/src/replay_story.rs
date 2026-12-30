@@ -10,6 +10,8 @@ use openlens_engine::session_digest::story::{self, Part, Tally};
 use openlens_engine::session_digest::{Kind, Moment};
 
 use super::*;
+use crate::list_cells::{and_list, bar_cell, names, said_cell};
+use crate::replays_page::{ENDED, HAPPENED, USED, clock};
 
 /// What the replay page shows beside the player.
 #[derive(Debug, Clone, Copy)]
@@ -111,7 +113,7 @@ pub(crate) fn header(p: &ProjectInfo<'_>, who: &str, v: &ReplayView<'_>, session
         div.page-head.replay-head {
             div {
                 h1 { (who) @if let Some(r) = rec { ", " (when(r.started, v.tz)) } }
-                @if !facts.is_empty() { p { (facts.join(" · ")) } }
+                @if !facts.is_empty() { p { (facts.join(", ")) } }
             }
             div.actions {
                 a.btn href=(profile) { (icon("user")) (label) }
@@ -136,9 +138,9 @@ fn look(m: &Moment) -> (&'static str, bool) {
         Kind::Input => ("edit", false),
         Kind::Correction => ("undo", false),
         Kind::Idle => ("clock", false),
-        Kind::Error => ("circle-alert", true),
+        Kind::Error => ("alert", true),
         Kind::FailedRequest if m.interrupted => ("gap", false),
-        Kind::FailedRequest => ("alert", true),
+        Kind::FailedRequest => ("circle-alert", true),
         Kind::Scroll => ("arrow-down", false),
         Kind::End => ("logout", false),
         Kind::SearchNoResult => ("search", false),
@@ -152,7 +154,12 @@ fn look(m: &Moment) -> (&'static str, bool) {
 pub(crate) fn panel(base: &str, v: &ReplayView<'_>) -> Markup {
     html! {
         aside.card.story #ol-story aria-labelledby="story-h" {
-            h2 #story-h { "What happened" }
+            div.title-row {
+                h2 #story-h { "What happened" }
+                (crate::glossary::bubble("story-about", "this list", html! {
+                    "Click a moment to jump there. Built from the session's events; no recorded text is shown."
+                }))
+            }
             @match v.digest {
                 Err(why) => p.muted { "Not available for this session: " (why) },
                 Ok(d) => {
@@ -176,7 +183,6 @@ pub(crate) fn panel(base: &str, v: &ReplayView<'_>) -> Markup {
                     @if d.truncated > 0 {
                         p.muted.small { "The first " (d.moments.len()) " moments are listed; " (d.truncated) " more are left out." }
                     }
-                    p.muted.small { "Click a moment to jump there. Built from the session's events; no recorded text is shown." }
                 }
             }
         }
@@ -210,9 +216,25 @@ pub(crate) fn same_error(p: &ProjectInfo<'_>, v: &ReplayView<'_>) -> Markup {
             @if d.same_error.is_empty() {
                 p.muted { "No other recorded session met it in the last 14 days." }
             } @else {
-                div.same-list { @for s in &d.same_error { (same_line(p, v, s, longest)) } }
+                (names("Who", &[HAPPENED, USED, ENDED]))
+                @for s in &d.same_error { (same_line(p, v, s, longest)) }
             }
         }
+    }
+}
+
+/// How such a session ended, as in the list of the sessions.
+fn ended(s: &SameError) -> Markup {
+    let left: Vec<Markup> = s
+        .reached
+        .iter()
+        .filter(|t| !t.reached)
+        .map(|t| html! { (t.feature) })
+        .collect();
+    html! {
+        @if s.reached.is_empty() { "Not known" }
+        @else if left.is_empty() { "Finished" }
+        @else { "Did not finish " (and_list(&left)) }
     }
 }
 
@@ -222,26 +244,20 @@ fn same_line(p: &ProjectInfo<'_>, v: &ReplayView<'_>, s: &SameError, longest: i6
     let rec = v.recordings.iter().find(|r| r.session_id == s.session);
     let who = rec.map_or("A visitor", |r| r.distinct_id.as_str());
     let at = rec.map_or_else(|| s.started.clone(), |r| when(r.started, v.tz));
+    let at = match s.tally.filter(|t| t.frictions > 0) {
+        Some(t) => format!("{at}, {}", struggles(t.frictions)),
+        None => at,
+    };
     let share = crate::draw::ratio(s.secs as f64, longest as f64);
     crate::rows::link_line(
         &format!("/p/{}/replays/{}", p.id, url_enc(&s.session)),
         html! {
             (crate::rows::line_title(who, &at))
-            span.same-long {
-                (length(s.secs))
-                @if let Some(t) = s.tally.filter(|t| t.frictions > 0) { span.muted.small { " · " (struggles(t.frictions)) } }
-                (crate::draw::thin_bar(share, crate::draw::Tone::Quiet))
-            }
-            span.same-used { span.muted.small { "Used " }
+            (bar_cell(HAPPENED.0, &clock(s.secs), share, crate::draw::Tone::Quiet))
+            (said_cell(USED, html! {
                 @if s.features.is_empty() { span.muted { "Not known" } } @else { (s.features.join(", ")) }
-            }
-            span.same-end { span.muted.small { "In the end " }
-                @if s.reached.is_empty() { span.muted { "Not known" } }
-                @for (i, t) in s.reached.iter().enumerate() {
-                    @if i > 0 { ", " }
-                    (if t.reached { "finished " } else { "did not finish " }) (t.feature)
-                }
-            }
+            }))
+            (said_cell(ENDED, html! { span.muted { (ended(s)) } }))
         },
     )
 }
@@ -363,7 +379,7 @@ mod tests {
             same.contains("Other sessions with the same error") && same.contains("/replays/s2")
         );
         assert!(same.contains("Pay the cart, Search"), "{same}");
-        assert!(same.contains("did not finish Pay the cart"), "{same}");
+        assert!(same.contains("Did not finish Pay the cart"), "{same}");
     }
 
     /// Struggle is grey with its own icon and its word; only an error that

@@ -13,7 +13,7 @@ use crate::feature_dots::{Dot, changes_words, feature_dots};
 use crate::feature_line::{Change, Finished, bar, change_words, longest_of, ring, trend_arrow};
 use crate::features::ticks;
 use crate::filter_bar::kept_href;
-use crate::rows::{Choice, copy_text, segmented};
+use crate::rows::{Choice, choice_menu, copy_text};
 use crate::*;
 
 /// The order of the list.
@@ -185,7 +185,7 @@ pub fn features_page(v: &FeaturesView<'_>) -> Markup {
                             "Used by: the share of the active people who used it. Finished: of them, how many reached the end. A change in green or magenta is clear: its 95% range leaves out zero. Changes: the files that the releases of the period changed."
                         }))
                     }
-                    (segmented("Order", &[
+                    (choice_menu("features-order", "Order", &[
                         choice("Most used first", hrefs[0].as_str(), FeatureOrder::Used),
                         choice("Most changed first", hrefs[1].as_str(), FeatureOrder::Changed),
                     ]))
@@ -263,7 +263,7 @@ fn list(v: &FeaturesView<'_>, lines: &[Line<'_>]) -> Markup {
     html! {
         div.fcosts {
             div.fcost-h aria-hidden="true" {
-                span {} span { "Used by" } span {} span { "Finished" } span { "Changes" }
+                span {} span { "Used by" } span {} span { "Of them, finished" } span { "Changes" }
             }
             @for l in lines { (line(v, l, longest)) }
         }
@@ -327,6 +327,8 @@ fn line(v: &FeaturesView<'_>, l: &Line<'_>, longest: f64) -> Markup {
         span.fc-files aria-hidden="true" {
             @match l.files() {
                 Some(n) => { span.num { (compact(n)) } span.fc-words { (if n == 1 { " change" } else { " changes" }) " to its code" } },
+                // Said once, above the list.
+                None if v.changes.effort_unknown.is_some() && !v.board.audience.is_solo() => span.muted { "—" },
                 None => { span.muted.small { "Not known" span.fc-words { ": changes to its code" } } },
             }
         }
