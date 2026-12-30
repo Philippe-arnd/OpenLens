@@ -71,7 +71,8 @@ async fn a_board_shows_the_blocks_it_could_read_and_names_the_other() {
     openlens_server::flush_now(&h.state).unwrap();
     let (owner, link) = (login_cookie(&h).await, board_link(&h).await);
     let vitals = "approx_percentile_cont(v, 0.75) AS p75, count(*) AS samples";
-    h.state.query = h.state.query.failing_for_tests(&[vitals]);
+    let works = h.state.query.clone();
+    h.state.query = works.failing_for_tests(&[vitals]);
 
     let r = get(&h, "/api/projects/default/board", None, true).await;
     assert_eq!(r.status(), StatusCode::OK);
@@ -86,10 +87,13 @@ async fn a_board_shows_the_blocks_it_could_read_and_names_the_other() {
     assert_ne!(r.status(), StatusCode::OK);
     assert!(body_text(r).await.contains("vitals"), "it says which");
 
+    // Home has no Web Vitals block; it says the same of one that it shows.
+    h.state.query = works.failing_for_tests(&["count(*) AS visits, "]);
     let why = "more memory than the server gives";
+    let note = "Could not be read now";
     let r = get(&h, "/p/default", Some(&owner), false).await;
     let html = body_text(r).await;
-    assert!(html.contains("Could not be read now: Web Vitals"), "{html}");
+    assert!(html.contains(note), "{html}");
     assert!(html.contains(why) && html.contains("Active people"));
     // Behind a link: the same, but why, and it is not kept.
     for _ in 0..2 {
@@ -97,7 +101,7 @@ async fn a_board_shows_the_blocks_it_could_read_and_names_the_other() {
         assert_eq!(r.status(), StatusCode::OK);
         assert_eq!(r.headers()["cache-control"], "no-store");
         let html = body_text(r).await;
-        assert!(html.contains("Could not be read now: Web Vitals"), "{html}");
+        assert!(html.contains(note), "{html}");
         assert!(!html.contains(why), "never why");
     }
 }

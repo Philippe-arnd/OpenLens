@@ -256,6 +256,7 @@ pub(super) fn full() -> Board {
             marker("v1", "2026-09-03 10:00"),
         ],
         curves: Some(curves(10)),
+        map_version: Some(1),
         ..Board::default()
     }
 }

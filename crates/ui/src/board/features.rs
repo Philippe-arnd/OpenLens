@@ -76,8 +76,31 @@ fn detail(b: &Board, x: &FeatureUse, total: i64) -> Markup {
     }
 }
 
+/// Without a feature map: what it is, and what to ask the agent for one. A
+/// shared page says only that there is none.
+fn no_map(p: &ProjectInfo<'_>) -> Markup {
+    html! {
+        @if shared() {
+            p.muted { "This app has no list of its features yet." }
+        } @else {
+            p {
+                "Your coding agent can read the features in the code of the app and write them in "
+                code { "openlens.features.yaml" }
+                ". Home then says which ones people use, and who finishes what they start. Paste this to your agent:"
+            }
+            (crate::rows::copy_text(
+                "map-prompt",
+                "What to ask your agent",
+                &crate::setup_progress::map_prompt(p.name, p.id),
+            ))
+            (crate::copy_button::script())
+        }
+    }
+}
+
 /// The card.
-pub(super) fn features(pid: &str, f: &Filters, b: &Board) -> Markup {
+pub(super) fn features(p: &ProjectInfo<'_>, f: &Filters, b: &Board) -> Markup {
+    let pid = p.id;
     // Over the active people of the same period: the board's window, or the
     // last 30 days.
     let total = b.window.as_ref().map_or(b.users.mau, |w| w.current.users);
@@ -126,8 +149,9 @@ pub(super) fn features(pid: &str, f: &Filters, b: &Board) -> Markup {
                     }
                 }
             }
+            @if b.map_version.is_none() { (no_map(p)) }
             @if lines.is_empty() {
-                p.muted { "No feature was used in this period." }
+                @if b.map_version.is_some() { p.muted { "No feature was used in this period." } }
             } @else {
                 @if let Some(said) = moves(b) { p { (said) } }
                 (states::unread(b, BoardBlock::FeatureMoves))

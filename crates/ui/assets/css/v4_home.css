@@ -10,6 +10,7 @@
   .mrows h3 { margin: 0 0 6px; font-size: 14px; font-weight: 600; }
   .home-card { display: flex; flex-direction: column; gap: 10px; }
   .home-card p { margin: 0; }
+  .last-line { flex-flow: row wrap; align-items: center; justify-content: space-between; }
   /* One panel at a time, the one of the tile that is checked. A browser
      without :has() shows them all. */
   @supports selector(:has(a)) {

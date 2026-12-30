@@ -2,7 +2,7 @@
 //!
 //! `measures`: the four measures and the chart of the one chosen;
 //! `features`: what people use; `states`: what a part says when it has no
-//! number. Its other blocks went to the pages that own them (#1317), which
+//! number; `notices`: what needs someone now, and the last line. Its other blocks went to the pages that own them (#1317), which
 //! still draw them with the functions here.
 
 use crate::page_head::{PageHead, page_head};
@@ -17,6 +17,7 @@ mod friction;
 mod in_flight;
 mod lifecycle;
 mod measures;
+mod notices;
 mod now;
 mod seen;
 mod since;
@@ -86,18 +87,20 @@ pub fn board(
                     }
                     (crate::cost::unavailable_note(&b.unavailable_days))
                     @if let Some(p) = &b.population { (crate::population_note(&p.note)) }
+                    (notices::compares_from(b))
                     (behind_lines(b, &f.tz))
                     @if let Some(at) = b.long_computed_at.filter(|_| b.window.is_none()) {
                         (long_line(at, &["active people"], &f.tz))
                     }
                 }
                 @if let Some(s) = &b.since_visit { (since::strip(p.id, f, s)) }
+                (notices::notices(p.id, b))
                 (now::strip(p.id, f, b))
-                @if !shared() { (crate::rules_page::stopped_notice(p.id, b.alerts.as_ref().map_or(0, |a| a.stopped_alerts))) }
                 (measures::measures(p.id, f, b, open))
                 (seen::seen(b))
                 (findings::findings(p.id, f, b))
-                (features::features(p.id, f, b))
+                (features::features(p, f, b))
+                (notices::last_line(p.id, f, b, crate::shell::waiting_in(p.id)))
                 (friction::frictions(p.id, f, b))
                 (in_flight::in_flight(p.id, b))
                 (lifecycle::lifecycle(b))

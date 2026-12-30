@@ -152,6 +152,9 @@ pub(crate) fn whole(
             until: over.then(|| minute(today)),
             days: (today - from).num_days().max(1),
             label,
+            compares_from: first
+                .filter(|_| !compared)
+                .map(|d| (d + chrono::Duration::days(2 * asked)).to_string()),
             ..BoardWindow::default()
         },
         current: Span {
@@ -302,10 +305,21 @@ mod tests {
         assert!(!month.compared());
         assert!(!of("2026-11-05").compared(), "one day short");
         assert!(of("2026-11-04").compared());
+        // The day it says for the comparison is the first with one.
+        for first in ["2026-12-30", "2026-12-20", "2026-11-05"] {
+            let from = of(first).window.compares_from.unwrap();
+            let on = |d: NaiveDate| {
+                let now = d.and_time(chrono::NaiveTime::MIN).and_utc();
+                whole("UTC", DAYS, Some(day(first)), now).unwrap()
+            };
+            assert!(on(day(&from)).compared(), "{first}: {from}");
+            assert!(on(day(&from)).window.compares_from.is_none());
+            assert!(!on(day(&from) - chrono::Duration::days(1)).compared());
+        }
         // No data at all.
         let none = whole("UTC", DAYS, None, now).unwrap();
         assert_eq!(none.window.label, "Last 28 days");
-        assert!(!none.compared());
+        assert!(!none.compared() && none.window.compares_from.is_none());
     }
 
     #[test]
