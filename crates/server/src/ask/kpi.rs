@@ -91,6 +91,7 @@ mod tests {
             user_days: 40,
             share: Some(1.0),
             success_rate: Some(0.025),
+            success_of: 40,
             declared: true,
         };
         b.home.features = vec![
