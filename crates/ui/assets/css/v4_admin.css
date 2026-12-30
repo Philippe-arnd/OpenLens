@@ -1,0 +1,12 @@
+
+@layer components {
+  /* Team (#1424) */
+  .people { --cols: minmax(0, 1.6fr) 110px minmax(0, 1fr) 170px 44px; }
+  .member { display: flex; align-items: center; gap: 12px; min-width: 0; } .member .ll-title > span { display: block; }
+  /* Choices with a line of explanation. */
+  .picks { display: grid; gap: 4px; } .picks legend { margin-bottom: 6px; }
+  .picks label { display: flex; align-items: flex-start; gap: 10px; padding: 6px 0; font-weight: 400; } .picks label input { flex: none; margin-top: 4px; }
+  .picks label span > span { display: block; }
+  @media (max-width: 760px) { .people .lrow > :nth-child(1) { grid-column: 1; } .people .lrow > :nth-child(5) { grid-row: 1; grid-column: 2; } .people .lrow > :nth-child(n + 2):nth-child(-n + 4) { grid-column: 1 / -1; } }
+  @media (max-width: 640px) { .picks label { min-height: 44px; } }
+}

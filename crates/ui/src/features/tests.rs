@@ -214,14 +214,15 @@ fn the_survey_editor_posts_the_same_fields_with_one_answer_type_checked() {
 
 #[test]
 fn the_instance_forms_post_the_same_fields() {
-    let team = users(
-        &[],
-        &["d".to_owned()],
-        None,
-        "",
-        None,
-        &crate::FormErrors::new(),
-    )
+    let team = users(&TeamView {
+        rows: &[],
+        projects: &[("d".to_owned(), "D".to_owned())],
+        link: None,
+        q: "",
+        notice: None,
+        errors: &crate::FormErrors::new(),
+        tz: "UTC",
+    })
     .into_string();
     csp_clean(&team);
     assert_eq!(

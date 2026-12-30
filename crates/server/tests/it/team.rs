@@ -709,7 +709,7 @@ async fn team_crud_and_the_viewer_time_zone() {
             .to_vec(),
     )
     .unwrap();
-    assert!(html.contains("ana@example.com") && html.contains("active"));
+    assert!(html.contains("ana@example.com") && html.contains("Last sign-in"));
 
     // Her own time zone drives what she reads.
     assert_eq!(

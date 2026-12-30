@@ -104,6 +104,7 @@ mod subtraction;
 mod survey_access;
 mod survey_texts;
 mod team;
+mod team_page;
 mod teams;
 mod themes_erasure;
 mod time_zone;
