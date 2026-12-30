@@ -85,7 +85,7 @@ mod nav_drawer;
 mod next_actions;
 mod orders;
 mod product_memory;
-pub use orders::{OrderRule, OrdersView, orders_section};
+pub use orders::{OrderRule, OrdersView, orders_line};
 mod palette_script;
 mod password_toggle;
 mod player_assets;

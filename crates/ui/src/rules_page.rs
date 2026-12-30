@@ -59,6 +59,8 @@ pub struct RulesPage<'a> {
     pub done: Option<&'a str>,
     /// Why the rules cannot be read, when only the form can show.
     pub rules_lost: Option<&'a str>,
+    /// What OpenLens may do by itself; none when it is not read.
+    pub orders: Option<&'a crate::OrdersView>,
     /// The rule being added or changed, in a dialog over the page.
     pub form: Option<&'a RuleForm<'a>>,
 }
@@ -196,8 +198,9 @@ pub fn rules_page(p: &ProjectInfo<'_>, v: &RulesPage<'_>) -> Markup {
             }
             (drafts(&base, v))
             (always(p, v))
+            @if let Some(o) = v.orders { (crate::orders::orders_section(p, o)) }
             (folded(&base, v))
-            @if let Some(f) = v.form { (rule_dialog(&base, f, &kept(&base, f.key, v))) }
+            @if let Some(f) = v.form { (rule_dialog(&base, f, v.orders.is_some_and(|o| f.known && o.uses(f.key)), &kept(&base, f.key, v))) }
         },
     )
 }

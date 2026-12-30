@@ -10,6 +10,9 @@
   .s-act { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; } .s-act form { margin: 0; }
   .always > li { display: flex; align-items: center; gap: 12px; padding: 10px 0; border-top: 1px solid var(--line-2); } .always > li > .icon { flex: none; color: var(--muted); }
   .rules-end summary { cursor: pointer; font-weight: 600; } .rules-end > * + * { margin-top: 12px; }
+  .orders { list-style: none; margin: 0 0 14px; padding: 0; } .orders p { margin: 2px 0; } .orders form { margin: 0; }
+  .orders > li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 24px; padding: 12px 0; border-top: 1px solid var(--line-2); }
+  .orders > li:first-child { border-top: 0; } .o-what { flex: 1 1 260px; min-width: 0; overflow-wrap: anywhere; }
   /* The dialog of a rule, over the page. */
   .scrim.dock > .action-dialog[open] { position: relative; inset: auto; margin: 0; width: min(620px, 100%); max-width: none; max-height: none; }
   .scrim.dock > .action-dialog > p { margin: -10px 0 14px; }
@@ -25,6 +28,6 @@
     .scrim.dock :is(.btn, summary, label.check, .seg label) { min-height: 44px; } .scrim.dock summary { align-content: center; }
     .rules .lline > summary { grid-template-columns: minmax(0, 1fr) auto; } .rules :is(.ll-title, .r-now) { grid-column: 1 / -1; }
     .suggest > li { grid-template-columns: minmax(0, 1fr); } .s-act { justify-content: flex-start; }
-    :is(.s-act, .rules .ll-actions) .btn { min-height: 44px; } :is(.rules-end, .rules .ll-more) summary { min-height: 44px; align-content: center; }
+    :is(.s-act, .rules .ll-actions, .orders) .btn { min-height: 44px; } :is(.rules-end, .rules .ll-more) summary { min-height: 44px; align-content: center; }
   }
 }

@@ -134,9 +134,9 @@ fn hour(name: &str, hours: std::ops::RangeInclusive<u8>, value: Option<u8>) -> M
     }
 }
 
-/// The dialog. `kept` is what a stored rule adds under the form. Its cross
+/// The dialog. `held`: an order waits for this rule. `kept` is what a stored rule adds under the form. Its cross
 /// and its *Cancel* are links to the page: without a script they close it.
-pub(crate) fn rule_dialog(base: &str, f: &RuleForm<'_>, kept: &Markup) -> Markup {
+pub(crate) fn rule_dialog(base: &str, f: &RuleForm<'_>, held: bool, kept: &Markup) -> Markup {
     let title = if f.known { "Edit a rule" } else { "Add a rule" };
     let free = f.error.is_none() && f.tried.is_none();
     html! {
@@ -147,6 +147,7 @@ pub(crate) fn rule_dialog(base: &str, f: &RuleForm<'_>, kept: &Markup) -> Markup
                 div.dialog-x { a.btn.ghost href=(base) data-close aria-label="Close" { (icon("close")) } }
                 p.muted.small { @if f.known { code { (f.key) } " · " } "Production only." }
                 @if let Some(e) = f.error { p.alert tabindex="-1" autofocus role="alert" { (e) } }
+                @if held { p.alert { "OpenLens acts by itself when this rule fires. If you change the rule, it stops acting until someone switches a new order on." } }
                 form method="post" action=(base) {
                     @if f.known { input type="hidden" name="key" value=(f.key); input type="hidden" name="known" value="1"; }
                     (first(f, free))
@@ -353,7 +354,7 @@ mod tests {
     use openlens_engine::rules::replay::Replay;
 
     fn dialog(f: &RuleForm<'_>) -> String {
-        rule_dialog("/p/shop/rules", f, &html! {}).into_string()
+        rule_dialog("/p/shop/rules", f, false, &html! {}).into_string()
     }
 
     /// The tag of the *More options* fold.

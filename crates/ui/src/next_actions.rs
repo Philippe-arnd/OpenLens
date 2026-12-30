@@ -184,8 +184,8 @@ fn decision(d: &Decision, pid: &str, admin: bool) -> Markup {
 }
 
 /// The page (#1091, D-236): the decisions waiting, a few at a time, then
-/// what was already decided, collapsed, then the standing orders
-/// ([`orders_section`]).
+/// what was already decided, collapsed, then where the standing orders are
+/// ([`orders_line`]).
 pub fn next_actions(p: &ProjectInfo<'_>, v: &Inbox, admin: bool, orders: &Markup) -> Markup {
     let cols: Vec<crate::tables::Col<'_>> = [
         crate::tables::Col::Shown("Action"),

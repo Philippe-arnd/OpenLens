@@ -14,7 +14,7 @@ pub(super) const ROUTES: &[super::Route] = &[
         "GET",
         "/api/projects/{project}/orders",
         "read",
-        "Standing orders (#1090): what an admin allowed OpenLens to switch off by itself when an alert rule fires. Per order: `state` (`on`, `blocked`, `used_up`, `ended`, `stopped`) and `why`, the order in `words`, its `rule`, `reaction` (`flag_off`, `survey_pause`, `mood_pause`) and `target`, `ends_at`, `max_runs`, and its `runs` (`at`, `cause`, `done`, `undone_at`, `can_undo`). Only a signed-in admin of every project switches one on, stops it or undoes a run, on the Next actions page; an agent files `orders.set` as an approval request.",
+        "Standing orders (#1090): what an admin allowed OpenLens to switch off by itself when an alert rule fires. Per order: `state` (`on`, `blocked`, `used_up`, `ended`, `stopped`) and `why`, the order in `words`, its `rule`, `reaction` (`flag_off`, `survey_pause`, `mood_pause`) and `target`, `ends_at`, `max_runs`, and its `runs` (`at`, `cause`, `done`, `undone_at`, `can_undo`). Only a signed-in admin of every project switches one on, stops it or undoes a run, on the Alert rules page; an agent files `orders.set` as an approval request.",
     ),
     (
         "GET",

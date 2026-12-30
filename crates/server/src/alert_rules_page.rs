@@ -16,7 +16,7 @@ use openlens_engine::commands::rules::{
 use openlens_engine::commands::{Command, Error, Host};
 use openlens_engine::rules::drafts::Drafts;
 use openlens_meta::Project;
-use openlens_ui::{AlwaysOn, ProjectInfo, RuleForm, RulesPage};
+use openlens_ui::{AlwaysOn, OrdersView, ProjectInfo, RuleForm, RulesPage};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
@@ -91,6 +91,14 @@ fn always(state: &AppState, project: &str) -> Option<AlwaysOn> {
     })
 }
 
+/// What OpenLens may do by itself; the rules stay when it cannot be read.
+fn orders(state: &AppState, headers: &HeaderMap, project: &str) -> OrdersView {
+    crate::orders::view(state, headers, project).unwrap_or_else(|e| OrdersView {
+        unavailable: Some(e.to_string()),
+        ..OrdersView::default()
+    })
+}
+
 /// What the page shows, read once.
 #[derive(Default)]
 struct Loaded {
@@ -107,6 +115,7 @@ struct Loaded {
     always: Option<AlwaysOn>,
     admin: bool,
     tz: String,
+    orders: Option<OrdersView>,
     /// Why the rules cannot be read.
     lost: Option<String>,
 }
@@ -136,6 +145,7 @@ impl Loaded {
             always: always(state, &p.id),
             admin: crate::auth::viewer(state, headers).is_some_and(|v| v.admin),
             tz: crate::auth::tz_for(state, headers),
+            orders: Some(orders(state, headers, &p.id)),
             ..Self::default()
         };
         // Each rule's own changes, then those of the rules removed.
@@ -192,6 +202,7 @@ impl Loaded {
             always: self.always,
             admin: self.admin,
             tz: &self.tz,
+            orders: self.orders.as_ref(),
             rules_lost: self.lost.as_deref(),
             ..RulesPage::default()
         }
