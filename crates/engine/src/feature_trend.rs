@@ -286,7 +286,7 @@ pub async fn read(
         .current_key(key)
         .and_then(|k| m.features.iter().find(|x| x.key == k))
         .ok_or(EngineError::InvalidFilter("no such feature in the map"))?;
-    let now = Utc::now();
+    let now = crate::period::clock();
     let q = &q.with_params(&f.params()?);
     let daily = q.daily(project).await?;
     let mut f = f.clone();
