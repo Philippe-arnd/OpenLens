@@ -230,7 +230,9 @@ pub(crate) fn nav_entry(p: &ProjectInfo<'_>, g: &NavGroup, current: Option<&str>
     html! {
         a href={ "/p/" (p.id) (g.tabs[0].0) } title=(g.label) aria-current=[(current == Some(g.label)).then_some("page")] aria-label=[name] {
             (icon(g.icon)) span.label { (g.label) }
-            @if let Some(n) = waiting { span.nav-count aria-hidden="true" { @if n > 99 { "99+" } @else { (n) } } }
+            // The space keeps the name and the number two words, as the
+            // accessible name says them.
+            @if let Some(n) = waiting { " " span.nav-count aria-hidden="true" { @if n > 99 { "99+" } @else { (n) } } }
         }
     }
 }
