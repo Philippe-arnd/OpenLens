@@ -88,7 +88,7 @@ To check the ref too, add `--source-branch main` for a build release or a releas
   | [Coolify](coolify.md#updates), [other panels](panels.md) | a redeploy pulls the channel tag again | by hand |
 
   When the new release changed the data format, the previous version refuses the data. Only `openlens-update` then restores the upgrade backup by itself; the guides say how to do it by hand elsewhere.
-- **The dashboard footer** says *Update available: vX.Y.Z*, from a daily check of GitHub's public releases API. It sends nothing about the install. `OPENLENS_UPDATE_CHECK=off` disables it.
+- **The bottom of every page** says *Update available: vX.Y.Z*, from a daily check of GitHub's public releases API. It sends nothing about the install. `OPENLENS_UPDATE_CHECK=off` disables it.
 
 ## Backups
 
@@ -210,7 +210,7 @@ Cron and background jobs check in at `POST /check-in/<project-key>/<slug>`, or `
 
 ## Environments
 
-Every event carries an environment, and the board shows production by default.
+Every event carries an environment, and the pages show production by default.
 
 - **Detected** by the browser SDK from the page's host. `localhost`, `*.local` and `*.test` are `development`. A host with `staging`, `stage` or `stg` is `staging`. `preview`, `review`, `pr-<n>`, `*.vercel.app` and `*.netlify.app` are `preview`.
 - **Unknown is not production:** a host that no pattern and no rule matches is `unknown`, and left out of production numbers (D-034). `openlens-cli verify` lists these hosts.
