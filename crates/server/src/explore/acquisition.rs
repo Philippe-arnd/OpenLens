@@ -36,7 +36,7 @@ pub(crate) async fn acquisition(
     let (b, a, home) = tokio::join!(
         filter_bar(&state, &p.id, &f, map.as_ref().map(|(m, _)| m)),
         cmd::GetAcquisition::run(&state, &caller, input),
-        crate::boards::from_home(&state, &p.id, &f, map.as_ref().map(|(m, v)| (m, *v)))
+        crate::boards::aside_from_home(&state, &p.id, &f, map.as_ref().map(|(m, v)| (m, *v)))
     );
     let info = openlens_ui::ProjectInfo {
         id: &p.id,
