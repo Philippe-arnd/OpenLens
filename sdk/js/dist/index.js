@@ -789,11 +789,11 @@ function identify(id, dims = {}) {
     who = [id, dims];
     return;
   }
-  const { created_at, seats, ...traits } = writable(dims);
+  const { created_at, seats, display_name, ...traits } = writable(dims);
   state.uid = id;
   state.dims = { ...state.dims, ...traits };
   const created = createdAt(created_at);
-  const h = fnv(id + JSON.stringify(state.dims) + (created || "") + (seats || ""));
+  const h = fnv(id + JSON.stringify(state.dims) + (created || "") + (seats || "") + (display_name != null ? display_name : ""));
   const day = (/* @__PURE__ */ new Date()).toISOString().slice(0, 10);
   const same = h === state.ih && day === state.iday;
   state.ih = h;
@@ -804,6 +804,7 @@ function identify(id, dims = {}) {
   const props = anon ? { $anon_distinct_id: anon } : {};
   if (created) props.$created_at = created;
   if (seats) props.$seats = seats;
+  if (display_name != null) props.$display_name = display_name;
   track("$identify", props);
   loadFlags();
 }
