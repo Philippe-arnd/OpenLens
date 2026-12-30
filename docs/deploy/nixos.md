@@ -93,7 +93,7 @@ On start, a new version backs up its data to `backups/upgrade/` and refuses data
 
 ## Backups
 
-From the dashboard (*Projects → Storage and backups*), or a timer or cron line as the `openlens` user:
+From the dashboard (*Administration → Storage*), or a timer or cron line as the `openlens` user:
 
 ```sh
 sudo -u openlens env OPENLENS_DATA_DIR=/var/lib/openlens openlens backup --into /var/lib/openlens/backups/daily --keep 7

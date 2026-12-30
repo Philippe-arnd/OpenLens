@@ -6,7 +6,7 @@ use crate::components::ActionDialog;
 use crate::rows::line_title;
 use crate::setting_line::{card_head, columns};
 
-/// One scoped API token in Settings → API tokens (#342), never its value.
+/// One scoped API token in Administration → API tokens (#342), never its value.
 pub struct TokenRow {
     /// Id, to revoke it.
     pub id: String,
@@ -30,7 +30,7 @@ pub struct TokenRow {
     pub reads_only: bool,
 }
 
-/// Everything Settings → API tokens shows (#342).
+/// Everything Administration → API tokens shows (#342).
 pub struct TokensView {
     /// The tokens.
     pub tokens: Vec<TokenRow>,
@@ -251,7 +251,7 @@ fn by_owner(v: &TokensView) -> Markup {
     }
 }
 
-/// Settings → API tokens and sessions (#342, #1425).
+/// Administration → API tokens and sessions (#342, #1425).
 pub fn tokens(v: &TokensView) -> Markup {
     layout(
         "API tokens",

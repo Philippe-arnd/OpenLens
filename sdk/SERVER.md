@@ -221,7 +221,7 @@ In a web framework, call it from the framework's own error-reporting hook (one p
 
 ## Subscriptions
 
-For an app that sells subscriptions (#1102). Call it from your billing webhooks each time a subscription starts, changes or ends, and OpenLens shows recurring revenue month by month. It needs an **API token** with the `write` scope, best limited to the project (Settings → API tokens). The project key is public, so it cannot write revenue. Keep the token on the server, and give the server's final address as `host`: the token follows no redirect.
+For an app that sells subscriptions (#1102). Call it from your billing webhooks each time a subscription starts, changes or ends, and OpenLens shows recurring revenue month by month. It needs an **API token** with the `write` scope, best limited to the project (Administration → API tokens). The project key is public, so it cannot write revenue. Keep the token on the server, and give the server's final address as `host`: the token follows no redirect.
 
 ```js
 const ol = new OpenLens({ host, key, token: process.env.OPENLENS_BILLING_TOKEN, project: "shop" });
@@ -283,7 +283,7 @@ Same rule in Go (leave `DistinctID` empty), Ruby (`distinct_id: nil`) and PHP (`
 
 ## Forget a person
 
-For an app that must erase what it knows about someone (D-300, D-320). It needs an API token of its own, with the `erase` scope and this one project (Settings → API tokens): it erases people of that project and can do nothing else. Keep it on the server. It is not the key, which is public, nor the `token` of the subscriptions. The OpenLens server must be 0.20 or later: an older one makes no such token, and the call fails.
+For an app that must erase what it knows about someone (D-300, D-320). It needs an API token of its own, with the `erase` scope and this one project (Administration → API tokens): it erases people of that project and can do nothing else. Keep it on the server. It is not the key, which is public, nor the `token` of the subscriptions. The OpenLens server must be 0.20 or later: an older one makes no such token, and the call fails.
 
 ```js
 const ol = new OpenLens({ host, key, eraseToken: process.env.OPENLENS_ERASE_TOKEN, project: "shop" });

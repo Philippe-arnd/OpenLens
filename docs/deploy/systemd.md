@@ -158,7 +158,7 @@ Events received between the update and the rollback are in `/var/lib/openlens.ne
 
 ## Backups
 
-From the dashboard (*Projects → Storage and backups*), or a timer or cron line as the `openlens` user:
+From the dashboard (*Administration → Storage*), or a timer or cron line as the `openlens` user:
 
 ```sh
 sudo -u openlens env OPENLENS_DATA_DIR=/var/lib/openlens /usr/local/bin/openlens backup --into /var/lib/openlens/backups/daily --keep 7

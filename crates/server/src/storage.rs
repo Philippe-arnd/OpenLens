@@ -559,13 +559,7 @@ pub(crate) async fn plan(
         Ok(Ok(p)) => {
             let detail = crate::audit_log::backups(&p);
             crate::privacy::audit(&state, &headers, None, "backup.plan", &detail);
-            render(
-                &state,
-                &headers,
-                Some("Backup plan saved.".into()),
-                None,
-            )
-            .await
+            render(&state, &headers, Some("Backup plan saved.".into()), None).await
         }
     }
 }

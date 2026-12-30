@@ -46,7 +46,7 @@ pub struct AiTest {
     pub at: chrono::DateTime<chrono::Utc>,
 }
 
-/// Settings → AI (#244).
+/// Administration → AI (#244).
 pub struct AiView<'a> {
     /// The environment sets it: nothing here changes it.
     pub from_env: bool,

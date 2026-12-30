@@ -20,7 +20,7 @@ pub enum Confirm {
     Delete,
     /// Erase what the project collected, and keep it (Settings → Data).
     EraseData,
-    /// Sign out every other session (Settings → API tokens).
+    /// Sign out every other session (Administration → API tokens).
     SignOut,
     /// Remove one row: a goal, an objective, a scheduled job (#681).
     Remove,

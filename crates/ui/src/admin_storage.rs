@@ -52,7 +52,7 @@ pub struct BackupRun {
     pub how: String,
 }
 
-/// Everything Settings → Storage and backups shows (#218).
+/// Everything Administration → Storage shows (#218).
 pub struct StorageView {
     /// The S3 settings come from `OPENLENS_S3_*` (read-only here).
     pub from_env: bool,
@@ -441,7 +441,7 @@ fn s3_card(v: &StorageView, of: LinesOf<'_>) -> Markup {
     }
 }
 
-/// Settings → Storage and backups (#218, #1429): the backups, the space and
+/// Administration → Storage (#218, #1429): the backups, the space and
 /// the copy on S3, each edited in its line. Local paths are printed from the
 /// data directory's name on, never in full.
 pub fn storage(v: &StorageView) -> Markup {

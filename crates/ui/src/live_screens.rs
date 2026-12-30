@@ -212,7 +212,7 @@ pub(crate) fn ask_off(admin: bool) -> Markup {
                 @if admin {
                     div.actions { a.btn.primary href="/settings/ai" { "Set up AI" } }
                 } @else {
-                    p { "An admin turns it on in Settings → AI." }
+                    p { "An admin turns it on in Administration → AI." }
                 }
             }
         }

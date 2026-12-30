@@ -563,7 +563,7 @@ async fn tick_at(state: &AppState, now: DateTime<Utc>) {
         let admins = admins(state.meta.users().unwrap_or_default());
         if !admins.is_empty() {
             let body = format!(
-                "The scheduled OpenLens backup failed at {}:\n\n{}\n\nIt is tried again every hour. See Settings → Storage and backups.",
+                "The scheduled OpenLens backup failed at {}:\n\n{}\n\nIt is tried again every hour. See Administration → Storage.",
                 r.at,
                 r.error.unwrap_or_default()
             );

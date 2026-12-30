@@ -1,4 +1,4 @@
-//! Settings → API tokens and sessions (#342): list, create (the value is
+//! Administration → API tokens and sessions (#342): list, create (the value is
 //! shown once), assign an owner to and revoke scoped API tokens, each
 //! through its engine command (#807, D-127), and *Sign out everywhere*,
 //! which refuses every session cookie issued so far. Admins only.

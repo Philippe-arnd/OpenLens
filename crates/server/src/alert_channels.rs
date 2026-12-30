@@ -1,4 +1,4 @@
-//! Alert channels (#800, D-128): Settings → Alerts (the instance's
+//! Alert channels (#800, D-128): Administration → Alerts (the instance's
 //! channels and every project's own), the channels card of a project's
 //! *Alerts* tab, and their API, all over the engine's `alert_channels.*`
 //! commands. Every change is audited with the channel's id and masked

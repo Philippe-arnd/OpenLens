@@ -1,6 +1,6 @@
 //! My profile → API tokens (#807, D-127): the reader's own tokens, never
 //! their values, each revocable through the confirmation dialog (#681).
-//! Only admins create tokens, in Settings → API tokens.
+//! Only admins create tokens, in Administration → API tokens.
 
 use super::*;
 

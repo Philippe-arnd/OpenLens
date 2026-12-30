@@ -1,5 +1,5 @@
 //! Feedback themes (#1127, D-184). Once a day, while a project admin has
-//! them on and a model is set (Settings → AI), each feature's new texts go
+//! them on and a model is set (Administration → AI), each feature's new texts go
 //! to the configured fast model, which groups them into themes. The
 //! engine writes the prompt and checks the answer, whole or not at all
 //! ([`openlens_engine::feedback_themes`]).
