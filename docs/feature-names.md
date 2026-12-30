@@ -152,3 +152,4 @@ Plain words first. Generic category terms (funnel, retention, heatmap, feature f
 | Performance | `performance` in `board` (#1309, D-374): the share of the visits where every page showed fast, answered fast and stayed still, by the public Web Vitals limits. Not the p75 of the Pages page, which counts page loads |
 | Fast visits of a page | `fast` in `pages` (#1391): of the visits that sent a Web Vital on this page, those where none was over its good limit. The rule of *Performance*, for one page |
 | Clicks without effect on a page | `recorded` in `pages` (#1391): of the recorded sessions that saw this page, those with a dead click on it. Always the two numbers, never people |
+| Surveys | `surveys`, `surveys.list`, `openlens-cli surveys` (#1398, D-413): each micro-survey with the feature whose event shows it, the count of each mark or choice, how many answered in words, and how many closed it |

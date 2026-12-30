@@ -148,6 +148,15 @@ fn asks(t: &openlens_flags::survey::Target) -> Markup {
     }
 }
 
+/// How many free answers `r` has that the reader is not given; none when there
+/// is none, or when they are there.
+pub(crate) fn kept_back(r: &openlens_engine::surveys::SurveyResults) -> Option<String> {
+    (r.texts > 0 && r.latest_text.is_empty()).then(|| {
+        let s = if r.texts == 1 { "" } else { "s" };
+        format!("{} text{s}, only admins read them.", compact(r.texts))
+    })
+}
+
 /// Micro-surveys and their answers. A follow-up question (#1131, D-186)
 /// says who it asks and how many people that is now (`sizes`); only an
 /// admin switches one on. `may_change`: an admin or an App maintainer;
@@ -156,7 +165,7 @@ fn asks(t: &openlens_flags::survey::Target) -> Markup {
 pub fn surveys(
     p: &ProjectInfo<'_>,
     list: &[openlens_flags::survey::Survey],
-    results: Result<&[openlens_engine::SurveyResults], &str>,
+    results: Result<&[openlens_engine::surveys::SurveyResults], &str>,
     sizes: &std::collections::BTreeMap<String, openlens_engine::cohorts::Size>,
     admin: bool,
     may_change: bool,
@@ -189,7 +198,7 @@ pub fn surveys(
             }
             @for s in list {
                 @let r = results.ok().and_then(|all| all.iter().find(|r| r.key == s.key));
-                @let answered: i64 = r.map_or(0, |r| r.answers.iter().map(|a| a.1).sum());
+                @let answered = r.map_or(0, |r| r.answered);
                 @let max = r.map_or(1, |r| r.answers.iter().map(|a| a.1).max().unwrap_or(1)).max(1) as f64;
                 section.card.wide.survey {
                     div.section-head {
@@ -237,6 +246,7 @@ pub fn surveys(
                             h3.small { "Latest answers" }
                             ul { @for t in &r.latest_text { li { q { (t) } } } }
                         }
+                        @if let Some(n) = kept_back(r) { p.small.muted { (n) } }
                     }
                 }
             }

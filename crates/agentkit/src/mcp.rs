@@ -349,8 +349,11 @@ impl<A: Api> OpenLensTools<A> {
             ToolSpec {
                 name: "surveys",
                 effect: Effect::ReadOnly,
-                description: "The project's micro-surveys and their results (answers, mean rating, by role, latest text answers, dismissals), last 30 days. `results_unread`, in place of `results`: the answers could not be read this time, and why. They are unknown, not none: ask again in a few minutes.",
-                input_schema: json!({"type":"object","properties":proj}),
+                description: "The project's micro-surveys and their results (answers, mean rating, by role, latest text answers, dismissals, `marks`: each mark or choice with its count, `texts`: how many answered in words), last 30 days, with the `feature` whose event shows each one. `results_unread`, in place of `results`: the answers could not be read this time, and why. They are unknown, not none: ask again in a few minutes.",
+                input_schema: json!({"type":"object","properties":with(json!({
+                    "days":{"description":"The last days read (default 30)","type":"integer","minimum":1,"maximum":90},
+                    "env":{"type":"string"}
+                }))}),
             },
             ToolSpec {
                 name: "set_survey",
@@ -881,11 +884,8 @@ impl<A: Api> Tools for OpenLensTools<A> {
                 ok_or(st, v)
             }
             "surveys" => {
-                let (st, v) = c.call(
-                    "GET",
-                    &format!("/api/projects/{}/surveys", project(args)),
-                    None,
-                )?;
+                let path = crate::mcp_commands::numbered(args, "/surveys", &["env"], &["days"]);
+                let (st, v) = c.call("GET", &path, None)?;
                 ok_or(st, v)
             }
             "set_survey" => {

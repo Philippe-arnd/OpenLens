@@ -185,6 +185,7 @@ mod spans;
 pub mod stats;
 /// What each feature costs against what it gives (#1082, D-176).
 pub mod subtraction;
+pub mod surveys;
 mod task_value;
 mod tasks;
 pub mod teams;
@@ -247,8 +248,7 @@ pub use maphealth::{FeatureContext, MapHealth, feature_context, map_health, map_
 pub use page_period::PagePeriod;
 pub use pages::{
     ClickMap, DESKTOP_FROM, Hotspot, MAP_CELLS, MAP_COLUMNS, MAP_ROW, PageSort, PageStats,
-    SurveyResults, TABLET_FROM, Viewport, ViewportClicks, click_map, page_elements, pages,
-    sessions_on_path, survey_results,
+    TABLET_FROM, Viewport, ViewportClicks, click_map, page_elements, pages, sessions_on_path,
 };
 pub use people::*;
 pub use period::{Today, Window};

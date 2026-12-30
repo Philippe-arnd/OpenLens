@@ -103,6 +103,7 @@ const TOOL_OF: &[(&str, &str)] = &[
     ("flags.list", "flags"),
     ("flags.update", "update_flag"),
     ("flags.effects", "flag_effects"),
+    ("surveys.list", "surveys"),
     ("explore.person", "user_timeline"),
     ("explore.breakdown", "kpi_report"),
     // The trimmed reads the agent tools return (#690).
@@ -292,7 +293,6 @@ const NOT_COMMANDS: &[&str] = &[
     "run_board_job",
     "sql",
     "set_flag",
-    "surveys",
     "set_survey",
     "create_login_link",
     // The agent kit (#524, D-069): map health's findings as entries, one

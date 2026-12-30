@@ -94,6 +94,7 @@ mod share_notes;
 mod slo;
 mod status_page;
 mod subtraction;
+mod survey_texts;
 mod team;
 mod teams;
 mod themes_erasure;

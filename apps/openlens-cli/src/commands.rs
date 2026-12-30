@@ -758,6 +758,9 @@ pub(super) enum SurveysCmd {
         /// Project id.
         #[arg(long, default_value = "default")]
         project: String,
+        /// The last days of answers read, 1 to 90 (default 30).
+        #[arg(long)]
+        days: Option<u32>,
     },
     /// Create a survey, or change the given settings of an existing one:
     /// those left out keep their value.

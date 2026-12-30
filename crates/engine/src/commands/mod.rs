@@ -69,6 +69,7 @@ pub mod setup;
 pub mod status_page;
 pub mod storage;
 pub mod subscriptions;
+pub mod surveys;
 pub mod tickets;
 pub mod tokens;
 pub mod uptime;
@@ -292,6 +293,8 @@ pub const REGISTRY: &[Spec] = &[
     // What users say (#718).
     spec::<feedback::List>(),
     spec::<feedback::Record>(),
+    // The micro-surveys and their answers (#1398).
+    spec::<surveys::List>(),
     // Searches with no result and help asked for (#1104).
     spec::<searches::List>(),
     // What becomes of the AI features' answers (#1101).
