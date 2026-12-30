@@ -36,7 +36,9 @@ async fn release_days<H: Host>(host: &H, p: &str, rows: &[GoalRow]) -> Option<Ve
     if rows.iter().all(|r| r.goal.releases.is_none()) {
         return None;
     }
-    let all = crate::board::releases_seen(host.query(), p).await.ok()?;
+    let all = crate::board_filters::releases_seen(host.query(), p)
+        .await
+        .ok()?;
     let day = |d: &str| NaiveDate::parse_from_str(d.get(..10)?, "%Y-%m-%d").ok();
     Some(all.iter().filter_map(|r| day(&r.first_seen)).collect())
 }
