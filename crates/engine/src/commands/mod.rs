@@ -57,6 +57,7 @@ pub mod orders;
 pub mod pages;
 pub mod people;
 pub mod portfolio;
+pub mod projects;
 pub mod release_notes;
 pub mod releases;
 pub mod replays;
@@ -283,6 +284,8 @@ pub const REGISTRY: &[Spec] = &[
     spec::<storage::Get>(),
     spec::<storage::DeleteLeftovers>(),
     spec::<storage::BringBack>(),
+    // What a project collected, erased (#1412).
+    spec::<projects::EraseData>(),
     // The portfolio across projects (#717).
     spec::<portfolio::Get>(),
     // The errors of a period.
@@ -573,6 +576,14 @@ pub trait Host: Sync {
         &self,
     ) -> impl Future<Output = Result<storage::ColdDays, Error>> + Send {
         async { Err(Error::Invalid(NO_S3.to_owned())) }
+    }
+    /// Erase what a project collected and keep the project (#1412).
+    fn erase_collected(
+        &self,
+        project: &str,
+    ) -> impl Future<Output = Result<projects::Erased, Error>> + Send {
+        let _ = project;
+        async { Err(Error::Invalid("this host stores no events".to_owned())) }
     }
     /// Who receives the weekly digest by email (#1113): the handbook says
     /// which owners do. Nobody by default.

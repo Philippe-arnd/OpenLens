@@ -41,6 +41,7 @@ mod churn_window;
 mod decisions_inbox;
 mod digest_mail;
 mod environments;
+mod erase_data;
 mod erasure;
 mod event_pages;
 mod evidence;

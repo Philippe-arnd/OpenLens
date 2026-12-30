@@ -179,6 +179,16 @@ impl Host for AppState {
         crate::s3_asked::bring_back(self).await
     }
 
+    async fn erase_collected(
+        &self,
+        project: &str,
+    ) -> Result<openlens_engine::commands::projects::Erased, Error> {
+        let (st, id) = (self.clone(), project.to_owned());
+        tokio::task::spawn_blocking(move || crate::purge::erase_collected(&st, &id))
+            .await
+            .map_err(|_| Error::Storage("the erasure stopped before its end".to_owned()))
+    }
+
     fn digest_to(&self) -> Vec<String> {
         crate::digest::recipients()
     }

@@ -4,6 +4,7 @@
 use super::*;
 
 mod archive;
+mod erased;
 mod on_request;
 pub(crate) mod store;
 use store::{During, Store, cfg, fake_store, fake_store_with};
