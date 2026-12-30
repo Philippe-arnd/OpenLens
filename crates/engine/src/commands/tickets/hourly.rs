@@ -112,7 +112,7 @@ pub(super) fn shipped(t: &Ticket, releases: &[(String, String)]) -> Option<Strin
 /// says that it came after an issue: it is left out.
 async fn seen<H: Host>(host: &H, project: &str) -> Vec<(String, String)> {
     let from = minute(Utc::now() - Duration::days(WINDOW_DAYS - 1));
-    let all = crate::board::releases_seen(host.query(), project).await;
+    let all = crate::board_filters::releases_seen(host.query(), project).await;
     all.unwrap_or_default()
         .into_iter()
         .map(|r| (r.first_seen, r.release))
