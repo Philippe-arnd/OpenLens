@@ -1,7 +1,7 @@
 //! The hourly pass over the goals and objectives (#272), and the last
 //! values it leaves for the board and the digest.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use openlens_meta::{Meta, Project};
 use serde_json::json;
@@ -9,7 +9,7 @@ use serde_json::json;
 use super::store::{self, OBJECTIVES, edit, read, stored};
 use super::{Error, Evaluated, Host, choice, goal_row, now, objective_rows};
 use crate::commands::in_flight;
-use crate::goals::{self, Objective};
+use crate::goals::{self, Behind, Objective};
 
 /// The hourly pass (#272) over the goals of `p`: the objectives past their
 /// period are archived with the final values, a snapshot is kept for the
@@ -52,7 +52,11 @@ pub(super) async fn followed<H: Host>(host: &H, p: &Project) -> Result<Evaluated
     let today = chrono::Utc::now().date_naive();
     let rows: Vec<_> = goals
         .into_iter()
-        .map(|g| goal_row(g, today, &|kpi| (read.value(kpi), Vec::new())))
+        .map(|g| {
+            goal_row(g, today, &|kpi| (read.value(kpi), Vec::new()), &|kpi| {
+                read.behind(kpi)
+            })
+        })
         .collect();
     let suggested = read.value(now::SUGGESTED).filter(|_| suggest);
     Ok(Evaluated {
@@ -206,6 +210,11 @@ pub(super) fn close_periods(meta: &Meta, project: &str, ev: &Evaluated) {
         .iter()
         .map(|r| (r.goal.id.clone(), r.current, r.status.clone()))
         .collect();
+    let behind: BTreeMap<&str, Behind> = ev
+        .rows
+        .iter()
+        .map(|r| (r.goal.id.as_str(), r.behind))
+        .collect();
     let suggestion = ev.choices.first().map(|c| in_flight::Suggestion {
         kpi: c.kpi.clone(),
         label: c.label.clone(),
@@ -215,6 +224,7 @@ pub(super) fn close_periods(meta: &Meta, project: &str, ev: &Evaluated) {
     });
     if let Ok(j) = serde_json::to_string(&json!({
         "day": today, "missed": missed, "goals": snapshot, "rows": rows,
+        "behind": behind,
         "suggestion": suggestion,
     })) {
         let _ = meta.set_project_setting(project, "goals_snapshot", &j);
@@ -288,6 +298,17 @@ pub fn measured(meta: &Meta, project: &str) -> Result<Measured, Error> {
         serde_json::from_value(v["rows"].clone()).unwrap_or_default(),
         serde_json::from_value(v["suggestion"].clone()).ok(),
     ))
+}
+
+/// How sure each value of [`measured`] is, by goal id (D-376), so that a page
+/// can say how a goal stands without its board. Empty before the first pass
+/// that stored it.
+///
+/// # Errors
+/// It cannot be read: that is not a pass still to come.
+pub fn ranges(meta: &Meta, project: &str) -> Result<BTreeMap<String, Behind>, Error> {
+    let v = last_pass(meta, project)?;
+    Ok(serde_json::from_value(v["behind"].clone()).unwrap_or_default())
 }
 
 /// A KPI's `now` and its limit (a target, a guardrail) as people read them.

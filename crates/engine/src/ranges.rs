@@ -17,13 +17,13 @@
 //! person are not quite, so a range on sessions is a little too narrow
 //! (docs/kpis.md).
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::stats;
 
 /// A 95% range, on the scale of the figure it belongs to (0 to 1 for a
 /// share, −1 to 1 for a change between two shares).
-#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
 pub struct Range {
     /// The low end.
     pub low: f64,

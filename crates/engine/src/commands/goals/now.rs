@@ -17,7 +17,7 @@ use crate::board::board_of;
 use crate::board_blocks::{Block, Blocks};
 use crate::board_detail::releases_table;
 use crate::commands::subscriptions;
-use crate::goals::{self, Weekly, WeeklyPart};
+use crate::goals::{self, Behind, Weekly, WeeklyPart};
 use crate::{Board, Detail, EngineError, Filters, FullBoard, Long, retention_cohorts};
 
 /// The KPIs asked for, and what they are read from.
@@ -37,6 +37,14 @@ impl Now {
             return None;
         }
         goals::kpi_values_with(&self.board, &self.weekly, kpi).0
+    }
+
+    /// What that value is made from; nothing known for the same ones.
+    pub(super) fn behind(&self, kpi: &str) -> Behind {
+        if !self.kpis.contains(kpi) {
+            return Behind::default();
+        }
+        goals::behind(&self.board, &self.weekly, kpi)
     }
 
     /// The error rate of each release, oldest first: what a target on it is
