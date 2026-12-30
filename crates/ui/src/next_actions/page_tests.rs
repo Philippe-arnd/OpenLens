@@ -36,6 +36,7 @@ fn of(state: State, past: Vec<Past>) -> One {
     One {
         action: Some(action),
         predictions: Vec::new(),
+        judged: Vec::new(),
         past,
         can_predict: state == State::Approved,
         stands: None,

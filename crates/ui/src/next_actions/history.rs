@@ -179,7 +179,7 @@ fn came_to(p: &Past) -> Markup {
 }
 
 /// The value now, on its line when its range is known, else in words.
-fn measure(m: &Measured) -> Markup {
+pub(super) fn measure(m: &Measured) -> Markup {
     let show = |v: f64| kpi_fmt(v, m.share);
     let line = m.now.zip(m.low.zip(m.high)).map(|(value, (low, high))| {
         range_line(&RangeLine {

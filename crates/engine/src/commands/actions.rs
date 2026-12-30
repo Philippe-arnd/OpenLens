@@ -256,7 +256,7 @@ pub struct Tracked {
     pub last: Option<Last>,
 }
 
-/// The ticket of an action, as the Tickets page shows it.
+/// The ticket of an action.
 #[derive(Debug, Clone, Serialize)]
 pub struct TicketLink {
     /// The GitHub issue's address, once filed.
@@ -550,7 +550,7 @@ pub fn assemble(
             title: k.title.clone(),
             evidence: Vec::new(),
             numbers: Vec::new(),
-            links: vec![format!("/p/{project}/tickets")],
+            links: vec![format!("/p/{project}/actions/{}", k.fp)],
             priority: None,
             written: None,
             app_outcomes: Vec::new(),

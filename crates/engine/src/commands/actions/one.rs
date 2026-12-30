@@ -12,6 +12,9 @@ pub struct One {
     pub action: Option<Action>,
     /// What is predicted of it, that nothing judged yet.
     pub predictions: Vec<PredictionView>,
+    /// What was predicted of it before somebody concluded, with whether it
+    /// was right.
+    pub judged: Vec<PredictionView>,
     /// The decisions taken on it, newest first.
     pub past: Vec<Past>,
     /// A person may still say what they expect of the change.
@@ -44,6 +47,12 @@ pub async fn one<H: Host>(host: &H, project_id: &str, id: &str) -> Result<Option
     let ticket = tickets_by_fp(&recorded).get(id).copied();
     let t = tracked.iter().find(|t| t.id == id);
     let predictions = predictions::Judged::load(host.meta(), &p.id)?.waiting(id);
+    let judged = learnings::on_tickets(host.meta(), &p.id)?
+        .0
+        .into_iter()
+        .filter(|t| t.id == id && t.conclusion.is_some())
+        .flat_map(|t| t.predictions)
+        .collect();
     let approved = action.as_ref().is_some_and(|a| a.state == State::Approved);
     let open = ticket.is_none_or(|k| k.closed.is_none() && k.dropped.is_none());
     let said = predictions.iter().any(|x| x.author == Author::Person);
@@ -52,6 +61,7 @@ pub async fn one<H: Host>(host: &H, project_id: &str, id: &str) -> Result<Option
         stands: t.and_then(|t| undo::stands(t, ticket, today())),
         action,
         predictions,
+        judged,
         past,
         unavailable,
     }))

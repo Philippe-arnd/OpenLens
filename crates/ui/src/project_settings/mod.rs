@@ -8,12 +8,15 @@ use super::*;
 mod alerts;
 mod data;
 mod general;
+mod github;
 mod install;
 mod sharing;
 
 use alerts::alerts;
 use data::data;
 use general::general;
+pub use github::Github;
+use github::github;
 use install::install;
 use sharing::sharing;
 
@@ -79,6 +82,8 @@ pub struct SettingsView<'a> {
     pub checks: Option<&'a [(&'a str, i64, &'a str)]>,
     /// The board that Home counted last, for what OpenLens sees (#1317).
     pub home: Option<&'a Board>,
+    /// The GitHub connection, read for the *Install* tab only (#1336).
+    pub github: Option<Github<'a>>,
     /// Version of the feature map, if one was pushed.
     pub map_version: Option<i64>,
     /// Admins see the forms.

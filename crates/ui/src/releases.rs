@@ -247,44 +247,6 @@ pub fn releases(
 mod tests {
     use super::*;
 
-    #[test]
-    fn a_ticket_says_where_it_comes_from_and_links_to_its_release() {
-        let p = ProjectInfo {
-            id: "demo",
-            name: "Demo",
-            key: "k",
-        };
-        let row = |kind: &str, shipped_in: Option<&str>| crate::TicketRow {
-            title: "Fix it".into(),
-            kind: kind.into(),
-            created: "2026-11-20".into(),
-            url: None,
-            metric: None,
-            shipped_in: shipped_in.map(str::to_owned),
-            dropped: kind == "map",
-            outcome: None,
-            by: None,
-            memory: None,
-        };
-        let rows = [
-            row("retire", Some("v2 <b>")),
-            row("route", None),
-            row("later <kind>", None),
-            row("map", None),
-        ];
-        let html = crate::tickets(&p, &rows, &[], ("", false), false).into_string();
-        assert!(html.contains(">A feature to retire<"), "{html}");
-        assert!(html.contains(">A slow route<"), "{html}");
-        assert!(html.contains(">later &lt;kind&gt;<"), "{html}");
-        // An issue closed without being done waits for no release (D-278).
-        assert!(html.contains("closed, not done"), "{html}");
-        assert!(
-            html.contains(
-                r##"<a href="/p/demo/releases#release-v2%20%3Cb%3E"><code>v2 &lt;b&gt;</code></a>"##
-            ),
-            "{html}"
-        );
-    }
     use crate::release_verdict::finding;
     use openlens_engine::releases::Release;
 

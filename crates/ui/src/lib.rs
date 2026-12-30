@@ -141,7 +141,6 @@ pub use instance_status::{
     InstanceStatusRow, InstanceStatusSettings, instance_status_page, instance_status_settings,
 };
 mod team;
-mod tickets_page;
 mod timeline_page;
 mod totp;
 mod uptime_page;
@@ -219,7 +218,6 @@ pub use status_page::{
 };
 pub use surveys_page::*;
 pub use team::*;
-pub use tickets_page::*;
 pub use timeline_page::*;
 pub use totp::{TotpCard, login_code, totp_recovery_codes};
 pub use uptime_page::*;

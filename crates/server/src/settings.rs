@@ -307,6 +307,17 @@ async fn page_at(
     } else {
         (None, None)
     };
+    let github = if tab == openlens_ui::SettingsTab::Install {
+        match state.meta.project_setting(&p.id, "tickets_repo") {
+            Ok(repo) => Some((
+                repo.unwrap_or_default(),
+                crate::tickets::token(&state).is_some(),
+            )),
+            Err(e) => return unread(&e),
+        }
+    } else {
+        None
+    };
     // What OpenLens sees (#1317): from the board that Home counted last.
     let home = if tab == openlens_ui::SettingsTab::Install {
         crate::boards::kept_default(&state, &p, Some(&zone))
@@ -330,6 +341,7 @@ async fn page_at(
     let notice = match nq.done.as_deref() {
         Some("saved") => Some("Saved."),
         Some("rotated") => Some("New capture key: update every app that sends events."),
+        Some("github") => Some("GitHub settings saved."),
         Some("created") => Some("Project created. Add the snippet below to the app."),
         Some("alerts") => Some("Alert settings saved."),
         Some("environments") => {
@@ -450,6 +462,12 @@ async fn page_at(
                 host: &host,
                 checks: checks.as_deref(),
                 home: home.as_ref().map(|(b, _)| b.as_ref()),
+                github: github.as_ref().map(|(repo, token)| openlens_ui::Github {
+                    repo,
+                    token: *token,
+                    // Every project shares the token (D-254).
+                    admin: viewer.admin && viewer.projects.is_none(),
+                }),
                 map_version,
                 admin: viewer.admin,
                 wire: viewer.can_wire(),

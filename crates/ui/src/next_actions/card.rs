@@ -37,6 +37,9 @@ fn label(link: &str) -> &str {
     if path.contains("/features/") {
         return "Feature";
     }
+    if path.contains("/actions/") {
+        return "The recommendation";
+    }
     match path.rsplit('/').next().unwrap_or("") {
         "errors" => "Errors",
         "goals" => "Goals",
@@ -44,7 +47,6 @@ fn label(link: &str) -> &str {
         "map" | "features" => "Feature map",
         "releases" => "Releases",
         "replays" => "Replays",
-        "tickets" => "Tickets",
         _ => "Home",
     }
 }
@@ -209,10 +211,17 @@ pub(super) fn details(a: &Action) -> Markup {
     // The first one is the sentence of the card.
     let from = usize::from(a.proposed_title.is_none());
     let evidence = a.finding.evidence.get(from..).unwrap_or_default();
+    // Not the page of the action itself.
+    let links: Vec<&String> = a
+        .finding
+        .links
+        .iter()
+        .filter(|l| !l.ends_with(&format!("/actions/{}", a.id)))
+        .collect();
     html! {
         div.nc-more {
-            @if !a.finding.links.is_empty() {
-                section { h3 { "Look closer" } p.nc-links { @for l in &a.finding.links { a href=(l) { (label(l)) } } } }
+            @if !links.is_empty() {
+                section { h3 { "Look closer" } p.nc-links { @for l in &links { a href=(l) { (label(l)) } } } }
             }
             @if why.is_some() || c.answers.is_some() {
                 section { h3 { "Why" }

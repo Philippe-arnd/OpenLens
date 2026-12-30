@@ -428,13 +428,13 @@ async fn a_recorded_issue_is_followed_and_its_effect_is_reported() {
         !seen.lock().unwrap().iter().any(|c| c.starts_with("issue")),
         "OpenLens opens no issue"
     );
-    let list = body_text(get(&h, "/p/default/tickets", Some(&owner), false).await).await;
+    let list = body_text(get(&h, "/p/default/actions/history", Some(&owner), false).await).await;
     assert!(list.contains("issues/7") && !list.contains("ghp_secret"));
     // The token is shared: another project without a repository says so.
     h.state.meta.create_project("Other", None).unwrap();
-    let other = body_text(get(&h, "/p/other/tickets", Some(&owner), false).await).await;
+    let other = body_text(get(&h, "/p/other/settings/install", Some(&owner), false).await).await;
     assert!(
-        other.contains("token stored") && !other.contains("ghp_secret"),
+        other.contains("A token is stored") && !other.contains("ghp_secret"),
         "{other}"
     );
     // Closed 30 days ago, release v2 seen 20 days ago: followed to it, and

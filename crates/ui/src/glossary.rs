@@ -61,10 +61,6 @@ pub(crate) const KPI: &[(&str, &str)] = &[
         "The mood check's answers to \"How's it going today?\" over the period: the share of Great minus the share of Not great, from −100 to +100, with the range it is likely in (95%). Few answers give a wide range. The change against the period before comes with its own range. Counts only: no answer's text.",
     ),
     (
-        "Changes that moved their metric",
-        "Changes whose ticket has a finding that says *improved*, out of those with a conclusion. Your agent or you conclude, from the numbers OpenLens measures on request; what OpenLens judged itself before 0.19 still counts.",
-    ),
-    (
         "Deploy frequency",
         "Changes shipped per week over the period: the deploy hook's succeeded deploys, else releases that reached live (95 % of a day's visitors) or were rolled back.",
     ),
@@ -538,7 +534,6 @@ mod tests {
             include_str!("admin_ai.rs"),
             include_str!("admin_storage.rs"),
             include_str!("admin_tokens.rs"),
-            include_str!("tickets_page.rs"),
             include_str!("manage.rs"),
             include_str!("flags_page.rs"),
             include_str!("pages_page.rs"),
@@ -623,7 +618,7 @@ mod tests {
                 );
             }
         }
-        assert!(seen >= 14, "found {seen} tiles");
+        assert!(seen >= 4, "found {seen} tiles");
     }
 
     /// No literal numeric header is left without a definition, and every
@@ -642,7 +637,6 @@ mod tests {
             include_str!("admin_ai.rs"),
             include_str!("admin_storage.rs"),
             include_str!("admin_tokens.rs"),
-            include_str!("tickets_page.rs"),
             include_str!("manage.rs"),
             include_str!("flags_page.rs"),
             include_str!("pages_page.rs"),

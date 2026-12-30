@@ -67,3 +67,37 @@ async fn history_is_a_page_and_never_an_action() {
     let id = openlens_engine::commands::actions::id_of("default", "error", "x");
     assert!(id.len() == 12 && id.chars().all(|c| c.is_ascii_hexdigit()));
 }
+
+/// The Tickets page went away (#1336): its address leads here, for a person
+/// who only reads too.
+#[tokio::test]
+async fn the_old_address_of_the_tickets_leads_to_the_history() {
+    let h = harness();
+    let admin = login_cookie(&h).await;
+    let viewer = invite(
+        &h,
+        serde_json::json!({"email": "viewer\u{40}example.com", "role": "viewer"}),
+    )
+    .await;
+    for who in [&admin, &viewer] {
+        let r = get(&h, "/p/default/tickets", Some(who), false).await;
+        assert_eq!(r.status(), StatusCode::SEE_OTHER);
+        assert_eq!(r.headers()["location"], PAGE);
+        let page = get(&h, "/p/default/settings/install", Some(who), false).await;
+        let html = body_text(page).await;
+        assert!(html.contains("Not connected"), "{html}");
+        let form = html.contains("/p/default/tickets/target");
+        assert_eq!(form, who == &admin, "{html}");
+    }
+    let target = "/p/default/tickets/target";
+    let (s, _) = post_form_body(&h, target, &viewer, "repo=acme%2Fapp").await;
+    assert_eq!(s, StatusCode::FORBIDDEN);
+    let (s, _) = post_form_body(&h, target, &admin, "repo=acme%2Fapp&token=ghp_x").await;
+    assert_eq!(s, StatusCode::SEE_OTHER);
+    let page = get(&h, "/p/default/settings/install", Some(&admin), false).await;
+    let html = body_text(page).await;
+    assert!(
+        html.contains("acme/app") && !html.contains("ghp_x"),
+        "{html}"
+    );
+}

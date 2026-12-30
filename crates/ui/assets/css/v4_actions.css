@@ -34,6 +34,8 @@
   .nc-back { margin: 0; } .nc-back a { display: inline-flex; align-items: center; gap: 6px; }
   .nc-one .ncard { max-width: 1080px; margin-inline: 0; } .nc-one .ncard:not(:has(> .nc-foot)) { padding-bottom: 20px; }
   .nc-form { display: flex; flex-direction: column; align-items: flex-start; gap: 12px; max-width: 480px; margin-top: 12px; } .nc-form > .field { width: 100%; }
+  .srow-act:has(form) { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px; }
+  .nc-past { display: flex; align-items: center; gap: 24px; margin: 8px 0; } .nc-past .h-measure { flex: 1; max-width: 480px; }
   .nc-after { max-width: 680px; margin: 0 auto; width: 100%; }
   .h-right { margin: 0; font-size: 15px; } .h-legend { display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 0; } .h-legend span { display: inline-flex; align-items: center; gap: 6px; }
   .h-month h2 { margin: 0 0 8px; font-size: var(--step-0); } .h-month ul { margin: 0; padding: 0; list-style: none; }

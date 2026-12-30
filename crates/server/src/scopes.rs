@@ -137,7 +137,7 @@ impl Scope {
 
 /// Who sets a project's GitHub repository (D-254): the token used there is
 /// shared by every project.
-pub(crate) const REPOSITORY_BY: &str = "only an instance admin sets the GitHub repository, since every project shares the GitHub token: file `tickets.target` as an approval request (`request_approval`), or ask an admin to set it on the Tickets page";
+pub(crate) const REPOSITORY_BY: &str = "only an instance admin sets the GitHub repository, since every project shares the GitHub token: file `tickets.target` as an approval request (`request_approval`), or ask an admin to set it on the Install page of the project's settings";
 
 /// Whether `path` is a project's GitHub repository setting.
 fn is_repository(path: &str) -> bool {

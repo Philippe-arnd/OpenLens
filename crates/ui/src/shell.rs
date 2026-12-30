@@ -105,8 +105,6 @@ pub(crate) const NAV: &[NavGroup] = &[
             ("/feedback", "Feedback", &["Feedback"]),
             ("/handbook", "Handbook", &["Handbook"]),
             ("/digest", "Digest", &["Weekly digest"]),
-            // Until its page moves (#1336): nothing else leads to the GitHub form.
-            ("/tickets", "Tickets", &["Tickets"]),
         ],
     },
     NavGroup {

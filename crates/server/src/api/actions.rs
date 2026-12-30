@@ -339,7 +339,7 @@ struct RepoBody {
 
 /// `PUT /api/projects/{id}/tickets/target`: `tickets.target`, the GitHub
 /// repository only. The token is shared by every project: it is set on
-/// the Tickets page, and only an instance admin's token changes the
+/// the Install page, and only an instance admin's token changes the
 /// repository (D-254); an agent files it with `request_approval`.
 async fn ticket_repo(
     State(state): State<AppState>,

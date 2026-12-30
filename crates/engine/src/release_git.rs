@@ -527,7 +527,7 @@ fn read_notes<H: Host>(host: &H, project: &str, environment: &str, release: &str
     if host.github(project).is_none() {
         return none(
             NotesState::NoLink,
-            "No GitHub repository linked: an instance admin sets the repository and a token on the Tickets page.",
+            "No GitHub repository linked: an instance admin sets the repository and a token on the Install page of the project's settings.",
         );
     }
     let range = match host.meta().release_range(project, environment, release) {
@@ -636,7 +636,7 @@ pub struct ListedNotes {
 }
 
 /// Why there are no release notes while no deploy is recorded (#864).
-pub const NO_DEPLOYS: &str = "Optional: record deploys to get release notes (the deploy hook, or `openlens-cli release --commit <sha>` in the deploy step), with a GitHub repository and a token, set by an instance admin on the Tickets page. Releases are compared without them, from the release the SDK sends.";
+pub const NO_DEPLOYS: &str = "Optional: record deploys to get release notes (the deploy hook, or `openlens-cli release --commit <sha>` in the deploy step), with a GitHub repository and a token, set by an instance admin on the Install page of the project's settings. Releases are compared without them, from the release the SDK sends.";
 
 /// The notes of the newest releases of `project` recorded with a commit
 /// range (at most [`LISTED`]), in `environment` when it is given.
@@ -651,7 +651,7 @@ pub fn listed<H: Host>(host: &H, project: &str, environment: Option<&str>) -> Li
     if host.github(project).is_none() {
         return ListedNotes {
             unavailable: Some(
-                "Release notes need a GitHub repository and a token: an instance admin sets them on the Tickets page. Without them the findings on releases are not written back to GitHub either.".into(),
+                "Release notes need a GitHub repository and a token: an instance admin sets them on the Install page of the project's settings. Without them the findings on releases are not written back to GitHub either.".into(),
             ),
             releases: Vec::new(),
         };

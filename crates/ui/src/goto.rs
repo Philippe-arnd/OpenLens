@@ -65,6 +65,7 @@ fn places() -> Vec<Page> {
 const ALIASES: &[(&str, &[&str])] = &[
     ("", &["focus board", "dashboard", "board"]),
     ("/map", &["feature map"]),
+    ("/actions", &["tickets"]),
     ("/breakdown?by=role", &["breakdown"]),
 ];
 
@@ -443,7 +444,7 @@ mod tests {
             ("feature map", "/p/app/map"),
             ("Focus board", "/p/app"),
             ("dashboard", "/p/app"),
-            ("tickets", "/p/app/tickets"),
+            ("tickets", "/p/app/actions"),
             ("break down", "/p/app/breakdown?by=role"),
         ] {
             let (exact, _) = goto_sections("app", old);

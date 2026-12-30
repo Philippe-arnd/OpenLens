@@ -67,6 +67,7 @@ pub(super) fn install(p: &ProjectInfo<'_>, v: &SettingsView<'_>, base: &str) -> 
             (snippets)
             (check)
         }
+        @if let Some(g) = &v.github { (github(p, g)) }
         (crate::board::moved::install(p.id, v.home))
         @if v.admin {
             // Rotating is confirmed in the same dialog as every destructive

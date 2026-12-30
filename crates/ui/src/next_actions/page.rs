@@ -3,7 +3,9 @@
 
 use openlens_engine::commands::actions::{One, Outcome, Past};
 use openlens_engine::commands::learnings::predictions::Author;
+use openlens_engine::commands::tickets::from_words;
 
+use super::history::measure;
 use super::*;
 use crate::goals::day_in_words;
 
@@ -52,6 +54,10 @@ fn past(pid: &str, p: &Past) -> Markup {
             "."
             @if let Some(why) = &p.reason { " " q { (why) } }
             @if let Some(u) = &p.issue { " " (issue(u)) }
+            @if let Some(m) = p.measure.as_ref().filter(|_| p.state == Outcome::Shipped) {
+                div.nc-past { (measure(m)) }
+                @if let Some(d) = &m.days { span.muted.small { "Read from " (day_in_words(&d.from)) " to " (day_in_words(&d.to)) "." } }
+            }
             @if let Some(c) = &p.conclusion {
                 br; "Your agent: " (openlens_engine::findings::words(&c.conclusion)) "."
                 @if !c.reason.is_empty() { " " (c.reason) }
@@ -115,7 +121,7 @@ pub fn recommendation(
         html! {
             div.actions-page.nc-one {
                 p.nc-back { a href={ "/p/" (p.id) "/actions" } { (icon("back")) "Next actions" } }
-                (page_head(&PageHead { title, about: None, line: html! {}, actions: html! {} }))
+                (page_head(&PageHead { title, about: None, line: html! { @if let Some(a) = &v.action { (from_words(&a.finding.kind)) } }, actions: html! {} }))
                 @if !v.unavailable.is_empty() {
                     p.muted.small { "Not read now: " (v.unavailable.join("; ")) }
                 }
@@ -151,6 +157,12 @@ pub fn recommendation(
                             (crate::product_memory::expect_fields())
                             button.btn type="submit" { "Keep it" }
                         }
+                    }
+                }
+                @if !v.judged.is_empty() {
+                    section.card aria-labelledby="judged-h" {
+                        h2 #judged-h { "What was predicted" }
+                        ul.plain-list { @for x in &v.judged { li { (x.line()) } } }
                     }
                 }
                 @if let Some(m) = mine { p.muted { (m.line()) } }
