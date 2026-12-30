@@ -206,8 +206,9 @@ pub mod vitals;
 mod weeks;
 mod whole;
 pub use acquisition::{
-    AcquisitionName, AcquisitionReport, AcquisitionRow, AcquisitionSteps, SIGNED_IN_ANONYMOUSLY,
-    Touch, acquisition, acquisition_report, never_linked,
+    AcquisitionName, AcquisitionReport, AcquisitionRow, AcquisitionSteps,
+    MAX_PAGES as MAX_LANDING_PAGES, SIGNED_IN_ANONYMOUSLY, Touch, acquisition, acquisition_report,
+    never_linked,
 };
 pub use board::{board, board_reusing};
 pub use board_cost::{Estimate, estimate};

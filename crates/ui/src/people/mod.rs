@@ -5,10 +5,10 @@
 //! Feature flow and Uptime.
 
 use crate::board::{Kpi, barcell, kpi_tile};
-use crate::tables::{Col, TableCard};
 use crate::*;
 
 mod accounts;
+mod acquisition;
 mod audience;
 mod churn;
 mod churn_compare;
@@ -20,12 +20,15 @@ mod teams;
 mod usage;
 mod visitors;
 pub use accounts::{AccountsView, accounts};
+pub use acquisition::acquisition;
 pub use audience::{AudienceAsk, AudienceView, Counted, audience};
 pub use churn::*;
 pub use quiet::{HOLDOUT_FIELD, QUIET_DAYS};
 pub use retention::*;
 pub use visitors::visitors;
 
+#[cfg(test)]
+mod acquisition_tests;
 #[cfg(test)]
 mod churn_tests;
 #[cfg(test)]
@@ -108,133 +111,6 @@ fn card(id: &str, title: &str, aside: Markup, body: Markup) -> Markup {
             (body)
         }
     }
-}
-
-/// What Acquisition can group by: (query value, label).
-const DIMS: [(&str, &str); 4] = [
-    ("channel", "Channel"),
-    ("source", "Source"),
-    ("campaign", "Campaign"),
-    ("referrer", "Referrer"),
-];
-
-/// Where users come from (#226), ranked by the share reaching the value
-/// moment, not by visits.
-pub fn acquisition(
-    p: &ProjectInfo<'_>,
-    b: &Board,
-    f: &Filters,
-    rows: &[openlens_engine::AcquisitionRow],
-    by: &str,
-    last: bool,
-) -> Markup {
-    let touch = if last { "last" } else { "first" };
-    // A tab keeps the page's filters (environment, role, release, team).
-    let tab = |by: &str, touch: &str| {
-        detail_url(
-            p.id,
-            &format!("/acquisition?by={}&touch={touch}", url_enc(by)),
-            f,
-        )
-    };
-    let dim = DIMS.iter().find(|d| d.0 == by).map_or("Channel", |d| d.1);
-    let total: i64 = rows.iter().map(|r| r.users).sum();
-    let sum = |g: fn(&openlens_engine::AcquisitionRow) -> i64| rows.iter().map(g).sum::<i64>();
-    let share = |part: i64, of: i64| part as f64 / of.max(1) as f64;
-    // The one that brought the most users. The rows come by the share that
-    // reached value, so a tie goes to the better one, which is before.
-    let top = rows.iter().rev().max_by_key(|r| r.users);
-    // Anonymous visitors never linked are not users (#708): their columns
-    // show only when the project has some.
-    let visitors = openlens_engine::never_linked(rows);
-    let signed_up = sum(|r| r.signed_up);
-    let signup_rate = share(signed_up, sum(|r| r.visitor_days) + signed_up);
-    let tiles = html! {
-        (plain_tile("Users acquired", html! { (compact(total)) }, format!("by {touch} touch, last 90 days")))
-        (plain_tile("Reached value", html! { (pct(share(sum(|r| r.reached), total))) }, "reached a success event".to_owned()))
-        (plain_tile("Came back", html! { (pct(share(sum(|r| r.returned), total))) }, "active on two days or more".to_owned()))
-        @if visitors > 0 {
-            (plain_tile("Signup rate", html! { (pct(signup_rate)) },
-                format!("{} signups for {} visitors never linked (a lower bound)", compact(signed_up), compact(visitors))))
-        }
-        @if let Some(r) = top {
-            (plain_tile(&format!("Top {}", dim.to_lowercase()), html! { (r.value) small { (pct(r.value_rate())) } },
-                format!("of its {} users reached value", compact(r.users))))
-        }
-    };
-    let mut cols = vec![Col::Shown(dim), Col::Num("Users")];
-    if visitors > 0 {
-        cols.extend([Col::Num("Visitors"), Col::Num("Signup rate")]);
-    }
-    cols.extend([
-        Col::Shown("Reached value"),
-        Col::Num("Came back"),
-        Col::Num("Churned"),
-    ]);
-    let body = html! {
-        @for r in rows {
-            tr {
-                th scope="row" { span.mono { (r.value) } }
-                td.num { (compact(r.users)) span.muted.small { " · " (pct(share(r.users, total))) } }
-                @if visitors > 0 {
-                    td.num { (compact(r.visitors)) }
-                    td.num title={ (compact(r.signed_up)) " signed up" } { (pct(r.signup_rate)) }
-                }
-                td.bar { (barcell(r.value_rate())) }
-                td.num { (pct(share(r.returned, r.users))) }
-                td.num { @if r.judged > 0 { (pct(share(r.churned, r.judged))) } @else { span.muted { "—" } } }
-            }
-        }
-    };
-    layout_in(
-        "Acquisition",
-        Some(p),
-        context_bar(
-            p.id,
-            b,
-            f,
-            &format!("/acquisition?by={by}&touch={touch}"),
-            false,
-        ),
-        html! {
-            div.board.people {
-                (head("Where users come from", html! { "Last 90 days, " strong { (f.environment) } ", by " (if last { "last touch (direct visits don't count)" } else { "first touch" }) ". Ranked by the share that reaches the value moment, not by visits." }))
-                div.people-tabs {
-                    nav.section-tabs aria-label="Group by" {
-                        @for (k, l) in DIMS {
-                            a href=(tab(k, touch)) aria-current=[(k == by).then_some("page")] { (l) }
-                        }
-                    }
-                    nav.section-tabs aria-label="Touch" {
-                        a href=(tab(by, "first")) aria-current=[(!last).then_some("page")] { "First touch" }
-                        a href=(tab(by, "last")) aria-current=[last.then_some("page")] { "Last touch" }
-                    }
-                }
-                @if rows.is_empty() {
-                    section.card.empty aria-labelledby="no-landing" {
-                        (crate::tables::empty_art())
-                        div {
-                            h2 id="no-landing" { "No landing with a channel yet" }
-                            p { "The SDK sends the referrer and the campaign parameters on the first page view of a visit (SDK builds from 2026-11-23 on)." }
-                        }
-                    }
-                } @else {
-                    (key_numbers(tiles))
-                    (TableCard {
-                        label: "Where users come from",
-                        head: html! { h2 { "By " (dim.to_lowercase()) } span.muted.small { (rows.len()) " rows" } },
-                        cols: &cols,
-                        body,
-                        foot: html! { div.pad { p.muted.small {
-                            "Users: identified people. Reached value: a success event of the feature map (any feature use when none is declared). Came back: active on two days or more. Churned: of the users first seen before the churn window, those inactive for longer than it now."
-                            @if visitors > 0 { " Visitors: anonymous visitors never linked to a user. Signup rate: users who signed up in the 90 days ÷ (visitors + those users), a lower bound (a signup on another device leaves no link)." }
-                            @if rows.iter().any(|r| r.visitors_average.is_some()) { " " (openlens_engine::SIGNED_IN_ANONYMOUSLY) }
-                        } } },
-                    }.render())
-                }
-            }
-        },
-    )
 }
 
 /// An amount with its currency, rounded to the unit above 100.

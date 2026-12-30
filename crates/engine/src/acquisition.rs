@@ -99,6 +99,10 @@ pub struct AcquisitionSteps {
     pub came_back: i64,
     /// Of the accounts, those whose landing is not known: they are in no row.
     pub accounts_without_landing: i64,
+    /// Most of the visitors carry an id of one day (cookieless mode): nobody
+    /// is linked to the account they create, and the page gives no share.
+    #[serde(skip)]
+    pub cookieless: bool,
 }
 
 /// The rows, and the steps of the whole project beside them.
@@ -243,16 +247,17 @@ pub async fn acquisition_report(
     // With anonymous users, a visitor counts once a day, and not on a day
     // they signed in: both ids of that day hold the same hash.
     let daily = q.daily(project).await?;
-    let (signed_in, join, or_signed_in, times) = if daily.on() {
+    let (signed_in, join, or_signed_in, and_signed_out, times) = if daily.on() {
         (
             ", i AS (SELECT DISTINCT on_day(distinct_id, first_ts) AS who FROM u \
                WHERE is_user(distinct_id))",
             " LEFT JOIN i ON i.who = on_day(u.distinct_id, u.first_ts)",
             " OR i.who IS NOT NULL",
+            " AND i.who IS NULL",
             "u.days",
         )
     } else {
-        ("", "", "", "1")
+        ("", "", "", "", "1")
     };
     // Per group and name first, then the groups over their names and the
     // project over its groups. A group without a value has no landing: it is
@@ -267,6 +272,8 @@ pub async fn acquisition_report(
          p AS (SELECT CASE WHEN t.distinct_id IS NOT NULL THEN coalesce(t.v, '(none)') END AS g, {named}, \
            CASE WHEN {known} THEN 1 ELSE 0 END AS known, \
            CASE WHEN is_user(u.distinct_id){or_signed_in} THEN 0 ELSE {times} END AS visits, \
+           CASE WHEN starts_with(u.distinct_id, 'ck_') \
+             AND NOT is_user(u.distinct_id){and_signed_out} THEN 1 ELSE 0 END AS daily, \
            CASE WHEN {known} AND s.signup >= {start} THEN 1 ELSE 0 END AS signed, \
            u.ok, CASE WHEN u.days >= 2 THEN 1 ELSE 0 END AS back, \
            CASE WHEN {known} AND u.first_ts < now() - INTERVAL '{churn} days' THEN 1 ELSE 0 END AS judged, \
@@ -274,7 +281,7 @@ pub async fn acquisition_report(
              AND u.last_ts < now() - INTERVAL '{churn} days' THEN 1 ELSE 0 END AS churned \
            FROM u LEFT JOIN t ON t.distinct_id = u.distinct_id \
            LEFT JOIN s ON s.person = u.distinct_id{join}), \
-         n AS (SELECT g, kind, name, sum(known) AS known, sum(visits) AS visits, sum(signed) AS signed, \
+         n AS (SELECT g, kind, name, sum(known) AS known, sum(visits) AS visits, sum(daily) AS daily, sum(signed) AS signed, \
            sum(known * ok) AS reached, sum(known * back) AS returned, \
            sum(judged) AS judged, sum(churned) AS churned, \
            sum(signed * ok) AS new_reached, sum(signed * back) AS new_returned FROM p GROUP BY g, kind, name), \
@@ -285,7 +292,7 @@ pub async fn acquisition_report(
            sum(signed) OVER (PARTITION BY g) AS signed_up, sum(reached) OVER (PARTITION BY g) AS reached, \
            sum(returned) OVER (PARTITION BY g) AS returned, sum(judged) OVER (PARTITION BY g) AS judged, \
            sum(churned) OVER (PARTITION BY g) AS churned, \
-           sum(visits) OVER () AS all_visitors, sum(signed) OVER () AS all_signed_up, \
+           sum(visits) OVER () AS all_visitors, sum(daily) OVER () AS all_daily, sum(signed) OVER () AS all_signed_up, \
            sum(new_reached) OVER () AS all_reached, sum(new_returned) OVER () AS all_returned FROM n) \
          SELECT * FROM r WHERE rk <= {NAMES} \
          ORDER BY CASE WHEN g IS NULL THEN 0 ELSE 1 END, users + visitors DESC, g, rk{limit}"
@@ -302,6 +309,7 @@ pub async fn acquisition_report(
             first_success: int(r, "all_reached"),
             came_back: int(r, "all_returned"),
             accounts_without_landing: 0,
+            cookieless: int(r, "all_daily") * 2 > visitor_days,
         };
     }
     let out = &mut report.rows;

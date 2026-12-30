@@ -4,7 +4,7 @@
 
 use super::*;
 use openlens_engine::churn::Stay;
-use openlens_engine::{AcquisitionRow, ChurnReport, RetentionRow};
+use openlens_engine::{ChurnReport, RetentionRow};
 
 fn project() -> ProjectInfo<'static> {
     ProjectInfo {
@@ -361,62 +361,6 @@ fn quiet_users_are_listed_by_the_readers_limits() {
 }
 
 #[test]
-fn acquisition_tabs_mark_one_current_tab_each_and_keep_the_filters() {
-    let f = Filters {
-        role: Some("admin".into()),
-        internal: true,
-        ..Filters::default()
-    };
-    let rows = vec![AcquisitionRow {
-        value: "search".into(),
-        users: 40,
-        reached: 10,
-        returned: 20,
-        judged: 30,
-        churned: 6,
-        ..AcquisitionRow::default()
-    }];
-    for (by, last) in [("channel", false), ("campaign", true)] {
-        let html = render(acquisition(
-            &project(),
-            &Board::default(),
-            &f,
-            &rows,
-            by,
-            last,
-        ));
-        let navs: Vec<&str> = html
-            .split("<nav class=\"section-tabs\"")
-            .skip(1)
-            // The section's own tabs, under the top bar, are not the page's.
-            .filter(|s| !s.starts_with(" aria-label=\"People\""))
-            .map(|s| &s[..s.find("</nav>").unwrap()])
-            .collect();
-        assert_eq!(navs.len(), 2, "group by, then touch");
-        for nav in &navs {
-            assert_eq!(nav.matches("aria-current=\"page\"").count(), 1, "{nav}");
-            for href in nav.split("href=\"").skip(1) {
-                let href = &href[..href.find('"').unwrap()];
-                assert!(href.starts_with("/p/d/acquisition?by="), "{href}");
-                assert!(
-                    href.contains("env=production")
-                        && href.contains("role=admin")
-                        && href.contains("internal=1"),
-                    "{href}"
-                );
-            }
-        }
-        let touch = if last { "touch=last" } else { "touch=first" };
-        let current = |nav: &str| {
-            let a = &nav[..nav.find("aria-current").unwrap()];
-            a[a.rfind("href=\"").unwrap()..].to_owned()
-        };
-        assert!(current(navs[0]).contains(&format!("by={by}")));
-        assert!(current(navs[1]).contains(touch));
-    }
-}
-
-#[test]
 fn people_pages_carry_no_style_attribute_and_no_script() {
     let p = project();
     let (b, f) = (Board::default(), Filters::default());
@@ -441,7 +385,14 @@ fn people_pages_carry_no_style_attribute_and_no_script() {
             &openlens_engine::Audience::default(),
             false,
         )),
-        render(acquisition(&p, &b, &f, &[], "channel", false)),
+        render(acquisition(
+            &p,
+            &b,
+            &f,
+            &Default::default(),
+            "channel",
+            false,
+        )),
         churn_page(vec![("billing".into(), 12, 0.4, 0.1)]),
         render(revenue(&p, &b, &f, Some(&rev), None)),
         render(goals(
@@ -465,75 +416,6 @@ fn people_pages_carry_no_style_attribute_and_no_script() {
             "{html}"
         );
     }
-}
-
-/// The tile of the visitors never linked adds up the averages of the rows,
-/// and not their numbers, each rounded up to 1.
-#[test]
-fn the_visitors_never_linked_are_added_up_before_the_rounding() {
-    let row = AcquisitionRow {
-        value: "search".into(),
-        visitors: 1,
-        visitor_days: 5,
-        visitors_average: Some(0.5),
-        ..AcquisitionRow::default()
-    };
-    let (p, b, f) = (project(), Board::default(), Filters::default());
-    let rows = [row.clone(), row.clone(), row];
-    let html = render(acquisition(&p, &b, &f, &rows, "channel", false));
-    let said = "0 signups for 2 visitors never linked";
-    assert!(html.contains(said), "{html}");
-}
-
-/// The page says that people signed in anonymously are in no column, in an app
-/// that has some, even when no visitor came.
-#[test]
-fn acquisition_says_whom_it_leaves_out() {
-    let (p, b, f) = (project(), Board::default(), Filters::default());
-    let page = |visitors_average| {
-        let row = AcquisitionRow {
-            value: "search".into(),
-            users: 3,
-            visitors_average,
-            ..AcquisitionRow::default()
-        };
-        render(acquisition(&p, &b, &f, &[row], "channel", false))
-    };
-    let said = "People signed in anonymously are neither users nor visitors here";
-    let html = page(Some(0.0));
-    assert!(html.contains(said), "{html}");
-    assert!(!page(None).contains(said));
-}
-
-/// The rows come by the share that reached value: the top channel is the
-/// one with the most users, not the first row.
-#[test]
-fn the_top_channel_is_the_one_that_brought_the_most_users() {
-    let row = |value: &str, users, reached| AcquisitionRow {
-        value: value.into(),
-        users,
-        reached,
-        ..AcquisitionRow::default()
-    };
-    let top = |rows: &[AcquisitionRow]| {
-        let html = render(acquisition(
-            &project(),
-            &Board::default(),
-            &Filters::default(),
-            rows,
-            "channel",
-            false,
-        ));
-        part(&html, "Top channel", "reached value").to_owned()
-    };
-    let html = top(&[
-        row("newsletter", 2, 2),
-        row("search", 40, 10),
-        row("ads", 40, 5),
-    ]);
-    // On equal users, the one whose users reached value more often.
-    assert!(html.contains("search") && html.contains("25%"), "{html}");
-    assert!(html.contains("of its 40 users"), "{html}");
 }
 
 /// D-266: amounts counted a while ago say when, and so does their absence:

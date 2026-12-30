@@ -747,8 +747,8 @@ async fn landings_get_a_channel_and_only_the_referrer_host_is_kept() {
     let owner = login_cookie(&h).await;
     let page = body_text(get(&h, "/p/default/acquisition", Some(&owner), false).await).await;
     assert!(
-        page.contains("search")
-            && page.contains("email")
+        page.contains("Search engines")
+            && page.contains("Email")
             && !page.contains("low sample")
             && !page.contains(" style=")
     );

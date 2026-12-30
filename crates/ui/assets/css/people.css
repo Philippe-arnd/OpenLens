@@ -8,10 +8,6 @@
   table.share-bars td.bar { width: 60%; }
   .table-card td.bar { min-width: 160px; }
 
-  /* Acquisition: what to group by, and which touch, as underlined tabs. */
-  .people-tabs { display: flex; flex-wrap: wrap; align-items: end; gap: 4px 28px; border-bottom: 1px solid var(--line); }
-  .people-tabs .section-tabs { margin: 0; border-bottom: 0; }
-
   /* Goals: the value now, the progress bar (SVG rects), the forms. */
   .goal-now { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; }
   .goal-now .kpi-value { font-size: 26px; }

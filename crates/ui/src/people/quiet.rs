@@ -92,7 +92,7 @@ pub(super) fn quiet(pid: &str, f: &Filters, c: &ChurnReport, x: &ChurnExtras) ->
                 @let (first, rest) = c.quiet.split_at(c.quiet.len().min(FIRST));
                 @for one in first { (line(pid, one, x.beside.as_ref())) }
                 @if !rest.is_empty() {
-                    details.quiet-all {
+                    details.all-lines {
                         summary { "All " (c.quiet.len()) }
                         @for one in rest { (line(pid, one, x.beside.as_ref())) }
                     }
