@@ -90,7 +90,7 @@ async fn a_board_shows_the_blocks_it_could_read_and_names_the_other() {
     let r = get(&h, "/p/default", Some(&owner), false).await;
     let html = body_text(r).await;
     assert!(html.contains("Could not be read now: Web Vitals"), "{html}");
-    assert!(html.contains(why) && html.contains("Active users"));
+    assert!(html.contains(why) && html.contains("Active people"));
     // Behind a link: the same, but why, and it is not kept.
     for _ in 0..2 {
         let r = get(&h, &link, None, false).await;
@@ -440,8 +440,12 @@ async fn a_timeline_without_its_releases_says_so() {
         .meta
         .add_note("default", &today, "owner", "owner", "New prices");
     assert!(note.unwrap() > 0);
-    let releases = "SELECT release, date_part('epoch', min(first)) AS secs";
+    let releases = "row_number() OVER (ORDER BY everyone DESC, events DESC";
     h.state.query = h.state.query.failing_for_tests(&[releases]);
+    let api = get(&h, "/api/projects/default/timeline", None, true).await;
+    let api = body_text(api).await;
+    assert!(api.contains(r#""releases_unread":true"#), "{api}");
+    assert!(api.contains("New prices"), "{api}");
     let r = get(&h, "/p/default/timeline", Some(&owner), false).await;
     assert_eq!(r.status(), StatusCode::OK);
     let page = body_text(r).await;

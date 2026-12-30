@@ -115,22 +115,23 @@ pub(crate) fn incidents_table(incidents: &[Incident], links: &[(String, &str)]) 
 
 /// A timeline entry's type: (words, tag tone, icon).
 fn mark_type(m: &Mark) -> (&'static str, &'static str, &'static str) {
-    let t = m.text.as_str();
-    match m.kind.as_str() {
-        "release" => ("release", "tag tone-accent", "release"),
-        "alert" if t.starts_with("Regression") => ("regression", "tag tone-bad", "down"),
-        "alert" if t.starts_with("New error") => ("new error", "tag tone-bad", "alert"),
-        "alert" => ("incident", "tag tone-bad", "alert"),
-        "change" if t.starts_with("Feature map") => ("map change", "tag tone-info", "route"),
-        "change" if t.starts_with("Flag ") || t.starts_with("A flag") => {
-            ("flag change", "tag tone-info", "flag")
+    match m.what {
+        What::Release => ("release", "tag tone-accent", "release"),
+        What::Rollback => ("rollback", "tag tone-warn", "release"),
+        What::Map => ("map change", "tag tone-info", "route"),
+        What::Flag => ("flag change", "tag tone-info", "flag"),
+        What::Survey => ("survey change", "tag tone-info", "idea"),
+        What::Goal => ("goal", "tag tone-good", "task"),
+        What::Alert => {
+            let word = m.rule.as_deref().map_or("alert", incident_kind);
+            let glyph = if word == "regression" {
+                "down"
+            } else {
+                "alert"
+            };
+            (word, "tag tone-bad", glyph)
         }
-        "change" if t.starts_with("Survey ") || t.starts_with("A survey") => {
-            ("survey change", "tag tone-info", "idea")
-        }
-        "change" if t.starts_with("A goal") => ("goal", "tag tone-good", "task"),
-        "change" => ("change", "tag tone-info", "flag"),
-        _ => ("note", "tag", "idea"),
+        What::Note => ("note", "tag", "idea"),
     }
 }
 
@@ -160,7 +161,14 @@ pub(crate) fn timeline_table(pid: &str, marks: &[Mark], me: &str, admin: bool) -
             @let (word, class, glyph) = mark_type(m);
             tr {
                 td { span class=(class) { (icon(glyph)) (word) } }
-                td { (m.text) }
+                td {
+                    @if let Some(to) = &m.link { a href=(to) { (m.text) } } @else { (m.text) }
+                    @if m.open {
+                        " " span.tag.tone-bad { "ongoing" }
+                    } @else if let Some(end) = m.ends.as_ref().filter(|end| **end != m.day) {
+                        span.muted { ", until " time datetime=(end) { (day_label(end)) } }
+                    }
+                }
                 td.muted { (m.by.as_deref().unwrap_or("—")) }
                 td { @if let (Some(id), Some(a)) = (m.id, &m.author_id) {
                     @if admin || a == me {
@@ -217,13 +225,18 @@ mod tests {
     use super::*;
 
     fn mark(day: &str, kind: &str, text: &str) -> Mark {
+        let (what, rule) = match kind {
+            "release" => (What::Release, None),
+            "alert" => (What::Alert, Some("guardrail:g1:bounce_rate".into())),
+            _ => (What::Note, None),
+        };
         Mark {
             day: day.into(),
             kind: kind.into(),
             text: text.into(),
-            id: None,
-            by: None,
-            author_id: None,
+            what,
+            rule,
+            ..Mark::default()
         }
     }
 

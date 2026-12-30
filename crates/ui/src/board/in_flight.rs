@@ -218,7 +218,7 @@ fn flag(r: &Running, read: bool) -> Markup {
                         "Sessions with errors " (pct(c.with.error_rate)) " with it, " (pct(c.without.error_rate)) " without: "
                         (difference_words(c.with.error_rate - c.without.error_rate, c.errors_interval(), c.p_errors))
                         @if let (Some(w), Some(o)) = (c.with.value.rate, c.without.value.rate) {
-                            "; " (if c.with.value.completion { "task completion " } else { "sessions with a completed task " })
+                            "; " (if c.with.value.completion { "finished " } else { "sessions with a completed task " })
                             (pct(w)) " vs " (pct(o)) ": "
                             (difference_words(w - o, c.value_interval(), c.p_value))
                         }

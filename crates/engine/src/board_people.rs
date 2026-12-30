@@ -325,7 +325,8 @@ pub(crate) fn first_whole_day(now: DateTime<Utc>, span: Span) -> NaiveDate {
 ///
 /// The events side names the days it reads (`date IN (…)`), never the
 /// ones it skips: the scan then lists only those days' partitions,
-/// whatever the plan makes of the rest of the clause (D-062).
+/// whatever the plan makes of the rest of the clause (D-062). A span that
+/// ends at midnight has nothing of the day that starts then.
 pub(crate) fn split_span(
     rolled: &[NaiveDate],
     now: DateTime<Utc>,
@@ -335,7 +336,9 @@ pub(crate) fn split_span(
 ) -> (String, Option<String>) {
     let cutoff = (now - Duration::seconds(span.start)).date_naive();
     let first = first_whole_day(now, span);
-    let until = (now - Duration::seconds(span.end)).date_naive();
+    let end = now - Duration::seconds(span.end);
+    let until = end.date_naive();
+    let ends_whole = end.time() == chrono::NaiveTime::MIN;
     let inside: std::collections::BTreeSet<NaiveDate> = rolled
         .iter()
         .copied()
@@ -346,10 +349,10 @@ pub(crate) fn split_span(
     }
     let quoted = |d: &NaiveDate| format!("'{}'", d.format("%Y-%m-%d"));
     let list = inside.iter().map(quoted).collect::<Vec<_>>().join(", ");
-    // Every other day of the span: its first and last days at least.
+    // Every other day of the span: those it has only a part of at least.
     let open = cutoff
         .iter_days()
-        .take_while(|d| *d <= until)
+        .take_while(|d| *d < until || (*d == until && !ends_whole))
         .filter(|d| !inside.contains(d))
         .map(|d| quoted(&d))
         .collect::<Vec<_>>()
@@ -365,7 +368,12 @@ pub(crate) fn split_span(
     if !f.internal {
         w.push_str(" AND NOT is_internal(person)");
     }
-    (format!(" AND date IN ({open})"), Some(w))
+    let events = if open.is_empty() {
+        " AND false".to_owned()
+    } else {
+        format!(" AND date IN ({open})")
+    };
+    (events, Some(w))
 }
 
 /// Whether every day from `from` to `to` starts and ends on a UTC
@@ -456,16 +464,23 @@ mod tests {
         let now = noon.and_utc();
         let rolled: Vec<NaiveDate> = day("2026-03-01").iter_days().take(29).collect();
         let f = Filters::default();
-        let of = |start: i64| {
-            let end = 12 * 3_600;
+        let midnight = 12 * 3_600;
+        let events = |start: i64, end: i64| {
             let span = Span { start, end };
-            named(&split_span(&rolled, now, span, &f, "role").0)
+            split_span(&rolled, now, span, &f, "role").0
         };
-        let week = 7 * 86_400 + 12 * 3_600;
-        // From the 24th: only the last day, not closed yet, is left.
-        assert_eq!(of(week), ["2026-03-30", "2026-03-31"]);
+        let week = 7 * 86_400 + midnight;
+        // From the 24th to the end of the 30th: only the last day, not
+        // closed yet, is left. The 31st starts where the span ends.
+        assert_eq!(named(&events(week, midnight)), ["2026-03-30"]);
         // A second later, the 24th is not whole.
-        assert_eq!(of(week - 1), ["2026-03-24", "2026-03-30", "2026-03-31"]);
+        let later = named(&events(week - 1, midnight));
+        assert_eq!(later, ["2026-03-24", "2026-03-30"]);
+        // Nor is the 31st, when the span ends a second after midnight.
+        let longer = named(&events(week, midnight - 1));
+        assert_eq!(longer, ["2026-03-30", "2026-03-31"]);
+        // Every day of the span is rolled up: no events at all.
+        assert_eq!(events(week, midnight + 86_400), " AND false");
     }
 
     #[test]

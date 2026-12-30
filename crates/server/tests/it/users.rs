@@ -58,7 +58,7 @@ async fn the_digest_counts_people_as_users_and_robots_as_nobody() {
     );
     let md = v["markdown"].as_str().unwrap();
     assert!(
-        md.contains("**Active users:** 1 ") && md.contains("**All visitors:** 6 "),
+        md.contains("**Active people:** 1 ") && md.contains("**All visitors:** 6 "),
         "{md}"
     );
 }

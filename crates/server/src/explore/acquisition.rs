@@ -10,7 +10,7 @@ pub(crate) struct AcqParams {
     touch: Option<String>,
 }
 
-/// `GET /p/{id}/acquisition?by=channel|source|campaign|referrer&touch=first|last` (#226).
+/// `GET /p/{id}/acquisition?by=channel|source|campaign|referrer|page&touch=first|last` (#226).
 pub(crate) async fn acquisition(
     _: crate::access::Session,
     State(state): State<AppState>,
@@ -45,7 +45,7 @@ pub(crate) async fn acquisition(
     match (b, a) {
         (Ok(b), Ok(a)) => html_page(
             StatusCode::OK,
-            openlens_ui::acquisition(&info, &b, &f, &a.rows, a.by, a.last),
+            openlens_ui::acquisition(&info, &b, &f, &a.report.rows, a.by, a.last),
         ),
         (Err(e), _) => cant_show(&e.to_string()),
         (_, Err(e)) => cant_show(&e.to_string()),

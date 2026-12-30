@@ -1,5 +1,8 @@
 //! Projects: list, create, change, delete.
 
+use openlens_engine::commands::projects::{EraseData, EraseDataInput};
+use openlens_engine::commands::{Caller, Command as _, Error};
+
 use super::*;
 
 pub(super) async fn list_projects(State(state): State<AppState>, headers: HeaderMap) -> Response {
@@ -113,6 +116,54 @@ pub(super) async fn delete_project(
         Ok(Ok(false)) => err(StatusCode::NOT_FOUND, "no such project"),
         Ok(Err(e)) => err(StatusCode::INTERNAL_SERVER_ERROR, &e),
         Err(_) => err(StatusCode::INTERNAL_SERVER_ERROR, "delete failed"),
+    }
+}
+
+/// `DELETE /api/projects/{id}/data?confirm={name}`: `projects.erase_data`.
+/// Irreversible, so the project's name must be repeated in `confirm`.
+pub(super) async fn erase_data(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(project): Path<String>,
+    axum::extract::Query(q): axum::extract::Query<ConfirmQuery>,
+) -> Response {
+    if let Some(r) = guard(&state, &headers) {
+        return r;
+    }
+    let by = crate::privacy::actor(&state, &headers);
+    // A task of its own: when the caller has left, the erasure still goes to
+    // its end and to the audit log.
+    let task = tokio::spawn(async move {
+        let input = EraseDataInput {
+            project: project.clone(),
+            confirm: q.confirm.unwrap_or_default(),
+        };
+        let done = EraseData::run(&state, &Caller::default(), input).await;
+        let said = match &done {
+            Ok(e) if e.done => "everything it collected",
+            Ok(_) | Err(Error::Storage(_)) => "stopped before its end, to be run again",
+            Err(_) => return done,
+        };
+        crate::privacy::audit_by(&state, &by, Some(&project), "project.erase_data", said);
+        done
+    });
+    let again = "run it again to finish it";
+    match task.await {
+        Ok(Ok(e)) if e.done => Json(e).into_response(),
+        Ok(Ok(e)) => {
+            let why = format!(
+                "not everything is erased, {again}. Left: {}",
+                e.left.join("; ")
+            );
+            err(StatusCode::INTERNAL_SERVER_ERROR, &why)
+        }
+        Ok(Err(Error::NotFound)) => err(StatusCode::NOT_FOUND, "no such project"),
+        Ok(Err(Error::Invalid(why))) => err(StatusCode::BAD_REQUEST, &why),
+        Ok(Err(e)) => err(StatusCode::INTERNAL_SERVER_ERROR, &format!("{e}: {again}")),
+        Err(_) => err(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            &format!("the erasure stopped before its end: {again}"),
+        ),
     }
 }
 

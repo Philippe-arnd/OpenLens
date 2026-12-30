@@ -271,7 +271,7 @@ await Promise.all([nj.waitForNavigation(), nj.click("form[action='/login'] butto
 if (new URL(nj.url()).pathname === "/login") problems.push(`JS off: the sign-in form did not sign in (still on ${nj.url()})`);
 // Path and the title it opens (the `<title>` starts with it).
 const noJsPages = [
-  ["/p/default", "Focus board"],
+  ["/p/default", "Home"],
   ["/p/default/events", "Events"],
   ["/p/default/setup", "Setup progress"],
   // Where the Search link leads without the palette's script.

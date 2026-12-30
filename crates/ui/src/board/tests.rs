@@ -1,4 +1,4 @@
-//! The Focus board's tests (#543 adds the v2 ones at the end).
+//! Home's tests (#543 adds the v2 ones at the end).
 
 use super::*;
 use crate::analysed::finding;
@@ -247,7 +247,7 @@ fn a_board_dates_the_long_numbers_that_it_shows() {
     // Without a window, its active users are those of the last 30 days.
     b.window = None;
     b.newest_releases = vec![marker("v2", "2026-12-28 09:00")];
-    assert!(page(&b).contains(" for active users, known users, active accounts, releases."));
+    assert!(page(&b).contains(" for active people, known users, active accounts, releases."));
 }
 
 #[test]
@@ -263,7 +263,7 @@ fn the_page_head_says_the_window_once() {
     // The window's users are the Active users tile, against the days
     // before.
     let tiles = between(&html, r#"id="out-h""#, "</section>");
-    let au = between(tiles, "Active users", r#"<div class="kpi-slot">"#);
+    let au = between(tiles, "Active people", r#"<div class="kpi-slot">"#);
     assert!(au.contains(">144<"), "{au}");
     assert!(au.contains("vs the 10 days before"), "{au}");
 }
@@ -530,9 +530,7 @@ fn the_shared_board_hides_what_needs_a_login() {
         day: "2026-11-16".into(),
         kind: "release".into(),
         text: "v2 first seen".into(),
-        id: None,
-        by: None,
-        author_id: None,
+        ..Mark::default()
     }];
     let render = || board(&project(), &b, &Filters::default(), "h", None, &marks);
     let own = render().into_string();
@@ -673,7 +671,7 @@ fn the_setup_folds_into_a_header_chip_once_its_required_steps_are_done() {
     };
     let html = page(&done);
     let chip = html.find("Setup 4 of 6").unwrap();
-    assert!(html.find("Focus board</h1>").unwrap() < chip);
+    assert!(html.find("Home</h1>").unwrap() < chip);
     assert!(chip < html.find(r#"id="out-h""#).unwrap());
     let link = &html[html[..chip].rfind("<a ").unwrap()..chip];
     assert!(link.contains(r#"href="/p/p1/setup""#), "{link}");
@@ -811,7 +809,7 @@ fn the_value_tile_says_whether_it_is_task_completion() {
     let html = page(&full());
     let tiles = between(&html, r#"id="out-h""#, "</section>");
     assert!(
-        tiles.contains("Task completion") && tiles.contains("started tasks"),
+        tiles.contains("Finished") && tiles.contains("started tasks"),
         "{tiles}"
     );
     let mut bare = full();

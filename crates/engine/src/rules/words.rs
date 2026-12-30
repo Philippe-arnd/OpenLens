@@ -76,7 +76,7 @@ impl Measure {
         let s = subject.unwrap_or("…");
         match self {
             Self::Events => "Events".into(),
-            Self::ActiveUsers => "Active users".into(),
+            Self::ActiveUsers => "Active people".into(),
             Self::ErrorSessions => "Sessions with an error".into(),
             Self::FailedRequests => "People who met a failed request or an error".into(),
             Self::Route5xx => subject.map_or_else(
@@ -101,7 +101,7 @@ impl Measure {
                 subject.unwrap_or("any job")
             ),
             Self::JobTime => format!("Last run of {}", subject.unwrap_or("any job")),
-            Self::Completion => format!("Task completion of {s}"),
+            Self::Completion => format!("Finished on {s}"),
             Self::ErrorFreeSessions => format!("Sessions without an error on {s}"),
             Self::FeatureLcp => format!("Main content shown (LCP, p75) on the slowest page of {s}"),
             Self::FeatureInp => {
@@ -116,7 +116,7 @@ impl Measure {
         let s = subject.unwrap_or("…");
         match self {
             Self::Events => "No event".into(),
-            Self::ActiveUsers => "No active user".into(),
+            Self::ActiveUsers => "No active person".into(),
             Self::RouteRequests => format!("No request to {s}"),
             Self::SuccessEvent => format!("No success of {s}"),
             _ => format!("{}: nothing", self.words(subject)),

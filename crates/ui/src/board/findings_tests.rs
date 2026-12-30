@@ -1,4 +1,4 @@
-//! The Focus board's findings (#1148), frictions and *Active accounts* tile
+//! Home's findings (#1148), frictions and *Active accounts* tile
 //! (#1060), split from `tests.rs` to keep each file under 1000 lines.
 
 use super::tests::{between, compared, found, full, page, shared_page, three};
@@ -225,7 +225,7 @@ fn tile<'a>(html: &'a str, label: &str) -> Option<&'a str> {
 #[test]
 fn active_accounts_take_the_churn_rates_place_and_name_the_falls() {
     let mut b = full();
-    assert!(tile(&page(&b), "Churn rate").is_some());
+    assert!(tile(&page(&b), "Churn").is_some());
     b.accounts = Some(AccountsTile {
         active: 25,
         listed: 28,
@@ -233,7 +233,7 @@ fn active_accounts_take_the_churn_rates_place_and_name_the_falls() {
         truncated: false,
     });
     let html = page(&b);
-    assert!(tile(&html, "Churn rate").is_none(), "{html}");
+    assert!(tile(&html, "Churn").is_none(), "{html}");
     let t = tile(&html, "Active accounts").unwrap_or_else(|| panic!("{html}"));
     assert!(t.contains("25") && t.contains("of 28"), "{t}");
     assert!(t.contains("Acme ↓ 50 pts, Globex ↓ 12 pts"), "{t}");
@@ -248,7 +248,7 @@ fn active_accounts_take_the_churn_rates_place_and_name_the_falls() {
     });
     let none = page(&b);
     let t = tile(&none, "Active accounts").unwrap_or_else(|| panic!("{none}"));
-    assert!(t.contains("none lost active users"), "{t}");
+    assert!(t.contains("none lost active people"), "{t}");
 }
 
 /// On a share link a ticket in flight keeps its number and what the finding

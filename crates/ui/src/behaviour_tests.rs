@@ -295,8 +295,12 @@ fn feature_flow_colours_nodes_by_class_and_keeps_the_table_as_a_disclosure() {
     clean(&html);
     assert!(html.contains("Measured on part of the sessions"));
     assert!(html.contains("class=\"node s0\"") && html.contains("class=\"node ok\""));
-    assert!(html.contains("<details class=\"card disclose flow-table\""));
-    assert!(part(&html, "<details", "</details>").contains("As a table"));
+    let table = part(
+        &html,
+        "<details class=\"card disclose flow-table\"",
+        "</details>",
+    );
+    assert!(table.contains("As a table"));
 }
 
 /// Changing a filter keeps the view on screen: the forms and the words that
