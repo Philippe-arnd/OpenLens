@@ -182,7 +182,8 @@ async fn the_first_day_is_the_readers() {
     since(5).await;
     let day = late.date_naive();
     let features = openlens_engine::rollups::day_features(None);
-    let tables = q.rollup_day("p", &day.to_string(), None, &features);
+    let named = day.to_string();
+    let tables = q.rollup_day("p", &named, None, &features);
     let tables = tables.await.unwrap();
     let erased = openlens_storage::rollup::erasures(dir.path(), "p");
     assert!(openlens_storage::rollup::write(dir.path(), "p", day, erased, &tables).unwrap());
