@@ -668,7 +668,7 @@ mod tests {
                 );
             }
         }
-        assert!(seen >= 4, "found {seen} tiles");
+        assert!(seen >= 14, "found {seen} tiles");
     }
 
     /// No literal numeric header is left without a definition, and every
