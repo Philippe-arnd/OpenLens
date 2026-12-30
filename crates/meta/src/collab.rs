@@ -2,10 +2,21 @@
 
 use super::*;
 
+/// The columns a store made by an older version does not have.
+pub(super) fn migrate(c: &Connection) -> rusqlite::Result<()> {
+    let has_note: bool = c
+        .prepare("SELECT 1 FROM pragma_table_info('share_links') WHERE name = 'note'")?
+        .exists([])?;
+    if !has_note {
+        c.execute_batch("ALTER TABLE share_links ADD COLUMN note TEXT NOT NULL DEFAULT ''")?;
+    }
+    Ok(())
+}
+
 impl Meta {
-    /// Create a share link; returns `(link, token)`. At most 50 active
-    /// links per project.
-    pub fn create_share_link(&self, new: &NewShareLink<'_>) -> Result<(ShareLink, String)> {
+    /// Create a share link; returns `(link, token)`, or `None` when its form
+    /// (`once`) already made one. At most 50 active links per project.
+    pub fn create_share_link(&self, new: &NewShareLink<'_>) -> Result<Option<(ShareLink, String)>> {
         let NewShareLink {
             project,
             scope,
@@ -14,14 +25,35 @@ impl Meta {
             embed,
             expires_at,
             created_by,
+            note,
+            once,
         } = *new;
         if scope != "board" && scope != "digest" {
             return Err(MetaError::Invalid("scope must be board or digest"));
         }
+        let note = note.trim();
+        if note.chars().count() > SHARE_NOTE_MAX || note.chars().any(char::is_control) {
+            return Err(MetaError::Invalid(
+                "a note is one line of at most 80 characters",
+            ));
+        }
         let now = Utc::now().timestamp();
-        let id = token(10);
+        let id = once.map_or_else(
+            || token(10),
+            |once| {
+                let mut id = sha256_hex(&format!("share:{project}:{once}"));
+                id.truncate(20);
+                id
+            },
+        );
         let secret = format!("sh_{}", token(32));
         self.with(|c| {
+            let made = c
+                .prepare("SELECT 1 FROM share_links WHERE id = ?1")?
+                .exists([&id])?;
+            if made {
+                return Ok(None);
+            }
             let active: i64 = c.query_row(
                 "SELECT count(*) FROM share_links WHERE project = ?1 AND (expires_at IS NULL OR expires_at > ?2)",
                 params![project, now],
@@ -31,16 +63,16 @@ impl Meta {
                 return Err(MetaError::Invalid("at most 50 active share links per project; revoke some"));
             }
             c.execute(
-                "INSERT INTO share_links (hash, id, project, scope, environment, release, embed, expires_at, created_at, created_by) \
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
-                params![sha256_hex(&secret), id, project, scope, environment, release, embed, expires_at, now, created_by],
+                "INSERT INTO share_links (hash, id, project, scope, environment, release, embed, expires_at, created_at, created_by, note) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+                params![sha256_hex(&secret), id, project, scope, environment, release, embed, expires_at, now, created_by, note],
             )?;
             let link = c.query_row(
                 &format!("SELECT {SHARE_COLS} FROM share_links WHERE id = ?1"),
                 [&id],
                 share_from_row,
             )?;
-            Ok((link, secret))
+            Ok(Some((link, secret)))
         })
     }
 

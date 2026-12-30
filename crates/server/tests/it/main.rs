@@ -84,6 +84,7 @@ mod sessions;
 mod settings_forms;
 mod settings_tabs;
 mod setup;
+mod share_notes;
 mod slo;
 mod status_page;
 mod subtraction;

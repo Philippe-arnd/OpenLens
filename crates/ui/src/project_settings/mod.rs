@@ -91,6 +91,10 @@ pub struct SettingsView<'a> {
     pub alerts: AlertsView,
     /// Share links (#229).
     pub shares: Vec<openlens_meta::ShareLink>,
+    /// The address of the share link just made, on this one page only.
+    pub made: Option<&'a str>,
+    /// A random value for the share-link form, new on each page.
+    pub once: &'a str,
     /// Setup steps (#403).
     pub setup: Vec<SetupStep>,
     /// The latest releases, suggested for a share link (#403).

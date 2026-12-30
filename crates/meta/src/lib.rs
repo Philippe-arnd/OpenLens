@@ -297,7 +297,8 @@ CREATE TABLE IF NOT EXISTS share_links (
   embed TEXT,
   expires_at INTEGER,
   created_at INTEGER NOT NULL,
-  created_by TEXT NOT NULL
+  created_by TEXT NOT NULL,
+  note TEXT NOT NULL DEFAULT ''
 );
 CREATE TABLE IF NOT EXISTS notes (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -415,6 +416,8 @@ fn migrate(c: &Connection) -> rusqlite::Result<()> {
     if !has_first {
         c.execute_batch("ALTER TABLE deploys ADD COLUMN first_commit_at INTEGER")?;
     }
+    // Share links: what the link is for (#1408).
+    collab::migrate(c)?;
     // Deploys: a release recorded twice by its deploy step is one row (#1003).
     deploys::migrate(c)?;
     // Users: name, time zone, disabled, last sign-in (#215, #216).
@@ -633,6 +636,12 @@ pub struct NewShareLink<'a> {
     pub expires_at: Option<i64>,
     /// Who made it, for the audit log.
     pub created_by: &'a str,
+    /// What it is for, for the team: at most [`SHARE_NOTE_MAX`]
+    /// characters on one line, empty for none.
+    pub note: &'a str,
+    /// A random value of the form that asks for the link: the same one
+    /// never makes a second link.
+    pub once: Option<&'a str>,
 }
 
 /// A read-only share link (#229). The token itself is never stored.
@@ -656,6 +665,8 @@ pub struct ShareLink {
     pub created_at: i64,
     /// Who made it.
     pub created_by: String,
+    /// What it is for, for the team only: never on the shared page.
+    pub note: String,
 }
 
 fn share_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<ShareLink> {
@@ -669,11 +680,15 @@ fn share_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<ShareLink> {
         expires_at: r.get(6)?,
         created_at: r.get(7)?,
         created_by: r.get(8)?,
+        note: r.get(9)?,
     })
 }
 
 const SHARE_COLS: &str =
-    "id, project, scope, environment, release, embed, expires_at, created_at, created_by";
+    "id, project, scope, environment, release, embed, expires_at, created_at, created_by, note";
+
+/// The most characters a share link's note holds.
+pub const SHARE_NOTE_MAX: usize = 80;
 
 /// A timeline note: `(id, day, author, author_id, body)` (#267).
 pub type Note = (i64, String, String, String, String);

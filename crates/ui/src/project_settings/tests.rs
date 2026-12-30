@@ -105,6 +105,8 @@ pub(crate) fn view(tab: SettingsTab) -> SettingsView<'static> {
         yesterday: "2026-11-25",
         alerts: AlertsView::default(),
         shares: vec![],
+        made: None,
+        once: "0a1b",
         setup: steps(1),
         releases: &[],
         environments: Some(openlens_engine::environments::Environments {
@@ -363,6 +365,7 @@ fn a_link_expires_at_a_time_of_the_reader() {
         expires_at: Some(end.timestamp()),
         created_at: 0,
         created_by: "owner".into(),
+        note: "For the board meeting".into(),
     }];
     let paris = project_settings(&P, &v).into_string();
     assert!(paris.contains("2026-11-02 00:30 (Paris)"), "{paris}");

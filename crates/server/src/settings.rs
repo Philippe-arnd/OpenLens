@@ -87,6 +87,9 @@ pub(crate) struct Notice {
     /// *Alerts*: an add just refused, never from the query (#1028 B2).
     #[serde(skip)]
     failed: Option<openlens_ui::ChannelAddFailed>,
+    /// *Sharing*: the link just made, never from the query (#1408).
+    #[serde(skip)]
+    made: Option<String>,
 }
 
 /// The days of a re-labelling form: empty is the default, anything not a
@@ -208,6 +211,32 @@ pub(crate) async fn alerts_failed(
         Query(nq),
         openlens_ui::SettingsTab::Alerts,
         errors,
+    )
+    .await
+}
+
+/// The *Sharing* tab with the link just made, shown this once (#1408).
+pub(crate) async fn link_made(
+    state: AppState,
+    headers: HeaderMap,
+    id: String,
+    url: String,
+) -> Response {
+    let Some(viewer) = crate::auth::viewer(&state, &headers) else {
+        return crate::web::to_login();
+    };
+    let nq = Notice {
+        made: Some(url),
+        ..Notice::default()
+    };
+    page_at(
+        crate::access::Signed(viewer),
+        State(state),
+        headers,
+        id,
+        Query(nq),
+        openlens_ui::SettingsTab::Sharing,
+        openlens_ui::FormErrors::new(),
     )
     .await
 }
@@ -384,6 +413,8 @@ async fn page_at(
     } else {
         openlens_ui::AlertsView::default()
     };
+    // Each page has its own: a link form sent twice makes one link.
+    let once = crate::cookieless::random_hex(16);
     let setup = if tab == openlens_ui::SettingsTab::General {
         setup_steps(&state, &p.id)
     } else {
@@ -416,6 +447,8 @@ async fn page_at(
                 notice,
                 yesterday: &yesterday,
                 shares,
+                made: nq.made.as_deref(),
+                once: &once,
                 releases: &releases,
                 environments,
                 relabel,
