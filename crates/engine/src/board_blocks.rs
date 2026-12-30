@@ -20,9 +20,9 @@ pub(crate) enum Block {
     Vitals,
     /// [`crate::Board::features`], with their success events.
     Features,
-    /// [`crate::Board::lifecycle`].
+    /// [`crate::Aside::lifecycle`].
     Lifecycle,
-    /// [`crate::Board::plans`].
+    /// [`crate::Aside::plans`].
     Plans,
     /// [`crate::Detail::releases`].
     Releases,
@@ -33,7 +33,12 @@ pub(crate) enum Block {
 impl Block {
     /// Whether it is among the parts computed on demand (D-263).
     pub(crate) fn on_demand(self) -> bool {
-        matches!(self, Self::Releases | Self::Retention)
+        self.aside() || matches!(self, Self::Releases | Self::Retention)
+    }
+
+    /// Whether it is one of [`crate::Aside`] (#1318).
+    pub(crate) fn aside(self) -> bool {
+        matches!(self, Self::Lifecycle | Self::Plans)
     }
 }
 

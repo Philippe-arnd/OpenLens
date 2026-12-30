@@ -131,7 +131,7 @@ async fn content(
         by_week,
         read(&state.query, &p.id, map, &f, use_in(cadence, true)),
         List::run(&state, &caller, input),
-        crate::boards::from_home(&state, &p.id, &f, map)
+        crate::boards::aside_from_home(&state, &p.id, &f, map)
     );
     let b = match b {
         Ok(b) => b,

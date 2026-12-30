@@ -2,12 +2,12 @@
 //! options. No block reads a projection held in memory (#502, D-051): the
 //! people and sessions blocks combine the daily rollups of closed days with
 //! the events of the other days (D-040, D-047); success events and Web
-//! Vitals are event-filtered scans of 30 and 7 days. Flag cohorts read their
-//! own window of days from the files.
+//! Vitals are event-filtered scans of 30 and 7 days.
 //!
-//! What no block of the home page shows (comparisons, retention, releases
-//! table, journeys, funnels, task times) is computed on demand
-//! ([`board_detail()`], #1198).
+//! What no block of the home page shows is computed on demand: the blocks
+//! of other pages ([`board_aside()`], #1318), then the comparisons, the
+//! retention, the releases table, the journeys, the funnels and the task
+//! times ([`board_detail()`], #1198).
 //!
 //! The period blocks (sessions, tasks, errors, the daily active series,
 //! features, roles and success events) read 7, 14 or 30 days, or, on the
@@ -29,8 +29,8 @@ const FEATURES: usize = 2 * openlens_featuremap::MAX_FEATURES;
 
 /// Compute the whole board for a project, with its feature map when it has
 /// one: what the home page shows ([`board_reusing`]) and the parts on
-/// demand ([`board_detail()`]). Queries run concurrently. A block that
-/// cannot be read fails it ([`Board::all_read`]).
+/// demand ([`board_aside()`], [`board_detail()`]). Queries run concurrently.
+/// A block that cannot be read fails it ([`Board::all_read`]).
 pub async fn board(
     q: &QueryEngine,
     project: &str,
@@ -40,8 +40,10 @@ pub async fn board(
     let long = Long::of(q, project, f, map.map(|(_, v)| v)).await;
     let home = Box::pin(board_reusing(q, project, f, map, None, &long)).await?;
     home.all_read()?;
-    let detail = Box::pin(board_detail(q, project, f, map, &home)).await?;
-    Ok(FullBoard::of(home, detail))
+    let aside = Box::pin(board_aside(q, project, f, map, &home, &long)).await?;
+    aside.all_read()?;
+    let detail = Box::pin(board_detail(q, project, f, map, &home, &aside)).await?;
+    Ok(FullBoard::of(home, aside, detail))
 }
 
 /// What the home page of the board shows, with the period blocks `kept`
@@ -338,28 +340,6 @@ pub(crate) async fn board_of(
             }
         }
     };
-    // The lifecycle and the anonymous traffic of the window (#708, #709):
-    // the same reads as the `lifecycle` command, so both agree.
-    let life_reads = crate::lifecycle::Reads {
-        src: &src,
-        people: &people,
-        success_list: tasks.as_ref().map_or("", |(_, event)| event.as_str()),
-        churn_days: map.map_or(14, |(m, _)| i64::from(m.churn_days())),
-        plan_paid: map.and_then(|(m, _)| m.plan_paying_sql()),
-    };
-    let life = async {
-        let by = crate::lifecycle::By::None;
-        let read = crate::lifecycle::compute(q, project, f, span(30), now, &life_reads, by);
-        read.await.map(Some)
-    };
-    let anonymous_traffic = async {
-        if anyone {
-            let read = crate::visitors::visitors(q, project, f, span(30), now, &src);
-            long.read_window("visitors", read).await
-        } else {
-            Ok(None)
-        }
-    };
     // The environments and the stored row count do not depend on who did
     // what: they come from the segments, which are read once (#447), not
     // from a query.
@@ -439,19 +419,11 @@ pub(crate) async fn board_of(
         now,
     };
     let curves = board_curves::read(q, project, f, &curve_reads, curve_plan.as_ref(), reuse);
-    // How people feel (#1118, D-178): the server line's spans, the window
-    // and the one before (else the last 7 days and the 7 before), and the
-    // last 7 days for the portfolio, as the sessions above.
-    let mood = async {
-        let read = |spans| crate::mood_score::read(q, project, &src, f, spans, now);
-        let week = async {
-            match &week_sql {
-                Some(_) => read(crate::board_backend::spans(None)).await,
-                None => Ok(None),
-            }
-        };
-        futures::try_join!(read(server_spans), week)
-    };
+    // How people feel over the last 7 days, whatever the window: for the
+    // portfolio (D-178), as the sessions above. The window's own score is
+    // read with [`Aside`].
+    let mood_week = crate::board_backend::spans(None);
+    let mood = crate::mood_score::read(q, project, &src, f, mood_week, now);
     let today = period::today(q, project, f, &people);
     let movement = async {
         match &win {
@@ -494,8 +466,6 @@ pub(crate) async fn board_of(
         success,
         month,
         compared,
-        life,
-        anonymous_traffic,
         week,
         curves,
         mood,
@@ -516,8 +486,6 @@ pub(crate) async fn board_of(
         board_kept::unless_kept(q, project, &success_sql, skip(Block::Features)),
         only(blocks.has(Block::Users), month),
         compared,
-        only(blocks.has(Block::Lifecycle), life),
-        only(every, anonymous_traffic),
         week,
         only(every, curves),
         only(every, mood),
@@ -532,22 +500,16 @@ pub(crate) async fn board_of(
     let mut b = Board {
         filters: Some(f.clone()),
         unavailable_days: unavailable,
-        lifecycle: unread
-            .take(BoardBlock::Lifecycle, life)?
-            .flatten()
-            .filter(|l| !l.is_empty()),
-        visitors: unread
-            .take(BoardBlock::Visitors, anonymous_traffic)?
-            .flatten(),
         today: today?,
         newest_releases: newest?,
         read: Some(ReadAt {
             now,
-            window: win.as_ref().map(|w| w.current),
+            window: win.as_ref().map(|w| (w.current, w.previous)),
+            agents: false,
         }),
         ..Board::default()
     };
-    (b.mood, b.mood_7d) = unread.take(BoardBlock::Mood, mood)?.unwrap_or_default();
+    b.mood_7d = unread.take(BoardBlock::Mood, mood)?.flatten();
     let month = month?;
     if every {
         b.population = population::of(q, project, &f.environment).await;
@@ -728,14 +690,8 @@ pub(crate) async fn board_of(
             x.before = Some(before.feature(&x.key, event.as_deref(), now));
         }
     }
-    // Plans (#712, #713, D-113): nothing without `plans:` in the map.
-    let plan_moves = only(
-        blocks.has(Block::Plans),
-        crate::plans::read(q, project, f, map.map(|(m, _)| m), &p90),
-    );
     if !every {
         // No KPI is read from what follows.
-        b.plans = unread.take(BoardBlock::Plans, plan_moves.await)?.flatten();
         b.unread = unread.blocks();
         return Ok(b);
     }
@@ -750,10 +706,10 @@ pub(crate) async fn board_of(
         .map(|groups| TopErrors::of(groups, &b.sessions));
     let stored = stored?;
     b.environments = stored.environments;
-    let agents_seen = b
-        .environments
-        .iter()
-        .any(|e| e == crate::agent_visitors::AGENT_ENVIRONMENT);
+    if let Some(r) = &mut b.read {
+        let agents = crate::agent_visitors::AGENT_ENVIRONMENT;
+        r.agents = b.environments.iter().any(|e| e == agents);
+    }
     // The Retention tile's churn rate and median lifetime (#616): the
     // Churn page's users query, beside the other blocks, with the closed
     // days from `person_day` (#937).
@@ -771,21 +727,10 @@ pub(crate) async fn board_of(
         role: &people.role,
         rolled: &people.rolled,
     };
-    let (
-        cohorts,
-        churn_line,
-        server,
-        coverage,
-        plan_moves,
-        audience,
-        feature_curves,
-        agent_visitors,
-    ) = futures::join!(
-        insights::flag_cohorts(q, project, &src, map.map(|(m, _)| m), f),
+    let (churn_line, server, coverage, audience, feature_curves) = futures::join!(
         crate::churn::with_days(q, project, map.map(|(m, _)| m), f, &churn_reads),
         crate::board_backend::read(q, project, f, server_spans, map.map(|(m, _)| m), now),
         crate::capture_coverage::read(q, project, f, server_spans, now),
-        plan_moves,
         crate::audience::read(q, project, now),
         board_curves::features(
             q,
@@ -795,18 +740,6 @@ pub(crate) async fn board_of(
             curve_plan.as_ref().filter(|_| !reuse),
             &top_features,
         ),
-        // The sessions by agents (#1094): their own environment, so the
-        // blocks above never count them. No read when no stored event is
-        // in it.
-        async {
-            if f.environment != openlens_event::DEFAULT_ENVIRONMENT || !agents_seen {
-                return Ok::<_, EngineError>(None);
-            }
-            let m = map.map(|(m, _)| m);
-            let v =
-                crate::agent_visitors::sessions(q, project, &src, m, f, agent_span, now).await?;
-            Ok((v.sessions > 0).then_some(v))
-        },
     );
     match unread.take(BoardBlock::Curves, feature_curves)? {
         Some(of_features) => {
@@ -819,16 +752,9 @@ pub(crate) async fn board_of(
         None => b.curves = None,
     }
     b.audience = audience?;
-    b.agent_visitors = unread
-        .take(BoardBlock::AgentVisitors, agent_visitors)?
-        .flatten();
-    b.plans = unread.take(BoardBlock::Plans, plan_moves)?.flatten();
     b.server = unread.take(BoardBlock::Server, server)?;
     b.capture_coverage = unread.take(BoardBlock::CaptureCoverage, coverage)?;
     b.churn = unread.take(BoardBlock::Churn, churn_line)?;
-    b.flag_cohorts = unread
-        .take(BoardBlock::FlagCohorts, cohorts)?
-        .unwrap_or_default();
     b.unread = unread.blocks();
     b.total_events = i64::try_from(stored.rows).unwrap_or(i64::MAX);
     Ok(b)

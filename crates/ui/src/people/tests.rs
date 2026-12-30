@@ -402,7 +402,7 @@ fn people_pages_carry_no_style_attribute_and_no_script() {
             false,
         )),
         churn_page(vec![("billing".into(), 12, 0.4, 0.1)]),
-        render(revenue(&p, &b, &f, &paid(Some(&rev)))),
+        render(revenue(&p, &alone(&b), &f, &paid(Some(&rev)))),
         render(goals(
             &p,
             &rows,
@@ -426,6 +426,11 @@ fn people_pages_carry_no_style_attribute_and_no_script() {
     }
 }
 
+/// A board without a block of another page.
+pub(super) fn alone(b: &Board) -> openlens_engine::WithAside {
+    openlens_engine::WithAside::of(b.clone(), openlens_engine::Aside::default())
+}
+
 /// D-266: amounts counted a while ago say when, and so does their absence:
 /// a first payment may have come since.
 #[test]
@@ -433,7 +438,12 @@ fn revenue_says_when_its_amounts_were_counted() {
     let at = chrono::DateTime::parse_from_rfc3339("2026-12-28T13:05:00Z").unwrap();
     let amounts = openlens_engine::Revenue::default();
     let dated = |b: &Board, r| {
-        let html = render(revenue(&project(), b, &Filters::default(), &paid(r)));
+        let html = render(revenue(
+            &project(),
+            &alone(b),
+            &Filters::default(),
+            &paid(r),
+        ));
         html.contains("Numbers from") && html.contains(">13:05<")
     };
     let mut b = Board::default();
@@ -452,7 +462,7 @@ fn revenue_says_when_its_amounts_were_counted() {
 fn revenue_without_payments_shows_the_snippet() {
     let html = render(revenue(
         &project(),
-        &Board::default(),
+        &alone(&Board::default()),
         &Filters::default(),
         &paid(None),
     ));

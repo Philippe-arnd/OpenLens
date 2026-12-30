@@ -90,7 +90,7 @@ async fn an_event_of_today_changes_today_and_no_number_of_the_period() {
     assert_eq!((curves.current().len(), curves.previous().len()), (28, 28));
     let yesterday = noon(1).date_naive().to_string();
     assert_eq!(curves.series.last().unwrap().day, yesterday);
-    let life = quiet.lifecycle.as_ref().unwrap();
+    let life = quiet.aside.lifecycle.as_ref().unwrap();
     assert!(life.total.retention.is_some(), "as in a window until now");
 
     // Just after midnight, so it is in the past at any hour.
@@ -104,7 +104,14 @@ async fn an_event_of_today_changes_today_and_no_number_of_the_period() {
     let today = |b: &openlens_engine::FullBoard| b.today.clone().unwrap().users;
     assert_eq!((today(&quiet), today(&busy)), (0, 1));
     let period = |b: &openlens_engine::FullBoard| {
-        serde_json::json!([b.window, b.sessions, b.features, b.curves, b.mood, b.roles])
+        serde_json::json!([
+            b.window,
+            b.sessions,
+            b.features,
+            b.curves,
+            b.aside.mood,
+            b.roles
+        ])
     };
     assert_eq!(period(&quiet), period(&busy));
     // The rolling hours do count it, and have no today of their own.
@@ -120,13 +127,13 @@ async fn the_portfolio_keeps_its_7_days() {
         .await
         .unwrap();
     let week = board(&q, "p", &on(Window::Rolling), None).await.unwrap();
-    let of_a_week = serde_json::json!([week.sessions, week.mood]);
+    let of_a_week = serde_json::json!([week.sessions, week.aside.mood]);
     assert_eq!(
         serde_json::json!([month.sessions_7d, month.mood_7d]),
         of_a_week
     );
     assert_ne!(
-        serde_json::json!([month.sessions, month.mood]),
+        serde_json::json!([month.sessions, month.aside.mood]),
         of_a_week,
         "28 days of them"
     );

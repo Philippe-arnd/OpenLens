@@ -1,9 +1,8 @@
-//! The accounts that fell, where only a few are named: the board's tile
-//! (D-216) and the weekly digest.
+//! The accounts that fell, where only a few are named: the weekly digest.
 
 use chrono::DateTime;
 use openlens_engine::Digest;
-use openlens_engine::commands::accounts::{List, ListInput, tile};
+use openlens_engine::commands::accounts::{List, ListInput};
 use openlens_engine::commands::{Caller, Command, Host};
 use openlens_engine::digest_week::add_week;
 
@@ -13,7 +12,7 @@ use crate::maintenance::TestHost;
 
 /// A list by fall is in the order of the careful end of each change
 /// (D-240). Large accounts that did not move come before a small one that
-/// fell, more of them here than either place names.
+/// fell, more of them here than the digest names.
 #[tokio::test]
 async fn a_small_account_that_fell_is_named_behind_large_ones_that_did_not() {
     let (h, p) = TestHost::new();
@@ -36,10 +35,6 @@ async fn a_small_account_that_fell_is_named_behind_large_ones_that_did_not() {
     seen("small", 4, before);
     seen("small", 2, since);
     store(&h, &evs);
-
-    let t = tile(&h, &p.id, "production").await.unwrap().unwrap();
-    assert_eq!((t.listed, t.active), (5, 5));
-    assert_eq!(t.falls, [("small".to_owned(), -0.5)]);
 
     let mut d = Digest::default();
     add_week(&h, &p.id, &mut d).await;

@@ -20,7 +20,13 @@ pub struct RevenueView<'a> {
 }
 
 /// What the app takes, by subscription and by payment.
-pub fn revenue(p: &ProjectInfo<'_>, b: &Board, f: &Filters, v: &RevenueView<'_>) -> Markup {
+pub fn revenue(
+    p: &ProjectInfo<'_>,
+    w: &openlens_engine::WithAside,
+    f: &Filters,
+    v: &RevenueView<'_>,
+) -> Markup {
+    let b = &w.home;
     // The amounts may be older than the rest of the page (D-266): a first
     // payment may have come since.
     let counted = html! {
@@ -54,7 +60,7 @@ pub fn revenue(p: &ProjectInfo<'_>, b: &Board, f: &Filters, v: &RevenueView<'_>)
                     p.alert role="alert" { "The subscriptions could not be read now. Reload the page to try again." }
                 }
                 @if let Some(r) = v.recurring { (recurring::section(p.id, f, r)) }
-                (crate::board::moved::plans(b))
+                (crate::board::moved::plans(w))
                 @match v.payments {
                     Some(r) => { (counted) (payments(r)) },
                     None if subscribed => {}

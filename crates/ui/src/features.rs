@@ -39,7 +39,7 @@ pub struct MapView<'a> {
     pub notice: Option<&'a str>,
     /// The board of Home, for the most done tasks and what nobody used
     /// (#1317); none when checking a draft.
-    pub home: Option<&'a crate::FromHome>,
+    pub home: Option<&'a crate::FromHome<Board>>,
 }
 
 /// The map's app outcomes (#1077, D-171): each with its measure and the

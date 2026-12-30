@@ -623,22 +623,27 @@ async fn the_parts_of_a_board_are_computed_on_demand_and_kept_with_it() {
         .unwrap();
     let key = super::key_of(&p.id, &f, None);
     let computed = || state.boards.get(&key).unwrap().parts.computed();
+    let none = (false, false);
     let lacks_parts = async |state: &crate::AppState| {
         let b = super::full(state, &p.id, &f, None).await.unwrap();
         b.is_unread(openlens_engine::BoardBlock::Detail)
     };
     super::prewarm(&state).await;
     super::board(&state, &p.id, &f, None).await.unwrap();
-    assert!(!computed(), "nothing asked for them");
+    assert_eq!(computed(), none, "nothing asked for them");
 
     let broken = without_queries(&state);
     assert!(lacks_parts(&broken).await);
     super::full_if_read(&broken, &p.id, &f, None)
         .await
         .unwrap_err();
-    assert!(!computed(), "a failure is not kept");
+    assert_eq!(computed(), none, "a failure is not kept");
+    // A page that shows one of its blocks reads these alone (#1318).
+    let (b, _) = super::with_revenue(&state, &p.id, &f, None).await.unwrap();
+    assert!(b.home.unread.is_empty());
+    assert_eq!(computed(), (true, false));
     assert!(!lacks_parts(&state).await, "nor said again");
-    assert!(computed());
+    assert_eq!(computed(), (true, true));
     // Where no query works, the kept ones are served.
     assert!(!lacks_parts(&broken).await);
     assert_eq!(state.boards.computed(), 1, "all beside one board");
@@ -684,7 +689,11 @@ async fn a_board_that_lacks_a_block_is_never_kept_as_a_whole_one() {
     Host::full_board(&failing, &p.id, &f, None)
         .await
         .unwrap_err();
-    assert!(!entry().parts.computed(), "its parts were for nothing");
+    assert_eq!(
+        entry().parts.computed(),
+        (false, false),
+        "its parts were for nothing"
+    );
     let portfolio = async || super::kept_default(&state, &p, None).await.board.is_some();
     assert!(!portfolio().await);
     // The API gives the rest of the whole board.
@@ -705,10 +714,10 @@ async fn a_board_that_lacks_a_block_is_never_kept_as_a_whole_one() {
     assert_eq!(state.boards.computed(), 2, "whole, it is up to date");
 }
 
-/// D-281: the revenue and the accounts are read beside the board. One that
-/// could not be read is said on it, and the board still decides.
+/// D-281: the revenue is read beside the board. When it could not be read,
+/// the board says it, and still decides.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_board_says_when_its_revenue_or_its_accounts_could_not_be_read() {
+async fn a_board_says_when_its_revenue_could_not_be_read() {
     use openlens_engine::commands::Host;
     let dir = tempfile::tempdir().unwrap();
     let meta = openlens_meta::Meta::in_memory().unwrap();
@@ -722,22 +731,18 @@ async fn a_board_says_when_its_revenue_or_its_accounts_could_not_be_read() {
         .unwrap();
     let b = super::board(&state, &p.id, &f, map).await.unwrap();
     assert_eq!(b.unread_beside, openlens_engine::UnreadBeside::default());
-    // A piece of the SQL of each.
-    let revenue = "GROUPING SETS ((cur, event), (cur, role), (cur, release))";
-    let accounts = "count(*) AS seen, sum(a) AS active, sum(b) AS before_n";
-    for (sql, revenue, accounts) in [(revenue, true, false), (accounts, false, true)] {
-        // Nothing kept from the board before.
-        crate::privacy::erased(&state, &p.id);
-        let failing = crate::AppState {
-            query: state.query.failing_for_tests(&[sql]),
-            ..state.clone()
-        };
-        let b = super::board(&failing, &p.id, &f, map).await.unwrap();
-        let unread = openlens_engine::UnreadBeside { revenue, accounts };
-        assert_eq!(b.unread_beside, unread);
-        assert!(b.unread.is_empty(), "{:?}", b.unread);
-        Host::board(&failing, &p.id, &f, map).await.unwrap();
-    }
+    // Nothing kept from the board before.
+    crate::privacy::erased(&state, &p.id);
+    // A piece of its SQL.
+    let sql = "GROUPING SETS ((cur, event), (cur, role), (cur, release))";
+    let failing = crate::AppState {
+        query: state.query.failing_for_tests(&[sql]),
+        ..state.clone()
+    };
+    let b = super::board(&failing, &p.id, &f, map).await.unwrap();
+    assert!(b.unread_beside.revenue);
+    assert!(b.unread.is_empty(), "{:?}", b.unread);
+    Host::board(&failing, &p.id, &f, map).await.unwrap();
 }
 
 /// D-269: the numbers of a past range are not kept from a board that lacks

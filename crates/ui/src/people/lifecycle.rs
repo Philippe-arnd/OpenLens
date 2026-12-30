@@ -148,7 +148,7 @@ pub fn lifecycle(
     f: &Filters,
     l: &Lifecycle,
     average: bool,
-    home: &FromHome,
+    home: &FromHome<openlens_engine::WithAside>,
 ) -> Markup {
     let by = l.by.unwrap_or("");
     let hrefs = SPLITS.map(|(key, _)| link(p.id, f, key));

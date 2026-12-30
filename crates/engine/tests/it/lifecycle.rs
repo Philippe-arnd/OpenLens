@@ -89,11 +89,11 @@ async fn a_backfilled_user_is_not_a_signup_today_and_an_internal_tool_has_no_vis
     assert!(l.total.visitor_rate.is_none());
     let b = board(&q, "p", &f, None).await.unwrap();
     assert!(
-        b.visitors.is_none(),
+        b.aside.visitors.is_none(),
         "no anonymous traffic, no Visitors block"
     );
     assert_eq!(
-        b.lifecycle.as_ref().map(|x| &x.total),
+        b.aside.lifecycle.as_ref().map(|x| &x.total),
         Some(&l.total),
         "the board and the command agree"
     );
@@ -165,7 +165,7 @@ async fn a_landing_page_gives_a_visitor_to_account_rate_between_its_bounds() {
 
     let b = board(&q, "p", &f, None).await.unwrap();
     let v = b
-        .home
+        .aside
         .visitors
         .expect("a landing page shows the Visitors block");
     let home = v.pages.iter().find(|p| p.value == "/").expect("{v:?}");
@@ -179,7 +179,7 @@ async fn a_landing_page_gives_a_visitor_to_account_rate_between_its_bounds() {
             .iter()
             .any(|c| c.value == "search" && c.signup_rate() > 0.0)
     );
-    assert_eq!(b.home.lifecycle.map(|x| x.total), Some(l.total));
+    assert_eq!(b.aside.lifecycle.map(|x| x.total), Some(l.total));
 }
 
 /// #714: with `plans:` in the map, a person whose plan resolves to a paid
@@ -296,7 +296,7 @@ async fn a_daily_user_who_signed_up_before_the_window_is_an_existing_user() {
     assert!(!l.is_empty());
 
     let b = board(&q, "p", &f, None).await.unwrap();
-    let shown = b.home.lifecycle.expect("the board keeps the block");
+    let shown = b.aside.lifecycle.expect("the board keeps the block");
     assert_eq!(shown.total, l.total, "the board and the command agree");
     assert_eq!(shown.note, l.note);
 }

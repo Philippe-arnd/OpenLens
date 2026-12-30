@@ -134,7 +134,7 @@ pub struct AudienceView<'a> {
     /// The app sends `account`.
     pub accounts: bool,
     /// The board of Home, for the sessions of each day and those of agents.
-    pub home: &'a FromHome,
+    pub home: &'a FromHome<openlens_engine::WithAside>,
 }
 
 /// The Audience page.

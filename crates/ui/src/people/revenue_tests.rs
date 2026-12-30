@@ -15,7 +15,7 @@ fn page(v: &RevenueView<'_>) -> String {
         environment: "production".into(),
         ..Filters::default()
     };
-    revenue(&p, &Board::default(), &f, v).into_string()
+    revenue(&p, &super::tests::alone(&Board::default()), &f, v).into_string()
 }
 
 fn subscribed(r: &Recurring) -> String {

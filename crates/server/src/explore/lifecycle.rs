@@ -51,7 +51,7 @@ async fn content(
         filter_bar(&state, &p.id, &f, map.as_ref().map(|(m, _)| m)),
         cmd::GetLifecycle::run(&state, &caller, input),
         // The visitors of Home, below the steps (#1317).
-        crate::boards::from_home(&state, &p.id, &f, map.as_ref().map(|(m, v)| (m, *v)))
+        crate::boards::aside_from_home(&state, &p.id, &f, map.as_ref().map(|(m, v)| (m, *v)))
     );
     let info = openlens_ui::ProjectInfo {
         id: &p.id,

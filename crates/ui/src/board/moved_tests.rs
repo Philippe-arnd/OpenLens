@@ -13,10 +13,10 @@ use openlens_engine::lifecycle::{Lifecycle, LifecycleLine, Stage};
 use openlens_engine::mood_score::{Answers, MoodScore};
 use openlens_engine::plans::PlanMoves;
 use openlens_engine::visitors::{VisitorRow, Visitors};
-use openlens_engine::{UnreadBlock, UnreadReason};
+use openlens_engine::{Aside, UnreadBlock, UnreadReason, WithAside};
 
-/// A board with every source it still holds of the blocks it shed.
-fn with_everything() -> Board {
+/// A board with every source of the blocks it shed.
+fn with_everything() -> WithAside {
     let seen = Seen {
         served: 100,
         reported: 70,
@@ -28,18 +28,7 @@ fn with_everything() -> Board {
         levels: [2, 3, great],
         shown: 40,
     };
-    Board {
-        role_gaps: vec![("Admin ".into(), 3)],
-        roles: vec![openlens_engine::RoleUsers {
-            role: Some("member".into()),
-            users: 9,
-        }],
-        vitals: vec![openlens_engine::Vital {
-            name: "LCP".into(),
-            p75: 4800.0,
-            rating: "poor".into(),
-            samples: 121,
-        }],
+    let aside = Aside {
         flag_cohorts: vec![openlens_engine::FlagCohort {
             flag: "new-nav".into(),
             with: openlens_engine::CohortStats::default(),
@@ -48,9 +37,6 @@ fn with_everything() -> Board {
             p_tasks: None,
             p_value: None,
         }],
-        features: vec![used("export", 10, 4), used("billing", 0, 0)],
-        latest_release: Some(compared(8)),
-        setup: Some((3, 3)),
         lifecycle: Some(Lifecycle {
             days: 30,
             churn_days: 14,
@@ -96,6 +82,23 @@ fn with_everything() -> Board {
             prev_upgrades: 3,
             ..PlanMoves::default()
         }),
+        ..Aside::default()
+    };
+    let home = Board {
+        role_gaps: vec![("Admin ".into(), 3)],
+        roles: vec![openlens_engine::RoleUsers {
+            role: Some("member".into()),
+            users: 9,
+        }],
+        vitals: vec![openlens_engine::Vital {
+            name: "LCP".into(),
+            p75: 4800.0,
+            rating: "poor".into(),
+            samples: 121,
+        }],
+        features: vec![used("export", 10, 4), used("billing", 0, 0)],
+        latest_release: Some(compared(8)),
+        setup: Some((3, 3)),
         capture_coverage: Some(CaptureCoverage {
             pages: vec![PageSeen {
                 page: "/pricing".into(),
@@ -106,7 +109,8 @@ fn with_everything() -> Board {
             ..CaptureCoverage::default()
         }),
         ..full()
-    }
+    };
+    WithAside::of(home, aside)
 }
 
 /// Each block, what marks it, and the page that has it now.
@@ -139,7 +143,7 @@ fn each_block_left_home_for_its_page() {
             home: &home,
         },
     );
-    let steps = b.lifecycle.clone().unwrap();
+    let steps = b.aside.lifecycle.clone().unwrap();
     let acquired = crate::people::lifecycle(&p, &bar, &f, &steps, false, &home);
     let feedback = crate::feedback_page::feedback_page(&p, None, &[], "UTC", None, None, &home);
     let revenue = crate::people::revenue(&p, &b, &f, &crate::people::RevenueView::default());
@@ -152,8 +156,8 @@ fn each_block_left_home_for_its_page() {
         None,
         Some((&since, "UTC")),
     );
-    let features = super::moved::features(p.id, &f, &home);
-    let on_home = [page(&b), shared_page(&b)];
+    let features = super::moved::features(p.id, &f, &FromHome::Read(Box::new(b.home.clone())));
+    let on_home = [page(&b.home), shared_page(&b.home)];
     for (block, mark, now) in [
         ("lifecycle", r#"id="life-h""#, &acquired),
         ("visitors", r#"id="visit-h""#, &acquired),
@@ -168,9 +172,13 @@ fn each_block_left_home_for_its_page() {
         (
             "findings",
             r#"id="find-h""#,
-            &findings_section(p.id, &f, &b),
+            &findings_section(p.id, &f, &b.home),
         ),
-        ("what OpenLens sees", "/pricing", &install(p.id, Some(&b))),
+        (
+            "what OpenLens sees",
+            "/pricing",
+            &install(p.id, Some(&b.home)),
+        ),
     ] {
         assert!(now.0.contains(mark), "{block}: {}", now.0);
         for html in &on_home {
@@ -202,21 +210,20 @@ fn each_block_left_home_for_its_page() {
 }
 
 /// What a page shows from Home.
-type Page = fn(&FromHome) -> Markup;
+type Page = fn(&FromHome<WithAside>) -> Markup;
 
 /// On its new page a block that could not be read still says so, alone and
 /// with why; one that is not counted yet says that.
 #[test]
 fn a_moved_block_says_why_it_is_not_there() {
     let without = |block| {
-        FromHome::Read(Box::new(Board {
-            unread: vec![UnreadBlock {
-                block,
-                reason: UnreadReason::TimeLimit,
-                error: "table secret_9 not found".into(),
-            }],
-            ..with_everything()
-        }))
+        let mut b = with_everything();
+        b.home.unread = vec![UnreadBlock {
+            block,
+            reason: UnreadReason::TimeLimit,
+            error: "table secret_9 not found".into(),
+        }];
+        FromHome::Read(Box::new(b))
     };
     let why = UnreadReason::TimeLimit.words();
     let all: [(BoardBlock, &str, Page); 4] = [
@@ -256,12 +263,13 @@ fn a_moved_block_says_why_it_is_not_there() {
 #[test]
 fn how_people_feel_has_its_range_and_no_verdict() {
     let b = with_everything();
-    let home = |b: &Board| feedback(&FromHome::Read(Box::new(b.clone()))).into_string();
+    let home = |b: &WithAside| feedback(&FromHome::Read(Box::new(b.clone()))).into_string();
     let html = home(&b);
     assert!(html.contains("range ") && html.contains(" pts"), "{html}");
     assert!(html.contains("14 answers"), "{html}");
     assert!(html.contains("of those asked answered"), "{html}");
-    let never = Board { mood: None, ..b };
+    let mut never = b;
+    never.aside.mood = None;
     assert!(!home(&never).contains("How people feel"));
 }
 
