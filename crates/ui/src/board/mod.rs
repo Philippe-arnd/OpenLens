@@ -1,4 +1,4 @@
-//! The Focus board (#543: the v2 layout; #1059: the v3 mockup's order)
+//! Home (#543: the v2 layout; #1059: the v3 mockup's order)
 //! and its sections.
 //!
 //! `since`: what changed since the viewer's last visit (#1060, D-168);
@@ -51,10 +51,10 @@ pub fn board_shell(p: &ProjectInfo<'_>, wait: Option<u64>, f: &Filters) -> Marku
         page: &[],
         with_period: true,
     };
-    crate::waiting::waiting_shell("Focus board", p, "Computing the board…", wait, &bar)
+    crate::waiting::waiting_shell("Home", p, "Computing the board…", wait, &bar)
 }
 
-/// The Focus board (#543, #588, #1059): the page head, the status strip
+/// Home (#543, #588, #1059): the page head, the status strip
 /// (#614), the outcomes with their curves (#616), the findings (#1148),
 /// what people use most (#618), the frictions, the Trends card and in
 /// flight side by side, the lifecycle, the visitors and a link to the
@@ -70,17 +70,17 @@ pub fn board(
     // A share link's reader has no app to connect, and no key to do it.
     if b.total_events == 0 && shared() {
         return layout(
-            "Focus board",
+            "Home",
             Some(p),
             html! {
-                h1 { "Focus board" }
+                h1 { "Home" }
                 (empty_state("board", "No data yet: this app has not sent an event.", None))
             },
         );
     }
     if b.total_events == 0 {
         return layout(
-            "Focus board",
+            "Home",
             Some(p),
             html! { (crate::get_started::get_started_counts(b.get_started)) (empty(p, host)) },
         );
@@ -92,7 +92,7 @@ pub fn board(
         (None, None) => "everyone".into(),
     };
     layout_in(
-        "Focus board",
+        "Home",
         Some(p),
         context_bar(p.id, b, f, "", true),
         html! {
@@ -100,7 +100,7 @@ pub fn board(
                 (crate::get_started::get_started_counts(b.get_started))
                 div.page-head {
                     div {
-                        h1 { "Focus board" }
+                        h1 { "Home" }
                         (subtitle(p.id, b, f, &scope))
                         @if let Some(e) = b.window.as_ref().and_then(|w| w.estimate.as_ref()) {
                             (crate::cost::cost_line(e))
@@ -222,7 +222,7 @@ fn block_name(block: BoardBlock) -> &'static str {
         BoardBlock::Plans => "upgrades",
         BoardBlock::Server => "key actions and server requests",
         BoardBlock::CaptureCoverage => "share of the pages seen",
-        BoardBlock::Churn => "churn rate",
+        BoardBlock::Churn => "churn",
         BoardBlock::FlagCohorts => "sessions with each flag",
         BoardBlock::AgentVisitors => "sessions by agents",
         BoardBlock::Detail => "what is computed on demand",
@@ -279,7 +279,7 @@ fn clock(at: chrono::DateTime<chrono::Utc>, tz: &str) -> Markup {
 /// active users are one without a window: those of the last 30 days.
 fn long_numbers(b: &Board, revenue: bool) -> Vec<&'static str> {
     [
-        ("active users", b.window.is_none()),
+        ("active people", b.window.is_none()),
         ("known users", b.users.known > 0),
         ("visitors", b.visitors.is_some()),
         ("active accounts", b.accounts.is_some()),

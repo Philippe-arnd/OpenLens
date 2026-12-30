@@ -204,7 +204,7 @@ pub fn releases(
                                         environment: x.environment.clone(),
                                         release: Some(x.release.clone()),
                                         ..Filters::default()
-                                    })) title={ "Focus board on " (x.release) } { "Board →" }
+                                    })) title={ "Home on " (x.release) } { "Board →" }
                                 } @else {
                                     span.muted { "—" }
                                 }

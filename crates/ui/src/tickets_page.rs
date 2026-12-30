@@ -76,7 +76,7 @@ pub fn tickets(
                         h2 #no-tickets { "No ticket yet" }
                         p { "Ask your agent to file it; it will appear here. It reads the finding's draft (" code { "ticket_draft" } "), files the issue in your tracker, then records its link (" code { "record_ticket" } "): OpenLens follows it to the release that ships it and measures the effect on request." }
                         div.actions {
-                            a.btn.primary href={ "/p/" (p.id) } { "Open the Focus board" }
+                            a.btn.primary href={ "/p/" (p.id) } { "Open Home" }
                             a.btn href={ "/p/" (p.id) "/errors" } { "Errors" }
                         }
                     }

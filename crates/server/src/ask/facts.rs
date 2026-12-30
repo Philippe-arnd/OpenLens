@@ -350,7 +350,7 @@ pub(super) fn goals(s: &GoalsStatus, a_day: bool, base: &str) -> Vec<AskFact> {
         .iter()
         .map(|(line, status)| {
             let mut text = format!("{line} ({status})");
-            if a_day && line.starts_with("Monthly active users") {
+            if a_day && line.starts_with("Monthly active people") {
                 text.push_str(". These are people a day, on average");
             }
             fact(None, text, "Goals", "last measured", &link)
@@ -457,5 +457,25 @@ mod tests {
             note: String::new(),
         });
         assert_eq!(month(&b), "people a day used the app");
+    }
+
+    /// The same of the goal on a month, found by the name the engine gives it.
+    #[test]
+    fn with_anonymous_users_the_goal_on_a_month_says_so() {
+        let status = GoalsStatus {
+            missed: Vec::new(),
+            goals: ["mau", "dau"]
+                .map(|kpi| {
+                    (
+                        openlens_engine::goals::kpi_info(kpi).0,
+                        "on track".to_owned(),
+                    )
+                })
+                .to_vec(),
+        };
+        let said = |a_day| goals(&status, a_day, "/p/x").into_iter().map(|f| f.text);
+        let days = "These are people a day, on average";
+        assert_eq!(said(true).filter(|t| t.contains(days)).count(), 1);
+        assert_eq!(said(false).filter(|t| t.contains(days)).count(), 0);
     }
 }
