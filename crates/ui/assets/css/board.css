@@ -141,7 +141,7 @@
   .disclose[open] summary > .icon:last-child { rotate: 180deg; }
   .disclose .body { display: flex; flex-direction: column; gap: 14px; padding: 0 22px 22px; }
   @media (max-width: 640px) {
-    .card.lead { padding: 18px; } .disclose summary { padding-inline: 15px 44px; } .disclose summary > .icon:last-child { right: 15px; } .disclose .body { padding: 0 15px 16px; }
+    .card.lead, .board .pad { padding: 16px 15px; } .disclose summary { padding-inline: 15px 44px; } .disclose summary > .icon:last-child { right: 15px; } .disclose .body { padding: 0 15px 16px; }
     .page-head h1 { font-size: var(--step-3); }
   }
 }

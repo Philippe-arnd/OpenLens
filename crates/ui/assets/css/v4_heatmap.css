@@ -8,7 +8,7 @@
   .card.heat-side { flex: 1 1 300px; min-width: 0; margin: 0; } .heat-side h2 { margin: 0; font-size: var(--step-2); } .heat-side > p { margin: 4px 0 8px; } .heat-side p + .ghost { margin-left: -8px; }
   svg.heatmap { display: block; width: 100%; height: auto; }
   .heatmap .page { fill: var(--surface); stroke: var(--line); } .heatmap .box { fill: var(--line-2); stroke: var(--line); }
-  .heatmap .dot { fill: var(--use); } .heatmap .clicks { filter: blur(4px); } .heatmap .dot.rage { fill: none; stroke: var(--worse); stroke-width: 2; } .heatmap .dot.dead { fill: var(--ink-2); opacity: .55; }
+  .heatmap .dot { fill: var(--use); } .heatmap .dot.rage { fill: none; stroke: var(--worse); stroke-width: 2; } .heatmap .dot.dead { fill: var(--ink-2); opacity: .55; }
   .heatmap .name { font-size: 14px; font-weight: 600; fill: var(--ink); paint-order: stroke; stroke: var(--surface); stroke-width: 4; stroke-linejoin: round; }
   .heatmap .band { fill: var(--use); } .heatmap .edge { stroke: var(--use); stroke-dasharray: 4 4; } .heatmap .share { font-size: 16px; font-weight: 600; fill: var(--ink); }
   .heat-list { list-style: none; margin: 0 0 8px; padding: 0; }
