@@ -358,7 +358,12 @@ fn run(cli: Cli) -> Result<bool, String> {
             out(&v);
             Ok(status == 200)
         }
-        Command::NextActions { project, state } => {
+        Command::NextActions {
+            project,
+            curve: Some(id),
+            ..
+        } => findings::action_curve(&client()?, project, id),
+        Command::NextActions { project, state, .. } => {
             findings::next_actions(&client()?, project, state.as_deref())
         }
         Command::AlertRules { action } => alert_rules::run(&client()?, action),

@@ -119,8 +119,8 @@ pub(crate) fn specs() -> Vec<ToolSpec> {
         ToolSpec {
             name: "next_actions",
             effect: Effect::ReadOnly,
-            description: "What to work on next, in one call: the open findings with a priority or a next step, and the goals missed at their deadline, by the priority the finding's author gave, then the latest written (at most 20). OpenLens finds nothing by itself: read the numbers (`insights`, `errors`, `release_report`, `map_health`…), conclude with `record_finding`, and what calls for an action is listed here. `last_analysis` says when the app was last analysed and by whom, null when it never was: an empty list never means that all is well. Each action has a stable id, its evidence and links, and a state: new → proposed (an agent proposed it, its ticket is drafted) → needs_evidence (a person asked for more in `asked`: answer with `propose_action`) or approved (a person approved it, or you recorded its issue with `record_ticket`) → shipped (issue closed, seen in a release) → learned (a finding on its ticket says what it did: read `measure_ticket`, then `record_finding`), or dismissed (hidden 30 days by a person). The state is kept by OpenLens, not by you: take the top `approved` action (state='approved'), ship it, and read it again to see it move to shipped then learned. `unavailable` names the sources that could not be read.",
-            input_schema: json!({"type":"object","properties":with(json!({"state":{"description":"Only the actions in this state (default: every action but the dismissed ones)","type":"string","enum":["new","proposed","needs_evidence","approved","shipped","learned","dismissed"]}}))}),
+            description: "What to work on next, in one call: the open findings with a priority or a next step, and the goals missed at their deadline, by the priority the finding's author gave, then the latest written (at most 20). OpenLens finds nothing by itself: read the numbers (`insights`, `errors`, `release_report`, `map_health`…), conclude with `record_finding`, and what calls for an action is listed here. `last_analysis` says when the app was last analysed and by whom, null when it never was: an empty list never means that all is well. Each action has a stable id, its evidence and links, and a state: new → proposed (an agent proposed it, its ticket is drafted) → needs_evidence (a person asked for more in `asked`: answer with `propose_action`) or approved (a person approved it, or you recorded its issue with `record_ticket`) → shipped (issue closed, seen in a release) → learned (a finding on its ticket says what it did: read `measure_ticket`, then `record_finding`), or dismissed (hidden 30 days by a person). The state is kept by OpenLens, not by you: take the top `approved` action (state='approved'), ship it, and read it again to see it move to shipped then learned. Each action gives its `numbers` too (value, before, samples, and the `tag` of the change: new, no_clear_change or change, with its 95% `range`). `curve`, an action's id, gives instead its daily curve, 28 days and the 28 before: the users of its feature, or the KPI of a missed goal; null when it has none. `unavailable` names the sources that could not be read.",
+            input_schema: json!({"type":"object","properties":with(json!({"curve":{"description":"An action's id: its daily curve instead of the list","type":"string"},"state":{"description":"Only the actions in this state (default: every action but the dismissed ones)","type":"string","enum":["new","proposed","needs_evidence","approved","shipped","learned","dismissed"]}}))}),
         },
         ToolSpec {
             name: "propose_action",
@@ -741,7 +741,10 @@ fn session_digest(c: &dyn Api, args: &Value) -> Result<Value, String> {
 /// Run the tool `name`, or `None` when it is not one of [`specs`].
 pub(crate) fn call(c: &dyn Api, name: &str, args: &Value) -> Option<Result<Value, String>> {
     Some(match name {
-        "next_actions" => get(c, &query(args, "/next-actions", &["state"])),
+        "next_actions" => match s(args, "curve") {
+            Some(id) => get(c, &at(args, &format!("/next-actions/{}/curve", enc(&id)))),
+            None => get(c, &query(args, "/next-actions", &["state"])),
+        },
         "propose_action" => required(args, "id").and_then(|id| {
             let path = at(args, &format!("/next-actions/{}/propose", enc(&id)));
             let mut body = json!({});

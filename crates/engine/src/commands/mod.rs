@@ -177,6 +177,7 @@ pub const REGISTRY: &[Spec] = &[
     spec::<findings::Close>(),
     // Next actions (#715, D-114).
     spec::<actions::Next>(),
+    spec::<actions::Curve>(),
     spec::<actions::Propose>(),
     spec::<actions::AskMore>(),
     spec::<actions::Approve>(),

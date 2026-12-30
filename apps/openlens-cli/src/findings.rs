@@ -137,6 +137,18 @@ pub(crate) fn run(c: &Client, a: &FindingsCmd) -> Result<bool, String> {
     Ok(status == 200)
 }
 
+/// `GET /api/projects/{project}/next-actions/{action}/curve`, printed.
+pub(crate) fn action_curve(c: &Client, project: &str, id: &str) -> Result<bool, String> {
+    let path = format!(
+        "/api/projects/{}/next-actions/{}/curve",
+        query_value(project),
+        query_value(id)
+    );
+    let (status, v) = c.call("GET", &path, None)?;
+    out(&v);
+    Ok(status == 200)
+}
+
 /// `GET /api/projects/{project}/next-actions`, printed.
 pub(crate) fn next_actions(c: &Client, project: &str, state: Option<&str>) -> Result<bool, String> {
     let q = state.map_or_else(String::new, |s| format!("?state={}", query_value(s)));
