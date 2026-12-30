@@ -170,16 +170,22 @@ pub(crate) async fn invite(
         let listed = (!projects.is_empty() || f.role == "maintainer").then_some(&projects[..]);
         let u = meta.invite_user(&f.email, Some(&f.name), &f.role, listed)?;
         let t = meta.create_login_link_for(Some(&u.id), 7 * 24 * 3600)?;
-        Ok::<_, openlens_meta::MetaError>((u.email, t))
+        Ok::<_, openlens_meta::MetaError>((u, t))
     })
     .await;
     match res {
-        Ok(Ok((email, t))) => {
+        Ok(Ok((u, t))) => {
             let link = format!("{}/l/{t}", crate::public_url(&headers));
-            crate::privacy::audit(&state, &headers, None, "user.invite", &email);
+            crate::privacy::audit(
+                &state,
+                &headers,
+                None,
+                "user.invite",
+                &crate::audit_log::access(&u),
+            );
             render(
                 &state,
-                Some((email, link)),
+                Some((u.email, link)),
                 "",
                 None,
                 &openlens_ui::FormErrors::new(),
@@ -291,7 +297,7 @@ pub(crate) async fn update(
                 &headers,
                 None,
                 "user.update",
-                &format!("{} ({})", u.email, u.role),
+                &crate::audit_log::access(&u),
             );
             Redirect::to(&format!("/users/{id}")).into_response()
         }

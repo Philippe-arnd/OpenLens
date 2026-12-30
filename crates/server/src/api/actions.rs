@@ -151,7 +151,8 @@ async fn objective_set(
     };
     match goals::SetObjective::run(&state, &Caller::default(), input).await {
         Ok(o) => {
-            crate::privacy::audit(&state, &headers, Some(&p.id), "objective.set", "api");
+            let said = crate::audit_log::objective(&o);
+            crate::privacy::audit(&state, &headers, Some(&p.id), "objective.set", &said);
             Json(json!({ "stored": true, "objective": o })).into_response()
         }
         Err(e) => failed(e),
@@ -299,7 +300,8 @@ async fn alerts_change(
     };
     match alerts::SetSettings::run(&state, &caller, input).await {
         Ok(()) => {
-            crate::privacy::audit(&state, &headers, Some(&p.id), "alerts.update", "api");
+            let said = crate::audit_log::alerts(&settings);
+            crate::privacy::audit(&state, &headers, Some(&p.id), "alerts.update", &said);
             Json(json!({ "stored": true, "settings": shown(&settings) })).into_response()
         }
         Err(e) => failed(e),
@@ -317,9 +319,13 @@ async fn alerts_test(
         Ok(p) => p,
         Err(r) => return *r,
     };
+    let id = p.id.clone();
     let input = alerts::ProjectInput { project: p.id };
     match alerts::Test::run(&state, &Caller::default(), input).await {
-        Ok(sent) => Json(json!({ "sent": sent })).into_response(),
+        Ok(sent) => {
+            crate::audit_log::tested_all(&state, &headers, &id, sent.len());
+            Json(json!({ "sent": sent })).into_response()
+        }
         Err(e) => failed(e),
     }
 }
@@ -787,21 +793,29 @@ async fn handbook(
     answer(features::Handbook::run(&state, &caller, input).await)
 }
 
-/// `GET /api/projects/{id}/subtraction[?env=]`: `features.subtraction`
-/// (#1082, D-176), what each feature costs against what it gives.
+#[derive(Deserialize)]
+struct SubtractionQuery {
+    env: Option<String>,
+    days: Option<i64>,
+}
+
+/// `GET /api/projects/{id}/subtraction[?env=&days=]`:
+/// `features.subtraction` (#1082, D-176), what each feature costs against
+/// what it gives.
 async fn subtraction(
     State(state): State<AppState>,
     headers: HeaderMap,
     Path(id): Path<String>,
-    Query(q): Query<HealthQuery>,
+    Query(q): Query<SubtractionQuery>,
 ) -> Response {
     let p = match open(&state, &headers, &id).await {
         Ok(p) => p,
         Err(r) => return *r,
     };
-    let input = features::HandbookInput {
+    let input = features::SubtractionInput {
         project: p.id,
         environment: q.env,
+        days: q.days,
     };
     let caller = crate::commands::caller(&state, &headers);
     answer(features::Subtraction::run(&state, &caller, input).await)

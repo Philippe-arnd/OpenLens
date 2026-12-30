@@ -35,10 +35,13 @@ mod board_blocks;
 pub mod board_cost;
 pub mod board_curves;
 mod board_detail;
+mod board_errors;
+mod board_features;
 mod board_filters;
 /// Friction cards and account numbers on the board (#1060).
 pub mod board_focus;
 mod board_kept;
+mod board_movement;
 mod board_people;
 mod board_range;
 mod board_rows;
@@ -87,6 +90,8 @@ mod explore;
 pub mod feature_health;
 mod feature_paths;
 mod feature_signals;
+/// One feature over a period, day by day (#1362).
+pub mod feature_trend;
 /// What users say: `$feedback` per rating and feature (#718, D-116).
 pub mod feedback;
 /// How each feedback theme's people behave against the feature's other
@@ -130,6 +135,7 @@ pub mod owners;
 mod page_period;
 mod pages;
 mod people;
+pub mod performance;
 mod period;
 mod person_days;
 pub mod person_story;
@@ -180,6 +186,7 @@ mod task_value;
 mod tasks;
 pub mod teams;
 pub mod tracking;
+pub mod trend;
 pub mod ttfb;
 mod unavailable;
 pub mod unhappy;
@@ -203,8 +210,11 @@ pub use board_curves::{CurveDay, Curves, FeatureCurve};
 pub use board_detail::{
     Detail, FullBoard, ReadAt, board_detail, paths_to_success, retention_cohorts,
 };
+pub use board_errors::{ErrorFact, TopError, TopErrors};
+pub use board_features::{FeatureBefore, FeatureMoves, ShareChange};
 pub use board_filters::filter_options;
 pub use board_kept::PeriodBlocks;
+pub use board_movement::Movement;
 pub use board_types::*;
 pub use board_unread::{BoardBlock, UnreadBeside, UnreadBlock, UnreadReason};
 pub use board_window::{BoardWindow, Period, ReleaseMarker};

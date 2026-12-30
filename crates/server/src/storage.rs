@@ -441,7 +441,13 @@ pub(crate) async fn plan(
             if let Err(e) = state.meta.set_setting("backup:plan", &j) {
                 return not_stored(&state, e).await;
             }
-            crate::privacy::audit(&state, &headers, None, "backup.plan", &p.schedule);
+            crate::privacy::audit(
+                &state,
+                &headers,
+                None,
+                "backup.plan",
+                &crate::audit_log::backups(&p),
+            );
             render(&state, Some("Backup plan saved.".into()), None).await
         }
         Err(e) => render(&state, None, Some(e.to_string())).await,

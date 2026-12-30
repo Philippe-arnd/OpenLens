@@ -398,6 +398,20 @@ pub(crate) async fn board_of(
         }
         _ => None,
     };
+    // The features in the period before (#1312).
+    let before_sql = match &win {
+        Some(w) if every && !reuse => {
+            let wanted = tasks.as_ref().map(|(_, event)| event.as_str());
+            board_features::sql(f, &people, (&success_reads, wanted), w, daily)?
+        }
+        _ => None,
+    };
+    let features_before = async {
+        match &before_sql {
+            Some(sql) => q.sql(project, sql).await.map(Some),
+            None => Ok(None),
+        }
+    };
     let compared = async {
         let Some((now_users, before_users, before_sessions)) = &compare else {
             return Ok::<_, EngineError>(None);
@@ -439,6 +453,33 @@ pub(crate) async fn board_of(
         futures::try_join!(read(server_spans), week)
     };
     let today = period::today(q, project, f, &people);
+    let movement = async {
+        match &win {
+            Some(w) if !reuse => {
+                board_movement::read(q, project, f, &people, w, (anyone, daily)).await
+            }
+            _ => Ok(None),
+        }
+    };
+    // The most frequent errors (#1313): the text of an error is in no daily
+    // table, so they are kept as the long numbers are.
+    let top_errors = async {
+        match &win {
+            Some(w) => {
+                let read = board_errors::read(q, project, f, &src, w, now);
+                long.read_window("top errors", read).await.map(Some)
+            }
+            None => Ok(None),
+        }
+    };
+    // Performance (D-374): the same spans, and the days of the curves.
+    let visits = performance::Reads {
+        src: &src,
+        role: &people.role,
+        back,
+        now,
+    };
+    let performance = performance::read(q, project, f, &visits, server_spans, curve_plan.as_ref());
     // A period block that is kept, or that nobody asked for.
     let skip = |block| reuse || !blocks.has(block);
     let (
@@ -459,6 +500,10 @@ pub(crate) async fn board_of(
         curves,
         mood,
         today,
+        movement,
+        features_before,
+        top_errors,
+        performance,
     ) = futures::join!(
         board_kept::unless_kept(q, project, &users_sql, !blocks.has(Block::Users)),
         board_kept::unless_kept(q, project, &sessions_sql, skip(Block::Sessions)),
@@ -477,6 +522,10 @@ pub(crate) async fn board_of(
         only(every, curves),
         only(every, mood),
         only(every, today),
+        only(every, movement),
+        features_before,
+        only(every, top_errors),
+        only(every && !reuse, Box::pin(performance)),
     );
 
     let mut unread = Unread::default();
@@ -513,6 +562,11 @@ pub(crate) async fn board_of(
     let agent_span = span(30);
     // Whom the use of the features is a share of, before the average.
     let mut active_days = month.days;
+    let features_read = unread.take(BoardBlock::FeatureMoves, features_before)?;
+    let mut features_before = features_read.flatten().zip(win.as_ref()).map(|(r, w)| {
+        // Its active people are read with the window's comparison, below.
+        board_features::Before::of(&r.rows, w, daily)
+    });
     if let Some(w) = win {
         let (in_headline, compares) = (of_the_week(&w), w.compared());
         let estimate = match &costed {
@@ -535,6 +589,9 @@ pub(crate) async fn board_of(
                 n(now_users.rows.first())
             };
             let before_days = n(before_users.rows.first());
+            if let Some(b) = &mut features_before {
+                b.active = before_days;
+            }
             let (now, before) = ((w.current, active_days), (w.previous, before_days));
             window.users_change = population::change(daily, now, before);
             window.current = Period {
@@ -558,6 +615,8 @@ pub(crate) async fn board_of(
         .map(|r| (text(r, "date").unwrap_or_default(), int(r, "n")))
         .collect();
     b.curves = unread.take(BoardBlock::Curves, curves)?.flatten();
+    b.movement = unread.take(BoardBlock::Movement, movement)?.flatten();
+    b.performance = unread.take(BoardBlock::Performance, performance)?.flatten();
     b.vitals = unread
         .take(BoardBlock::Vitals, vitals)?
         .map(|r| r.rows)
@@ -594,6 +653,8 @@ pub(crate) async fn board_of(
                 success_rate: None,
                 success_of: counted(users, user_days),
                 declared: false,
+                before: None,
+                no_before: None,
             }
         })
         .collect();
@@ -623,7 +684,7 @@ pub(crate) async fn board_of(
                 Some(x) => {
                     x.name = Some(decl.name.clone());
                     x.completed = completed;
-                    x.completed_users = completed_users;
+                    x.completed_users = completed_users.min(x.users);
                     x.success_rate = decl
                         .success
                         .as_ref()
@@ -636,14 +697,35 @@ pub(crate) async fn board_of(
                     uses: 0,
                     users: 0,
                     completed,
-                    completed_users,
+                    // Never more than its users.
+                    completed_users: 0,
                     user_days: 0,
                     share: part(0, active_days),
                     success_rate: None,
                     success_of: 0,
                     declared: true,
+                    before: None,
+                    no_before: None,
                 }),
             }
+        }
+    }
+    if let Some(before) = &features_before {
+        let success = |key: &str| {
+            let of_key = |(m, _): &(&FeatureMap, i64)| {
+                m.features.iter().find(|x| x.key == key)?.success.clone()
+            };
+            map.as_ref().and_then(of_key)
+        };
+        for x in &mut b.features {
+            let event = success(&x.key);
+            let done = success_rows
+                .iter()
+                .filter(|r| event.is_some() && text(r, "event") == event)
+                .map(|r| int(r, "users"))
+                .sum();
+            let now = (x.success_of, done, active_days);
+            x.before = Some(before.feature(&x.key, event.as_deref(), now));
         }
     }
     // Plans (#712, #713, D-113): nothing without `plans:` in the map.
@@ -661,6 +743,11 @@ pub(crate) async fn board_of(
     if let Some(k) = kept {
         k.put_into(&mut b);
     }
+    b.name_moves();
+    b.top_errors = unread
+        .take(BoardBlock::TopErrors, top_errors)?
+        .flatten()
+        .map(|groups| TopErrors::of(groups, &b.sessions));
     let stored = stored?;
     b.environments = stored.environments;
     let agents_seen = b
@@ -704,7 +791,7 @@ pub(crate) async fn board_of(
             q,
             project,
             f,
-            &curve_reads,
+            &people,
             curve_plan.as_ref().filter(|_| !reuse),
             &top_features,
         ),

@@ -5,7 +5,7 @@ Plain words first. Generic category terms (funnel, retention, heatmap, feature f
 | Name | What it is |
 | --- | --- |
 | Focus board | Home screen: the measures, then the findings recorded by the owner or their agent, by the priority they gave (#1148, D-212) |
-| Feature map | `openlens.features.yaml`, the declared features and roles of an app |
+| Feature map | `openlens.features.yaml`, the declared features and roles of an app. Its page is Product › Feature map, `/p/{id}/map` (D-396) |
 | Value moment | The early behaviour of those who stay: the `retention` comparisons of `insights`, for one use of a feature or several |
 | Retention comparisons | Kind `retention` of `insights`: who stayed among those who used a feature in their first week, against the others. Called *stick drivers* before 0.19 |
 | Visitors | The board's block for anonymous traffic, shown only when there is some: entry pages and channels with bounce and signup rate |
@@ -94,6 +94,7 @@ Plain words first. Generic category terms (funnel, retention, heatmap, feature f
 | Since your visit | The Focus board's line above *Production right now* (#1060, D-168): what changed since the viewer's previous visit of the board (findings written or revised, releases and whether a finding says the newest is worse, goals reached), per dashboard user, project and environment; dismissable |
 | Active accounts | The Focus board's tile under *Is the product getting better?* when the app sends accounts (#1060, D-216): of the accounts with 3 users or more, those with an active user in the last 30 days, and the two largest falls of active users; smaller accounts never named; in place of the churn rate |
 | Quiet users | On the Churn page and in `churn`: the users who have not churned, filtered by the reader's own limits (days without activity, active days lost); the export and the win-back flag use the same list (#1147, D-217) |
+| Feature trend | `features.trend`, `feature_trend` in MCP, `openlens-cli feature-trend` (#1362): one feature day by day over a period and as many days before, its users, their share, who finishes (people, not sessions) and its sessions with an error, each against its goal |
 | Feature health | On a feature's page and in `feature_health`, `features.health`: its numbers, each with its sample: adoption, the errors on its pages, where people struggle on it, the speed of its pages (with where a slow one's time goes), its feedback and how people feel; its targets met, missed or not checked where the map sets them (#1078, D-173). No verdict in words (#1147, D-215) |
 | Sister hosts | The project's other hosts in the same environment (a landing page and its app, from the host rules), between which a link carries the anonymous visitor |
 | App maintainer | The team role between viewer and admin (#844, D-134): wires their projects (app address, host rules, feature map, releases, flags, surveys) with their own write token, which may also create a project for them |
@@ -144,3 +145,4 @@ Plain words first. Generic category terms (funnel, retention, heatmap, feature f
 | Findings | `findings.*`, `findings`, `record_finding` and `close_finding` in MCP, `openlens-cli findings` (#1144, D-209): what the agent or the owner concluded about a release, a ticket, a feature, an account or the app, with the reason, the numbers OpenLens read, the author, the date and every version. *Not analysed yet* is the state without one. How to reach one is in [the analysis guide](agents/analyze.md) |
 | Last analysis | On the board, the digest, the portfolio and Next actions (`last_analysis`): when a finding was last written or revised by the owner or their agent, by whom and how long ago, or *Not analysed yet* (#1148, D-212) |
 | Ticket measures | `tickets.measure`, `measure_ticket` in MCP, `openlens-cli evidence ticket` (#1146, D-211): what a recorded ticket's metric did before and after its release, over the days the caller chooses. The *learning log* is what the findings on the tickets conclude |
+| Performance | `performance` in `board` (#1309, D-374): the share of the visits where every page showed fast, answered fast and stayed still, by the public Web Vitals limits. Not the p75 of the Pages page, which counts page loads |

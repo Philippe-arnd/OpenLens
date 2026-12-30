@@ -32,7 +32,8 @@ fn label(link: &str) -> &str {
     match path.rsplit('/').next().unwrap_or("") {
         "errors" => "Errors",
         "goals" => "Goals",
-        "features" => "Feature map",
+        // The map had this address before it got its own.
+        "map" | "features" => "Feature map",
         "releases" => "Releases",
         "replays" => "Replays",
         "tickets" => "Tickets",

@@ -6,6 +6,9 @@
 //! `openlens-cli feature-health` and the MCP `feature_health` tool run it.
 //! What they say is in [`crate::feature_health`].
 //!
+//! `features.trend` (#1362) is a feature day by day over a period, with as
+//! many days before. Written in [`crate::feature_trend`].
+//!
 //! `features.handbook` (#1081, D-174) is the product handbook: every
 //! feature of the map with its facts, its health as the feature page
 //! says it (read by the host in the background), the releases that
@@ -127,11 +130,12 @@ impl Command for Health {
                 None => None,
             }
         };
-        let (usage, errors, roles, speed, found, said, completion, mood, ai) = futures::join!(
+        let (usage, errors, roles, speed, visits, found, said, completion, mood, ai) = futures::join!(
             read::usage(q, &p.id, &map, &days, &f, &key, feature.success.as_deref()),
             read::errors(q, &p.id, &map, &days, &f, &key, &paths),
             read::roles(q, &p.id, &map, &days, &f, &key),
             read::speed(q, &p.id, &src, &f, &pages),
+            read::performance(q, &p.id, &src, &f, &pages),
             super::frictions::compute(host, &p, FRICTION_DAYS, &only, false),
             crate::feedback::feedback(
                 q,
@@ -163,6 +167,20 @@ impl Command for Health {
                 .collect();
             (pages, None)
         });
+        let performance = match visits {
+            // Without its pages, no visit is known to have been there.
+            Ok((mut by, all)) if !unread.contains(&Unread::Pages) => {
+                for page in &mut pages {
+                    page.performance = Some(by.remove(&page.path).unwrap_or_default());
+                }
+                Some(all)
+            }
+            Ok(_) => None,
+            Err(_) => {
+                unread.push(Unread::Performance);
+                None
+            }
+        };
         // Frictions and feedback are signals among others: without them
         // the answer says what it could not check.
         let struggle = found.ok().map(|r| {
@@ -228,6 +246,7 @@ impl Command for Health {
             struggle,
             pages,
             speed,
+            performance,
             said,
             roles,
             unread,
@@ -238,6 +257,96 @@ impl Command for Health {
             ai: ai.ok().and_then(|r| r.features.into_iter().next()),
         };
         Ok(feature_health::describe(&key, &feature.name, &env, m))
+    }
+}
+
+/// The input of `features.trend`.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct TrendInput {
+    /// Project id.
+    pub project: String,
+    /// The feature's key (an old key counts as the feature renamed from it).
+    pub key: String,
+    /// The environment (production when absent).
+    #[serde(default)]
+    pub environment: Option<String>,
+    /// Only this role.
+    #[serde(default)]
+    pub role: Option<String>,
+    /// Only this release.
+    #[serde(default)]
+    pub release: Option<String>,
+    /// First day of the period (`YYYY-MM-DD`, the caller's days); the last
+    /// [`crate::feature_trend::DAYS`] whole days when absent.
+    #[serde(default)]
+    pub from: Option<String>,
+    /// Last day; today when only `from` is given.
+    #[serde(default)]
+    pub to: Option<String>,
+}
+
+/// `features.trend` (#1362): a feature's users, their share, who finishes
+/// and its sessions with an error, per day over a period and as many days
+/// before, each with its range and against its goal. Written in
+/// [`crate::feature_trend`].
+pub struct Trend;
+
+impl Command for Trend {
+    const NAME: &'static str = "features.trend";
+    const ACCESS: Access = Access::Read;
+    type Input = TrendInput;
+    type Output = crate::feature_trend::Trend;
+
+    async fn run<H: Host>(
+        host: &H,
+        caller: &Caller,
+        input: TrendInput,
+    ) -> Result<crate::feature_trend::Trend, Error> {
+        let failed = |e: crate::EngineError| match e {
+            crate::EngineError::InvalidFilter(_) => Error::Invalid(e.to_string()),
+            crate::EngineError::Query(_) | crate::EngineError::Unread(_) => {
+                Error::Unavailable(e.to_string())
+            }
+        };
+        let some = |v: Option<String>| v.map(|s| s.trim().to_owned()).filter(|s| !s.is_empty());
+        let asked = input.key.trim();
+        if asked.is_empty() || asked.len() > MAX_TEXT {
+            return Err(Error::Invalid(format!(
+                "key must be a feature key of 1 to {MAX_TEXT} bytes"
+            )));
+        }
+        let tz = caller.tz.clone().unwrap_or_else(|| "UTC".to_owned());
+        let window = crate::Window::asked(
+            None,
+            input.from.as_deref(),
+            input.to.as_deref(),
+            &tz,
+            chrono::Utc::now(),
+        )
+        .map_err(failed)?;
+        let f = crate::Filters {
+            environment: environment(input.environment.as_deref())?,
+            role: some(input.role),
+            release: some(input.release),
+            tz,
+            window: window.unwrap_or_default(),
+            ..crate::Filters::default()
+        };
+        let p = host.project(&input.project).await.ok_or(Error::NotFound)?;
+        let Some((map, version)) = host.feature_map(&p.id).await else {
+            return Err(no_map());
+        };
+        let goals = super::goals::stored(host.meta(), &p.id).ok();
+        crate::feature_trend::read(
+            host.query(),
+            &p.id,
+            (&map, version),
+            asked,
+            &f,
+            goals.as_deref(),
+        )
+        .await
+        .map_err(failed)
     }
 }
 
@@ -305,27 +414,48 @@ fn no_map() -> Error {
     Error::Invalid("no feature map: declare the features first".to_owned())
 }
 
-/// `features.subtraction`: the subtraction review (#1082, D-176). Takes
-/// the handbook's input.
+/// The input of `features.subtraction`.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct SubtractionInput {
+    /// Project id.
+    pub project: String,
+    /// The environment to review (production when absent).
+    #[serde(default)]
+    pub environment: Option<String>,
+    /// Days of releases the effort is read over, 1 to
+    /// [`crate::subtraction::MAX_EFFORT_DAYS`]
+    /// ([`crate::subtraction::EFFORT_DAYS`] when absent).
+    #[serde(default)]
+    pub days: Option<i64>,
+}
+
+/// `features.subtraction`: the subtraction review (#1082, D-176).
 pub struct Subtraction;
 
 impl Command for Subtraction {
     const NAME: &'static str = "features.subtraction";
     const ACCESS: Access = Access::Read;
-    type Input = HandbookInput;
+    type Input = SubtractionInput;
     type Output = crate::subtraction::Subtraction;
 
     async fn run<H: Host>(
         host: &H,
         _: &Caller,
-        input: HandbookInput,
+        input: SubtractionInput,
     ) -> Result<crate::subtraction::Subtraction, Error> {
+        use crate::subtraction::{EFFORT_DAYS, MAX_EFFORT_DAYS};
         let env = environment(input.environment.as_deref())?;
+        let days = input.days.unwrap_or(EFFORT_DAYS);
+        if !(1..=MAX_EFFORT_DAYS).contains(&days) {
+            return Err(Error::Invalid(format!(
+                "days must be between 1 and {MAX_EFFORT_DAYS}"
+            )));
+        }
         let p = host.project(&input.project).await.ok_or(Error::NotFound)?;
         let Some((map, version)) = host.feature_map(&p.id).await else {
             return Err(no_map());
         };
-        crate::subtraction::read(host, &p.id, &env, &map, version)
+        crate::subtraction::read(host, &p.id, &env, &map, version, days)
             .await
             .map_err(|e| match e {
                 crate::EngineError::InvalidFilter(_) => Error::Invalid(e.to_string()),
