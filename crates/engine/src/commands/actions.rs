@@ -49,7 +49,7 @@ mod seen;
 mod settled;
 pub use ask_more::{AskInput, AskMore, Asked};
 pub use inbox::{Decision, INBOX, Inbox, inbox};
-pub(crate) use on_feature::waiting_on_features;
+pub use on_feature::waiting_on_features;
 pub use propose::{Case, MAX_OPTIONS, Offer, Propose, ProposeInput, Touches};
 pub use route::from_drift;
 pub(crate) use settled::Settled;

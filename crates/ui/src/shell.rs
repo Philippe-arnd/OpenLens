@@ -616,6 +616,17 @@ pub(crate) fn layout_with(
     page(title, project, crumbs, html! {}, body)
 }
 
+/// [`layout_with`] and the page's context controls.
+pub(crate) fn layout_with_context(
+    title: &str,
+    project: Option<&ProjectInfo<'_>>,
+    crumbs: &Crumbs,
+    context: Markup,
+    body: Markup,
+) -> Markup {
+    page(title, project, crumbs, context, body)
+}
+
 /// Around the filter bar of a page: a page sent in two times takes the
 /// whole bar from there (D-371). Escaped text never holds a `<`.
 pub const FILTERS_START: &str = "<!--filters-->";

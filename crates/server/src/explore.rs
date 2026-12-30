@@ -55,7 +55,7 @@ fn filtered(p: &openlens_meta::Project, f: &openlens_engine::Filters) -> Filtere
 /// The options of a page's filter bar, for a page that reads nothing else
 /// from the board: computing one only for them cost the page a whole board
 /// (its fixed windows are not those the board page keeps in the cache).
-async fn filter_bar(
+pub(crate) async fn filter_bar(
     state: &AppState,
     project: &str,
     f: &openlens_engine::Filters,

@@ -14,7 +14,6 @@ use axum::routing::get;
 use axum::{Json, Router};
 use openlens_engine::commands::feedback::{List, ListInput, Record, RecordInput};
 use openlens_engine::commands::{Caller, Command, Error};
-use openlens_engine::feedback::FeedbackReport;
 use serde::Deserialize;
 
 use crate::web::html_page;
@@ -148,26 +147,6 @@ pub(crate) async fn page(
             themes.as_ref(),
         ),
     )
-}
-
-/// One feature's feedback of the last 30 days in `env`, for its page: the
-/// texts when the request is an admin's. None when it cannot be read.
-pub(crate) async fn of_feature(
-    state: &AppState,
-    headers: &HeaderMap,
-    project: &str,
-    feature: &str,
-    env: &str,
-) -> Option<FeedbackReport> {
-    let input = ListInput {
-        project: project.to_owned(),
-        feature: Some(feature.to_owned()),
-        environment: Some(env.to_owned()),
-        ..ListInput::default()
-    };
-    List::run(state, &crate::commands::caller(state, headers), input)
-        .await
-        .ok()
 }
 
 /// Feedbacks of the last 7 days per feature key in `f`'s environment, for

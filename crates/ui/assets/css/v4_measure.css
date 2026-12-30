@@ -4,8 +4,8 @@
     background: var(--surface); color: inherit; overflow: hidden; }
   label.mtile { cursor: pointer; }
   a.mtile:hover, label.mtile:hover { background: var(--raised); text-decoration: none; }
-  label.mtile:has(:checked) { border-color: var(--c); background: color-mix(in oklab, var(--c) var(--state-tint), var(--surface)); }
-  .mtile:has(:checked)::before { content: ""; position: absolute; inset: 0 0 auto; height: 3px; background: var(--c); }
+  :is(label.mtile:has(:checked), a.mtile[aria-current]) { border-color: var(--c); background: color-mix(in oklab, var(--c) var(--state-tint), var(--surface)); }
+  :is(.mtile:has(:checked), .mtile[aria-current])::before { content: ""; position: absolute; inset: 0 0 auto; height: 3px; background: var(--c); }
   .mtile:has(:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
   .mt-head { display: flex; align-items: center; gap: 8px; }
   .mt-chip, .mt-state { display: inline-grid; flex: none; color: var(--c-text); }

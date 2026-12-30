@@ -45,6 +45,8 @@ pub enum TileAct<'a> {
     },
     /// It leads to a page.
     Link(&'a str),
+    /// A link too, whose chart is the one shown.
+    Shown(&'a str),
     /// Nothing.
     Still,
 }
@@ -99,6 +101,7 @@ pub fn tile(t: &Tile<'_>) -> Markup {
                 (inside)
             },
             TileAct::Link(href) => a class=(class) href=(href) { (inside) },
+            TileAct::Shown(href) => a class=(class) href=(href) aria-current="true" { (inside) },
             TileAct::Still => div class=(class) { (inside) },
         }
     }

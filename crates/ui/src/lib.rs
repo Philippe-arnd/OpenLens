@@ -44,6 +44,7 @@ mod events;
 mod explore;
 mod feature_dots;
 mod feature_health;
+mod feature_overview;
 mod feature_page;
 mod features;
 mod features_list;
@@ -174,6 +175,7 @@ pub use entry::{
 };
 pub use events::events;
 pub use explore::*;
+pub use feature_overview::{FeatureMeasure, FeatureOverview};
 pub use feature_page::*;
 pub use features::*;
 pub use features_list::*;

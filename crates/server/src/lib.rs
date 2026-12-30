@@ -46,6 +46,7 @@ mod documents;
 mod environments;
 mod errpages;
 mod explore;
+mod feature_first;
 mod features;
 mod features_list;
 mod feedback;

@@ -9,6 +9,7 @@ use serde::Deserialize;
 
 use crate::AppState;
 use crate::auth;
+use crate::board_query::BoardQuery;
 use crate::web::html_page;
 
 pub(crate) async fn project(state: &AppState, id: &str) -> Option<openlens_meta::Project> {
@@ -275,8 +276,11 @@ pub(crate) struct FeatureQuery {
     v: Option<String>,
     #[serde(default)]
     tab: Option<String>,
+    /// The number whose chart is open, on the first page.
+    #[serde(default)]
+    m: Option<String>,
     #[serde(flatten)]
-    filters: crate::api::FilterQuery,
+    board: BoardQuery,
 }
 
 /// `GET /p/{id}/features/{key}`: one feature's page (#411), or the map
@@ -338,7 +342,15 @@ pub(crate) async fn feature_or_download(
     let Some(feature) = m.features.iter().find(|f| f.key == current) else {
         return gone();
     };
-    let f = q.filters.filters(&crate::auth::tz_for(&state, &headers));
+    let f = match q.board.filters(&crate::auth::tz_for(&state, &headers)) {
+        Ok(f) => f,
+        Err(e) => {
+            return html_page(
+                StatusCode::BAD_REQUEST,
+                openlens_ui::message("Can't show that", &e.to_string()),
+            );
+        }
+    };
     let history = crate::map_history(&state, &p.id, &f.environment).await;
     let tab = q
         .tab
@@ -368,26 +380,10 @@ pub(crate) async fn feature_or_download(
             .inspect_err(|err| tracing::warn!(project = %p.id, %err, "task time not read"))
             .ok()
     };
-    // What its users said (#718), on the overview: texts for admins.
-    let said = async {
+    // Its first page (#1365).
+    let first = async {
         if tab == "overview" {
-            crate::feedback::of_feature(&state, &headers, &p.id, &current, &f.environment).await
-        } else {
-            None
-        }
-    };
-    // Its health in words (#1062), on the overview: the command
-    // agents run too.
-    let health = async {
-        if tab == "overview" {
-            use openlens_engine::commands::{Command, features};
-            let input = features::HealthInput {
-                project: p.id.clone(),
-                key: current.clone(),
-                environment: Some(f.environment.clone()),
-            };
-            let caller = crate::commands::caller(&state, &headers);
-            features::Health::run(&state, &caller, input).await.ok()
+            Some(crate::feature_first::read(&state, &headers, &p.id, &m, &f, &current).await)
         } else {
             None
         }
@@ -419,7 +415,7 @@ pub(crate) async fn feature_or_download(
             .ok()
             .and_then(|x| x.features.into_iter().next())
     };
-    let (ctx, paths, task_time, said, health, searches, ai) = tokio::join!(
+    let (ctx, paths, task_time, first, searches, ai) = tokio::join!(
         // What the tab shows, and no more: the rest is not read.
         openlens_engine::maphealth::feature_context_of(
             &state.query,
@@ -432,8 +428,7 @@ pub(crate) async fn feature_or_download(
         ),
         paths,
         task_time,
-        said,
-        health,
+        first,
         searches,
         ai
     );
@@ -492,6 +487,8 @@ pub(crate) async fn feature_or_download(
         .filter(|x| recorded.contains(&x.session_id))
         .take(20)
         .collect();
+    let shown = openlens_ui::FeatureMeasure::parse(q.m.as_deref());
+    let overview = first.as_ref().map(|x| x.shown(shown));
     html_page(
         StatusCode::OK,
         openlens_ui::feature_page(&openlens_ui::FeaturePage {
@@ -506,8 +503,7 @@ pub(crate) async fn feature_or_download(
             next: near(Some(at + 1)),
             paths: paths.as_ref(),
             task_time: task_time.as_ref().map(Option::as_ref),
-            feedback: said.as_ref(),
-            health: health.as_ref(),
+            overview: overview.as_ref(),
             searches: searches.as_ref(),
             ai: ai.as_ref(),
         }),

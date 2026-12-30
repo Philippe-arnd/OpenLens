@@ -49,11 +49,12 @@ async fn viewers_get_feedback_counts_without_the_texts() {
     )
     .await;
     let said = "The export button hides under the fold";
+    let earlier = (chrono::Utc::now() - chrono::Duration::minutes(5)).to_rfc3339();
     capture(
         &h,
         vec![
             serde_json::json!({"event": "$feedback", "distinct_id": "u1", "properties": {"$text": said, "$about": "export", "$rating": 2}}),
-            serde_json::json!({"event": "$feedback", "distinct_id": "u2", "properties": {"text": "Love it", "feature": "export", "rating": 5}}),
+            serde_json::json!({"event": "$feedback", "distinct_id": "u2", "timestamp": earlier, "properties": {"text": "Love it", "feature": "export", "rating": 5}}),
             serde_json::json!({"event": "$feedback", "distinct_id": "u3", "properties": {"$text": "Elsewhere"}}),
         ],
     )
@@ -84,20 +85,21 @@ async fn viewers_get_feedback_counts_without_the_texts() {
     assert!(texts.contains(&said) && texts.contains(&"Love it"), "{api}");
     assert!(!texts.contains(&"Elsewhere"), "{api}");
 
-    // An admin's feature page shows them; a viewer's shows the counts only.
+    // An admin's feature page shows the latest; a viewer's the rating and the
+    // count only.
     let owner = login_cookie(&h).await;
     let page = body_text(get(&h, "/p/default/features/export", Some(&owner), false).await).await;
-    assert!(
-        page.contains("What users say") && page.contains(said),
-        "{page}"
-    );
+    assert!(page.contains("3.5 of 5") && page.contains(said), "{page}");
     let viewer = invite(
         &h,
         serde_json::json!({"email": "viewer@example.com", "role": "viewer", "projects": ["default"]}),
     )
     .await;
     let page = body_text(get(&h, "/p/default/features/export", Some(&viewer), false).await).await;
-    assert!(page.contains("What users say"), "{page}");
+    assert!(
+        page.contains("3.5 of 5") && page.contains("from 2 ratings"),
+        "{page}"
+    );
     assert!(!page.contains(said) && !page.contains("Love it"), "{page}");
     assert!(page.contains("Only admins read what users wrote"), "{page}");
 }

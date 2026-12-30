@@ -5,7 +5,7 @@ use axum::http::StatusCode;
 use openlens_engine::feature_health::{Measures, describe};
 use openlens_engine::maphealth::{PARTS, feature_context_of};
 use openlens_engine::{FeatureContext, Filters, History};
-use openlens_ui::{FeaturePage, ProjectInfo, TABS, tab_parts};
+use openlens_ui::{FeatureMeasure, FeatureOverview, FeaturePage, ProjectInfo, TABS, tab_parts};
 use serde_json::json;
 
 use super::{
@@ -63,6 +63,16 @@ fn render(ctx: &FeatureContext, tab: &str) -> String {
     let map = openlens_featuremap::parse(MAP).map.unwrap();
     let sessions: Vec<_> = ctx.sessions.iter().collect();
     let health = describe("reading", "Reading", "production", Measures::default());
+    let bar = openlens_engine::Board::default();
+    let first = FeatureOverview {
+        bar: &bar,
+        shown: FeatureMeasure::Used,
+        trend: None,
+        compared: false,
+        at_most: None,
+        health: Some(&health),
+        waiting: Some(0),
+    };
     let page = openlens_ui::feature_page(&FeaturePage {
         p: &ProjectInfo {
             id: "default",
@@ -79,8 +89,7 @@ fn render(ctx: &FeatureContext, tab: &str) -> String {
         next: None,
         paths: None,
         task_time: None,
-        feedback: None,
-        health: Some(&health),
+        overview: Some(&first),
         searches: None,
         ai: None,
     })
@@ -112,7 +121,7 @@ async fn a_tab_reads_only_what_it_shows_and_shows_what_it_did() {
     for (tab, needles) in [
         (
             "overview",
-            &["beta-x", "on for 100% of its users", "More about Reading"][..],
+            &["More about Reading", ">100%<", "Finished"][..],
         ),
         ("use", &["fall back to", "Paths to its success"]),
         ("errors", &["Boom"]),

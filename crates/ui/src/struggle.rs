@@ -6,13 +6,13 @@
 //! The texts come from the app's pages: escaped, never trusted.
 
 use maud::{Markup, html};
-use openlens_engine::frictions::{BEFORE_FIRST_PAGE, Group};
+use openlens_engine::frictions::{BEFORE_FIRST_PAGE, Example, Group};
 use openlens_engine::session_digest::{IDLE_MS, Kind, UTURN_MS};
 
 use crate::{compact, icon, pct};
 
 /// What happened, in words, with the element in bold.
-fn what(g: &Group) -> Markup {
+pub(crate) fn what(g: &Group) -> Markup {
     let el = g.element.as_deref().filter(|e| !e.trim().is_empty());
     let secs = UTURN_MS / 1000;
     html! {
@@ -52,14 +52,18 @@ fn trend(g: &Group) -> String {
 /// The player at the group's moment in its latest example, as a link of
 /// this dashboard (the engine's link may carry the public address).
 fn watch(pid: &str, g: &Group) -> Option<String> {
-    let e = g.examples.first()?;
+    g.examples.first().map(|e| example_href(pid, e))
+}
+
+/// The player at the moment of `e`, as a link of this dashboard.
+pub(crate) fn example_href(pid: &str, e: &Example) -> String {
     let at = e.link.rsplit_once("?t=").map(|(_, t)| t);
-    Some(match at {
+    match at {
         Some(t) if t.bytes().all(|b| b.is_ascii_digit()) => {
             format!("/p/{pid}/replays/{}?t={t}", crate::url_enc(&e.session))
         }
         _ => format!("/p/{pid}/replays/{}", crate::url_enc(&e.session)),
-    })
+    }
 }
 
 /// The rows of `groups`, at most `max`.
