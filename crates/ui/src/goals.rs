@@ -7,8 +7,11 @@ use super::*;
 use crate::glossary::bubble;
 use crate::page_head::{PageHead, page_head};
 
+mod dialog;
 mod list;
 mod objectives;
+pub use dialog::{GUARDS, GoalForm, goal_number};
+pub use list::suggested as goal_suggested;
 
 /// What the Goals page shows, as `goals.list` returns it (#494).
 pub use openlens_engine::commands::goals::{
@@ -102,63 +105,13 @@ fn goal_tone(good: bool, bad: bool) -> &'static str {
     }
 }
 
-/// "Set a goal" (#550): a form card holding one folded form per KPI, its
-/// suggested target filled in (same action, method and fields as before).
-fn set_goal(pid: &str, choices: &[GoalChoice], deadline: &str) -> Markup {
-    html! {
-        section.card.wide.form-card aria-labelledby="set-goal-h" {
-            div.section-head {
-                h2 id="set-goal-h" { (icon("plus")) "Set a goal" }
-                p { "Pick a KPI: its suggested target is filled in." }
-            }
-            div.goal-choices {
-                @for c in choices {
-                    details.goal-choice open[choices.len() == 1] {
-                        summary {
-                            strong { (c.label) }
-                            span.muted.small { "now " (kpi_fmt(c.current, c.share)) " · " (if c.up { "higher is better" } else { "lower is better" }) }
-                        }
-                        form method="post" action={ "/p/" (pid) "/goals" } {
-                            input type="hidden" name="kpi" value=(c.kpi);
-                            div.form-grid {
-                                label.field { "Target" @if c.share { " (%)" }
-                                    input type="number" name="target" step="any" min="0" value=(if c.share { format!("{:.1}", c.suggested * 100.0) } else { format!("{:.2}", c.suggested) });
-                                    small { "Suggested: the best release so far or a 10% step, whichever is closer." }
-                                }
-                                label.field { "By"
-                                    input type="date" name="deadline" value=(deadline);
-                                    small { "The deadline (YYYY-MM-DD)." }
-                                }
-                                label.field { "Or in releases"
-                                    input type="number" name="releases" min="1" max="50" placeholder="N releases";
-                                    small { "Uses the median time between releases so far." }
-                                }
-                                label.field { "Guardrail"
-                                    select name="guard1" {
-                                        option value="" { "no guardrail" }
-                                        @for o in choices.iter().filter(|o| o.kpi != c.kpi) { option value=(o.kpi) { "guard: " (o.label) } }
-                                    }
-                                    small { "A KPI that must not get worse meanwhile: its limit is 5% worse than now, and a breach is an alert." }
-                                }
-                                label.field { "Owner"
-                                    input type="text" name="owner" placeholder="owner" maxlength="80";
-                                }
-                            }
-                            (crate::project_settings::form_foot("Set the goal", html! { "On " (c.label) "." }))
-                        }
-                    }
-                }
-            }
-            p.muted.small { "Reached: the value now is at the target. Missed: the deadline is over and it is not. Until then the goal is open: the straight line through the releases (or the weeks, for KPIs without a per-release value) shows where it would be at the deadline, from three points on." }
-        }
-    }
-}
-
-/// The Goals page. `deadline` is the one a form starts with.
+/// The Goals page. `deadline` is the one a form starts with; `form` opens the
+/// dialog that sets or changes a goal.
 pub fn goals(
     p: &ProjectInfo<'_>,
     ev: &Evaluated,
     deadline: &str,
+    form: Option<&GoalForm>,
     viewer: RowActions<'_>,
 ) -> Markup {
     let admin = viewer.admin();
@@ -178,24 +131,25 @@ pub fn goals(
     let about = html! { "A goal is a number you want to reach, by a date. It gives a measure its colour: better, too close to call, or worse than the goal." };
     let offer = html! {
         @if admin && !ev.choices.is_empty() {
-            a.btn.primary href="#set-goal-h" { (icon("plus")) "Set a goal" }
+            a.btn.primary href={ (page) "?set" } data-set="" data-opener[form.is_some_and(|f| f.change.is_none())] { (icon("plus")) "Set a goal" }
         }
     };
-    let free = list::without_a_goal(ev, admin);
+    let free = list::without_a_goal(p.id, ev, admin);
+    let changing = form.and_then(|f| f.change.as_deref());
     layout(
         "Goals",
         Some(p),
         html! {
             div.goals-page {
                 (page_head(&PageHead { title: "Goals", about: Some(about), line, actions: offer }))
+                @if admin { (dialog::dialog(p.id, ev, deadline, form)) }
                 @if n == 0 {
                     (free)
                 } @else {
-                    (list::your_goals(p.id, ev, admin))
+                    (list::your_goals(p.id, ev, admin, changing))
                     (free)
                 }
                 (objectives::open(p.id, ev, admin))
-                @if admin && !ev.choices.is_empty() { (set_goal(p.id, &ev.choices, deadline)) }
                 // Where the board's "Set goal" lands for someone who cannot.
                 @if !admin { p.muted.small #set-goal-h { "Only an admin can set a goal." } }
                 @if admin && n > 0 { (objectives::set(p.id, &ev.rows, deadline)) }
@@ -216,5 +170,8 @@ pub fn goals(
     )
 }
 
+#[cfg(test)]
+#[path = "goals/dialog_tests.rs"]
+mod dialog_tests;
 #[cfg(test)]
 mod tests;

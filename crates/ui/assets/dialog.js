@@ -49,8 +49,10 @@
   // followed again changes the address once more.
   function fromHash() {
     var d = location.hash.length > 1 && document.getElementById(location.hash.slice(1));
-    if (d && d.matches("dialog.action-dialog")) {
-      if (!d.open) d.showPopover();
+    // Its heading's id too: links kept from before name it.
+    d = d && d.closest("dialog.action-dialog");
+    if (d) {
+      if (!d.open && !d.matches(":popover-open")) d.showPopover();
       history.replaceState(null, "", location.pathname + location.search);
     }
   }

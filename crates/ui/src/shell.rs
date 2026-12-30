@@ -649,6 +649,8 @@ fn page(
     let toast = body.0.contains(crate::toast_script::MARK);
     let filters = body.0.contains(crate::filters_script::MARK)
         || context.0.contains(crate::filters_script::MARK);
+    // The dialog that sets a goal (#1338).
+    let goal = body.0.contains(crate::goal_script::MARK);
     // The info bubbles open on hover too (#1304).
     let bubbles = crate::info_script::needed(&body.0);
     // The Ctrl K palette (#1028 B3) needs a project: Go to… looks names
@@ -667,6 +669,7 @@ fn page(
                 link rel="stylesheet" href=(crate::css_href());
                 link rel="icon" type="image/svg+xml" href="/assets/favicon.svg";
                 @if dialogs { (PreEscaped(crate::dialog_tag())) }
+                @if goal { (PreEscaped(crate::goal_tag())) }
                 @if palette.is_some() { (PreEscaped(crate::palette_tag())) }
                 @if filters { (PreEscaped(crate::filters_tag())) }
                 @if toast { (PreEscaped(crate::toast_tag())) }

@@ -73,6 +73,8 @@ mod heatmap;
 mod icons;
 mod info_script;
 pub use info_script::{INFO_JS, info_file, info_src, info_tag};
+mod goal_script;
+pub use goal_script::{GOAL_JS, goal_file, goal_src, goal_tag};
 mod live;
 mod live_screens;
 mod maintainers;

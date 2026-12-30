@@ -30,6 +30,17 @@ pub enum Standing {
 }
 
 impl Standing {
+    /// Its key, as the API writes it.
+    #[must_use]
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::None => "none",
+            Self::Better => "better",
+            Self::Close => "close",
+            Self::Worse => "worse",
+        }
+    }
+
     /// Plain words; empty when there is nothing to say.
     #[must_use]
     pub fn label(self) -> &'static str {

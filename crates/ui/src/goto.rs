@@ -146,6 +146,7 @@ const PROJECT_ACTIONS: &[Action] = &[(
 /// the layout cannot know; an admin without one lands on Goals, where
 /// setting a goal comes first.
 const PROJECT_ADMIN_ACTIONS: &[Action] = &[
+    ("Set a goal", "/goals#set-goal", "Goals"),
     ("Set an objective", "/goals#set-objective", "Goals"),
     ("Set an availability target", "/uptime#set-target", "Uptime"),
     (
@@ -157,10 +158,8 @@ const PROJECT_ADMIN_ACTIONS: &[Action] = &[
 
 /// Those whose form, or whose explanation, is in the page: `#id` is its
 /// place there.
-const PROJECT_ADMIN_PLACES: &[Action] = &[
-    ("Set a goal", "/goals#set-goal-h", "Goals"),
-    ("Record a release", "/releases#deploy-hook", "Releases"),
-];
+const PROJECT_ADMIN_PLACES: &[Action] =
+    &[("Record a release", "/releases#deploy-hook", "Releases")];
 
 /// The actions only admins can take, on the instance's pages.
 const ADMIN_ACTIONS: &[Action] = &[
@@ -407,7 +406,7 @@ mod tests {
     #[test]
     fn every_palette_action_names_an_existing_dialog() {
         let src = [
-            include_str!("goals.rs"),
+            include_str!("goals/dialog.rs"),
             include_str!("releases.rs"),
             include_str!("goals/objectives.rs"),
             include_str!("timeline_page.rs"),

@@ -385,6 +385,7 @@ fn people_pages_carry_no_style_attribute_and_no_script() {
             &p,
             &Evaluated::default(),
             "2027-01-01",
+            None,
             crate::RowActions {
                 me: Some(("u1", true)),
                 pending: None,

@@ -88,14 +88,24 @@ pub(super) fn capital(words: &str) -> String {
 }
 
 /// The goals that run.
-pub(super) fn your_goals(pid: &str, ev: &Evaluated, admin: bool) -> Markup {
+/// `changing` is the one whose dialog is open.
+pub(super) fn your_goals(pid: &str, ev: &Evaluated, admin: bool, changing: Option<&str>) -> Markup {
     html! {
         section.card.pad.goal-list aria-labelledby="goals-h" {
             div.title-row {
                 h2 id="goals-h" { "Your goals" }
                 (bubble("goals-scale", "the scale", html! { "The dot is the value now, its pale band the 95% range. The mark is the goal, and the shaded side is where you want to be." }))
             }
-            @for r in &ev.rows { (goal_line(pid, r, admin, ev.unread.is_some())) }
+            @for r in &ev.rows {
+                div.goal-line {
+                    (goal_line(pid, r, admin, ev.unread.is_some()))
+                    // One whose last day is over waits for its value.
+                    @if admin && (r.days_left >= 0 || r.goal.releases.is_some()) {
+                        a.btn.ghost href={ "/p/" (pid) "/goals?change=" (crate::url_enc(&r.goal.id)) } aria-label={ "Change the goal on " (r.name) } title="Change"
+                            data-opener[changing == Some(r.goal.id.as_str())] { (icon("edit")) }
+                    }
+                }
+            }
         }
     }
 }
@@ -108,7 +118,7 @@ pub(super) fn past_goals(pid: &str, ev: &Evaluated, admin: bool) -> Markup {
             details.card.pad.goal-list.goals-over {
                 summary { h2 { "Past goals " (ev.past.len()) ", " (reached) " reached" } (icon("chev")) }
                 p.muted.small { "Each keeps its value on the last day." }
-                @for r in &ev.past { (goal_line(pid, r, admin, false)) }
+                @for r in &ev.past { div.goal-line { (goal_line(pid, r, admin, false)) } }
             }
         }
     }
@@ -122,17 +132,13 @@ fn goal_line(pid: &str, r: &GoalRow, admin: bool, unread: bool) -> Markup {
     );
     let remove =
         crate::detail::confirm_item_href(&format!("/p/{pid}/goals"), Confirm::Remove, &r.goal.id);
-    html! {
-        div.goal-line {
-            (list_line(&ListLine {
-                id: Some(&format!("goal-{}", r.goal.id)),
-                cells: html! { (line_title(&r.name, &capital(&note))) (Against::of(r, unread).cells()) },
-                facts: facts(r),
-                actions: html! { @if admin { a.btn.ghost href=(remove) { "Remove…" } } },
-                open: false,
-            }))
-        }
-    }
+    list_line(&ListLine {
+        id: Some(&format!("goal-{}", r.goal.id)),
+        cells: html! { (line_title(&r.name, &capital(&note))) (Against::of(r, unread).cells()) },
+        facts: facts(r),
+        actions: html! { @if admin { a.btn.ghost href=(remove) { "Remove…" } } },
+        open: false,
+    })
 }
 
 /// What an open line says, the parts that have something to say.
@@ -256,7 +262,7 @@ fn deadline_of(r: &GoalRow) -> Markup {
 
 /// The measures without a goal: those of Home and the most used features,
 /// then all the others.
-pub(super) fn without_a_goal(ev: &Evaluated, admin: bool) -> Markup {
+pub(super) fn without_a_goal(pid: &str, ev: &Evaluated, admin: bool) -> Markup {
     let mut features = 0;
     let (first, rest): (Vec<&GoalChoice>, Vec<&GoalChoice>) = ev
         .choices
@@ -278,11 +284,11 @@ pub(super) fn without_a_goal(ev: &Evaluated, admin: bool) -> Markup {
             @if first.is_empty() && rest.is_empty() && ev.rows.is_empty() {
                 p.muted { "Nothing to set a goal on yet. A measure shows here once it has a value." }
             }
-            @for c in &first { (free_line(c, admin)) }
+            @for c in &first { (free_line(pid, c, admin)) }
             @if !rest.is_empty() || !missing.is_empty() {
                 details.goals-over {
                     summary { "All measures" (icon("chev")) }
-                    @for c in &rest { (free_line(c, admin)) }
+                    @for c in &rest { (free_line(pid, c, admin)) }
                     @if !missing.is_empty() {
                         h3 { "Not available here" }
                         ul.plain-list.small { @for (_, label, why) in missing {
@@ -295,20 +301,23 @@ pub(super) fn without_a_goal(ev: &Evaluated, admin: bool) -> Markup {
     }
 }
 
-fn free_line(c: &GoalChoice, admin: bool) -> Markup {
+fn free_line(pid: &str, c: &GoalChoice, admin: bool) -> Markup {
     html! {
         div.goal-free {
             span.ll-title { strong { (c.name) } }
             strong.gl-value.num { (kpi_fmt(c.current, c.share)) }
             span.gl-suggest.muted { "Suggested: " (wanted(suggested(c), c.up, c.share)) }
-            @if admin { a.btn href="#set-goal-h" { "Set a goal" span.sr-only { " on " (c.name) } } }
+            @if admin {
+                a.btn href={ "/p/" (pid) "/goals?set=" (crate::url_enc(&c.kpi)) } data-set=(c.kpi) { "Set a goal" span.sr-only { " on " (c.name) } }
+            }
         }
     }
 }
 
 /// The suggested target as people write one: a share to a tenth of a
 /// point, a count whole.
-pub(super) fn suggested(c: &GoalChoice) -> f64 {
+#[must_use]
+pub fn suggested(c: &GoalChoice) -> f64 {
     let to = |of: f64| (c.suggested * of).round() / of;
     if c.share {
         to(1000.0)

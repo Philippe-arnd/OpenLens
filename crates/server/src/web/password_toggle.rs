@@ -94,6 +94,26 @@ pub(super) async fn dialog_js(Path(file): Path<String>) -> Response {
         .into_response()
 }
 
+/// The script of the dialog that sets a goal (#1338, D-136), like
+/// [`password_toggle_js`].
+pub(super) async fn goal_js(Path(file): Path<String>) -> Response {
+    if file != openlens_ui::goal_file() {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    (
+        [
+            (
+                header::CONTENT_TYPE,
+                "application/javascript; charset=utf-8",
+            ),
+            (header::CACHE_CONTROL, "public, max-age=31536000, immutable"),
+            (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+        ],
+        openlens_ui::GOAL_JS,
+    )
+        .into_response()
+}
+
 /// The info bubbles' hover script (#1304, D-136), like
 /// [`password_toggle_js`].
 pub(super) async fn info_js(Path(file): Path<String>) -> Response {
@@ -248,6 +268,15 @@ mod tests {
         let ok = dialog_js(Path(openlens_ui::dialog_file().to_owned())).await;
         assert_eq!(ok.status(), StatusCode::OK);
         let old = dialog_js(Path("0000000000000000.js".to_owned())).await;
+        assert_eq!(old.status(), StatusCode::NOT_FOUND);
+    }
+
+    /// #1338: the script of the goal dialog answers at its hashed name only.
+    #[tokio::test]
+    async fn the_goal_script_answers_at_its_hashed_name_only() {
+        let ok = goal_js(Path(openlens_ui::goal_file().to_owned())).await;
+        assert_eq!(ok.status(), StatusCode::OK);
+        let old = goal_js(Path("0000000000000000.js".to_owned())).await;
         assert_eq!(old.status(), StatusCode::NOT_FOUND);
     }
 

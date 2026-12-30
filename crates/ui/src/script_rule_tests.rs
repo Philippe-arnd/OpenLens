@@ -14,6 +14,7 @@ const SCRIPTS: &[(&str, &str)] = &[
     ("toast.js", crate::TOAST_JS),
     ("filters.js", crate::FILTERS_JS),
     ("info.js", crate::INFO_JS),
+    ("goal.js", crate::GOAL_JS),
 ];
 
 /// Each file, gzipped (D-136, D-164).

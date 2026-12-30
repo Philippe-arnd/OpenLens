@@ -271,6 +271,10 @@ pub(crate) fn routes() -> Router<AppState> {
             post(crate::goals::delete),
         )
         .route(
+            "/p/{project}/goals/{gid}/change",
+            post(crate::goals::change),
+        )
+        .route(
             "/p/{project}/objectives",
             post(crate::goals::create_objective),
         )
@@ -332,6 +336,7 @@ pub(crate) fn routes() -> Router<AppState> {
         .route("/assets/toast/{file}", get(password_toggle::toast_js))
         .route("/assets/filters/{file}", get(password_toggle::filters_js))
         .route("/assets/info/{file}", get(password_toggle::info_js))
+        .route("/assets/goal/{file}", get(password_toggle::goal_js))
         .route("/assets/favicon.svg", get(favicon))
         .route("/favicon.ico", get(favicon))
         .route("/theme/{mode}", get(set_theme))

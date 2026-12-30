@@ -12,14 +12,6 @@
   .people-tabs { display: flex; flex-wrap: wrap; align-items: end; gap: 4px 28px; border-bottom: 1px solid var(--line); }
   .people-tabs .section-tabs { margin: 0; border-bottom: 0; }
 
-  /* Goals: the value now, the progress bar (SVG rects), the forms. */
-  .goal-choices { display: flex; flex-direction: column; gap: 8px; }
-  .goal-choice { border: 1px solid var(--line); border-radius: var(--r-s); background: var(--surface); }
-  .goal-choice[open] { border-color: color-mix(in oklab, var(--accent) 35%, var(--line)); }
-  .goal-choice summary { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; min-height: 44px; padding: 10px 14px; cursor: pointer; }
-  .goal-choice form { display: flex; flex-direction: column; gap: 16px; padding: 4px 14px 14px; }
-
-
   /* Each ⓘ anchors its own popover (ids: the CSP forbids style=). */
   #kpi-churn-btn { anchor-name: --kpi-churn; }
   #kpi-churn { position-anchor: --kpi-churn; }

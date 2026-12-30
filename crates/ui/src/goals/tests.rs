@@ -79,11 +79,15 @@ pub(super) fn choice(kpi: &str, name: &str) -> GoalChoice {
 }
 
 pub(super) fn page(ev: &Evaluated, admin: bool) -> String {
+    page_with(ev, admin, None)
+}
+
+pub(super) fn page_with(ev: &Evaluated, admin: bool, form: Option<&GoalForm>) -> String {
     let viewer = RowActions {
         me: Some(("u1", admin)),
         pending: None,
     };
-    goals(&PROJECT, ev, "2027-03-31", viewer).into_string()
+    goals(&PROJECT, ev, "2027-03-31", form, viewer).into_string()
 }
 
 pub(super) fn with(rows: Vec<GoalRow>) -> Evaluated {

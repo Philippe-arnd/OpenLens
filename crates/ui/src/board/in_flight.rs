@@ -48,7 +48,7 @@ fn nothing_yet(pid: &str) -> Markup {
                 p.muted.small { "Set a goal, ask your agent to file a card as an issue, or run a flag: each shows here with its effect." }
                 @if !shared() {
                     div.actions {
-                        a.btn.sm href={ "/p/" (pid) "/goals#set-goal-h" } { "Set goal" }
+                        a.btn.sm href={ "/p/" (pid) "/goals?set" } { "Set goal" }
                         a.btn.sm href={ "/p/" (pid) "/tickets" } { "Tickets" }
                         a.btn.sm href={ "/p/" (pid) "/flags" } { "Flags" }
                     }
@@ -146,7 +146,7 @@ fn goals(pid: &str, d: &InFlight) -> Markup {
         "flag",
         "No goal yet",
         body,
-        Some((format!("{href}#set-goal-h"), "Set goal")),
+        Some((format!("{href}?set"), "Set goal")),
     )
 }
 
@@ -282,7 +282,7 @@ mod tests {
         assert_eq!(rs.len(), 1, "{html}");
         let r = &rs[0];
         assert_eq!(r.matches("<p ").count(), 1, "one sentence: {r}");
-        for href in ["/p/p1/goals#set-goal-h", "/p/p1/tickets", "/p/p1/flags"] {
+        for href in ["/p/p1/goals?set", "/p/p1/tickets", "/p/p1/flags"] {
             assert!(r.contains(&format!(r#"href="{href}""#)), "{href}: {r}");
         }
         assert_eq!(r.matches(r#"class="btn sm""#).count(), 3, "{r}");
