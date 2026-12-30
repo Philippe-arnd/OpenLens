@@ -41,6 +41,17 @@ pub enum Error {
 /// Result alias for this crate.
 pub type Result<T> = std::result::Result<T, Error>;
 
+/// The name under which a release's source maps are kept: what a file name
+/// cannot hold is `_`, as `openlens-cli sourcemaps` sends it (`web/1.4.2`).
+#[must_use]
+pub fn map_release(release: &str) -> String {
+    let kept = |c: char| c.is_ascii_alphanumeric() || "-_.@+".contains(c);
+    release
+        .chars()
+        .map(|c| if kept(c) { c } else { '_' })
+        .collect()
+}
+
 /// An original position.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Original {

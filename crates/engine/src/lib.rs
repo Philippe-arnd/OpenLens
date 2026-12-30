@@ -79,7 +79,7 @@ mod digest;
 pub mod digest_week;
 mod drift;
 pub mod environments;
-mod errors;
+pub mod errors;
 mod event_source;
 mod events;
 /// What the data allow to say, for an agent that concludes itself (#1095,
@@ -135,6 +135,7 @@ pub mod owners;
 mod page_period;
 mod pages;
 mod people;
+pub mod people_list;
 pub mod performance;
 mod period;
 mod person_days;
@@ -204,7 +205,10 @@ pub mod vital_parts;
 pub mod vitals;
 mod weeks;
 mod whole;
-pub use acquisition::{AcquisitionRow, SIGNED_IN_ANONYMOUSLY, Touch, acquisition, never_linked};
+pub use acquisition::{
+    AcquisitionName, AcquisitionReport, AcquisitionRow, AcquisitionSteps, SIGNED_IN_ANONYMOUSLY,
+    Touch, acquisition, acquisition_report, never_linked,
+};
 pub use board::{board, board_reusing};
 pub use board_cost::{Estimate, estimate};
 pub use board_curves::{CurveDay, Curves, FeatureCurve};

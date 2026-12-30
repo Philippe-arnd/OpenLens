@@ -43,6 +43,8 @@ const ANSWERS: &[&str] = &[
     "lifecycle",
     "next-actions",
     "pages",
+    "people",
+    "recurring-revenue",
     "releases",
     "rhythm",
     "routes",
@@ -122,8 +124,10 @@ fn split<'a>(path: &'a str, under: &str) -> Option<(&'a str, &'a str)> {
 
 /// Does `rest`, after the project, answer with numbers of people?
 fn answers(method: &Method, rest: &str) -> bool {
-    // An impact is asked with a body.
-    (method == Method::GET || (method == Method::POST && rest == "impact"))
+    // An impact is asked with a body, and one person's profile holds no
+    // number of people.
+    !rest.starts_with("people/")
+        && (method == Method::GET || (method == Method::POST && rest == "impact"))
         && ANSWERS.iter().any(|a| {
             rest.strip_prefix(a)
                 .is_some_and(|more| more.is_empty() || more.starts_with('/'))
@@ -273,6 +277,7 @@ mod tests {
     fn only_reads_with_numbers_of_people_are_completed() {
         let (get, post) = (Method::GET, Method::POST);
         assert!(answers(&get, "churn") && answers(&get, "releases/v1/report"));
+        assert!(answers(&get, "people") && !answers(&get, "people/ann"));
         assert!(answers(&post, "impact") && !answers(&post, "goals"));
         // The board carries its own.
         for other in [

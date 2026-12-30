@@ -27,6 +27,7 @@ use super::{Access, Caller, Command, Error, Host};
 use crate::environments::{NOTIFY, incident_rule, split_incident_rule};
 use crate::maintenance::{PRODUCTION, counted, overlap_seconds, running_at};
 
+pub mod email;
 pub mod health;
 mod quiet;
 mod unwatched;
@@ -408,18 +409,41 @@ impl Command for GetUptime {
     }
 }
 
+/// What `alerts.settings` answers: the settings, and how the last email went.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct SettingsAnswer {
+    /// The settings.
+    #[serde(flatten)]
+    pub settings: Settings,
+    /// The last alert email of the project (#1407). It is read, never set.
+    pub email_delivery: email::LastEmail,
+}
+
 /// `alerts.settings`: a project's alert settings (the defaults when it
-/// set none).
+/// set none), and its last alert email.
 pub struct GetSettings;
 
 impl Command for GetSettings {
     const NAME: &'static str = "alerts.settings";
     const ACCESS: Access = Access::Read;
     type Input = ProjectInput;
-    type Output = Settings;
+    type Output = SettingsAnswer;
 
-    async fn run<H: Host>(host: &H, _: &Caller, input: ProjectInput) -> Result<Settings, Error> {
-        Settings::read(host.meta(), &input.project).map_err(|e| Error::Storage(e.to_string()))
+    async fn run<H: Host>(
+        host: &H,
+        _: &Caller,
+        input: ProjectInput,
+    ) -> Result<SettingsAnswer, Error> {
+        let settings = Settings::read(host.meta(), &input.project)
+            .map_err(|e| Error::Storage(e.to_string()))?;
+        let sent = host
+            .meta()
+            .alert_emails(&input.project)
+            .map_err(|e| Error::Storage(e.to_string()))?;
+        Ok(SettingsAnswer {
+            settings,
+            email_delivery: email::last(host.instance_facts().smtp, sent.into_iter().next()),
+        })
     }
 }
 

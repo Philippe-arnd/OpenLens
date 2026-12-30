@@ -140,25 +140,3 @@ async fn errors_content(
         ),
     }
 }
-
-/// `groups` with their linked browser sessions marked when a recording of
-/// them exists (#624), checked off the async threads.
-pub(crate) async fn with_replays(
-    state: &AppState,
-    project: &str,
-    groups: Vec<openlens_engine::ErrorGroup>,
-) -> Vec<openlens_engine::ErrorGroup> {
-    if groups.iter().all(|g| g.linked.is_empty()) {
-        return groups;
-    }
-    let root = state.data_dir.clone();
-    let project = project.to_owned();
-    let kept = groups.clone();
-    tokio::task::spawn_blocking(move || {
-        let mut groups = groups;
-        openlens_engine::mark_replays(&root, &project, &mut groups);
-        groups
-    })
-    .await
-    .unwrap_or(kept)
-}

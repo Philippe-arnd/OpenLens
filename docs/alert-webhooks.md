@@ -89,4 +89,4 @@ A test vector: the key `a-signing-key-of-32-characters!!`, `t` = `1700000000` an
 
 ## Retries
 
-A 5xx or no answer is tried again after 1 then 4 minutes; a 4xx is not. Each channel keeps its last 20 attempts (D-128).
+A 5xx or no answer is tried again after 1 then 4 minutes; a 4xx is not. Each channel keeps its last 20 attempts (D-128), and each project its last 20 alert emails, without any address: `GET /api/projects/{project}/alerts` says in `email_delivery` how the last one went.

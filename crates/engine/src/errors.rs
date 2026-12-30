@@ -17,6 +17,9 @@ use crate::population::{all_per_day, all_per_day_between};
 use crate::{Filters, OCCURRENCES, PagePeriod, Result, Span, int, text};
 use openlens_query::QueryEngine;
 
+pub mod context;
+pub mod list;
+
 /// One group of errors.
 #[derive(Debug, Clone, Serialize)]
 pub struct ErrorGroup {
@@ -161,6 +164,40 @@ impl Origin {
     }
 }
 
+/// The order of the error groups.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Sort {
+    /// The most users first.
+    #[default]
+    Users,
+    /// The most sessions first.
+    Sessions,
+}
+
+impl Sort {
+    /// The names a request may give.
+    pub const NAMES: [&'static str; 2] = ["users", "sessions"];
+
+    /// From a request value; none for any other.
+    #[must_use]
+    pub fn parse(v: &str) -> Option<Self> {
+        match v {
+            "users" => Some(Self::Users),
+            "sessions" => Some(Self::Sessions),
+            _ => None,
+        }
+    }
+
+    /// The `ORDER BY` of the groups.
+    fn sql(self) -> &'static str {
+        match self {
+            Self::Users => "users DESC, sessions DESC, n DESC, fp",
+            Self::Sessions => "sessions DESC, users DESC, n DESC, fp",
+        }
+    }
+}
+
 /// 1 for an error raised on a server (`$kind: server`, #593), else 0.
 /// Reads the column `properties`.
 pub(crate) const SERVER_ERROR: &str =
@@ -249,7 +286,7 @@ pub async fn errors_report(
 ) -> Result<ErrorsReport> {
     let period = f.period(q, project, FIXED_DAYS).await?;
     let (groups, failed) = futures::join!(
-        groups_in(q, project, src, f, &period, origin),
+        groups_in(q, project, src, f, &period, (origin, Sort::Users)),
         failed_in(q, project, src, f, &period)
     );
     Ok(ErrorsReport {
@@ -279,32 +316,44 @@ pub async fn error_groups_of(
     origin: Origin,
 ) -> Result<Vec<ErrorGroup>> {
     let period = f.period(q, project, FIXED_DAYS).await?;
-    groups_in(q, project, src, f, &period, origin).await
+    groups_in(q, project, src, f, &period, (origin, Sort::Users)).await
 }
 
-async fn groups_in(
-    q: &QueryEngine,
-    project: &str,
-    src: &str,
-    f: &Filters,
-    period: &PagePeriod,
-    origin: Origin,
-) -> Result<Vec<ErrorGroup>> {
-    let q = &q.with_params(&f.params()?);
-    let w = period.clause(f)?;
-    let base = format!(
+/// The `$error` events of `src` where `w` holds: `e`, then `g` with the
+/// group `fp` of each.
+fn events_sql(src: &str, w: &str) -> String {
+    format!(
         "WITH e AS (SELECT nullif(distinct_id, '{SERVER_ID}') AS uid, \
            on_day(nullif(distinct_id, '{SERVER_ID}'), timestamp) AS who, session_id, timestamp, role, release, \
            coalesce(feature, path) AS place, error_message AS msg, error_source AS source, error_stack AS stack, \
            {SERVER_ERROR} AS srv, {TRACE_ID} AS trace, {OCCURRENCES} AS occ \
            FROM {src} WHERE {w} AND event = '$error'), \
          g AS (SELECT *, {FINGERPRINT} AS fp FROM e)"
-    );
-    let having = match origin {
+    )
+}
+
+/// The condition that keeps the groups of `origin`, over rows of a group.
+fn having(origin: Origin) -> &'static str {
+    match origin {
         Origin::All => "",
         Origin::Browser => " HAVING max(srv) = 0",
         Origin::Server => " HAVING max(srv) = 1",
-    };
+    }
+}
+
+/// The top 20 groups of the errors of `src` over `period`, raised in one
+/// place or all, in an order.
+async fn groups_in(
+    q: &QueryEngine,
+    project: &str,
+    src: &str,
+    f: &Filters,
+    period: &PagePeriod,
+    (origin, sort): (Origin, Sort),
+) -> Result<Vec<ErrorGroup>> {
+    let q = &q.with_params(&f.params()?);
+    let w = period.clause(f)?;
+    let (base, having, order) = (events_sql(src, &w), having(origin), sort.sql());
     // With anonymous users, the average of the days the error came (D-322).
     let people = |first: &str, last: &str| all_per_day_between("count(DISTINCT who)", first, last);
     let users = people("min(timestamp)", "max(timestamp)");
@@ -315,7 +364,7 @@ async fn groups_in(
          last_value(session_id ORDER BY timestamp) AS last_session, \
          last_value(uid ORDER BY timestamp) AS last_user, max(srv) AS server, \
          last_value(stack ORDER BY timestamp) AS stack, last_value(release ORDER BY timestamp) AS last_release \
-         FROM g GROUP BY fp{having} ORDER BY users DESC, sessions DESC, n DESC, fp LIMIT 20"
+         FROM g GROUP BY fp{having} ORDER BY {order} LIMIT 20"
     );
     // The three roles, releases and places with the most users of each of
     // those groups, ranked in SQL: a page with ids in its address makes
@@ -323,7 +372,7 @@ async fn groups_in(
     let dims_sql = format!(
         "{base}, t AS (SELECT fp, {users} AS users, count(DISTINCT session_id) AS sessions, sum(occ) AS n, \
            min(timestamp) AS first, max(timestamp) AS last \
-           FROM g GROUP BY fp{having} ORDER BY users DESC, sessions DESC, n DESC, fp LIMIT 20), \
+           FROM g GROUP BY fp{having} ORDER BY {order} LIMIT 20), \
          d AS (SELECT g.fp AS fp, x.dim AS dim, CASE WHEN x.dim = 'role' THEN coalesce(g.role, 'not identified') \
            WHEN x.dim = 'release' THEN coalesce(g.release, 'untagged') ELSE coalesce(g.place, '?') END AS v, \
            g.who AS who, t.first AS first, t.last AS last \

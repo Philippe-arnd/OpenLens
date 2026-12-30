@@ -204,6 +204,7 @@ pub(crate) const NOTES: &[(&str, &[&str])] = &[
         &[
             "`currencies` has one entry per currency, one only when the map's `revenue:` rates convert them; never add two up. Amounts are a month's: a yearly one is divided by 12; trials and pauses count for nothing, a late payment (`past_due`) still counts. Months are calendar months in UTC, the last one `partial`. `start` + `new` + `resurrected` + `expansion` − `contraction` − `churned` = `end`.",
             "`quick_ratio` is what was won ÷ what was lost, null when nothing was lost. `net_retention` is what the accounts paying at the start pay at the end ÷ `start`; `gross_retention` leaves the expansion out. With a few accounts, one of them moves these ratios a lot: read `accounts` next to them. `by_account` names accounts of 3 known users or more, `trend` following `months`; the others are together in `small`.",
+            "`moved` lists the accounts whose amount changed in 30 days, the largest change first: `now` − `before` is the change, `at` its last date. `plan` and `seats` with `plan_before` and `seats_before` are facts beside it, not its cause. `users` are its known people and `active` those active in 30 days, null when they could not be read: not 0. Accounts under 3 known users are together in `moved_small`, also when they left. With people measured anonymously, only those who share detailed usage are counted.",
             "`behaviour` compares the accounts that pay more than 90 days ago with those that pay less: per feature, how many of each used it since. Counts, no test: a gap is a question to look into, not a cause.",
         ],
     ),
@@ -314,6 +315,14 @@ pub(crate) const NOTES: &[(&str, &[&str])] = &[
             "A period is `period_days` whole UTC days, the last one ending yesterday; `period_from` says where it comes from: `rhythm` (learnt from the app), `default` (the rhythm is not known, 7 days) or `asked`. Active means one interaction or more, so `people` can be under the board's active users, which count any event.",
             "`active_days` counts the people active on 1, 2 … N days: the first number came once, the last ones are the core. `roles` and `features` are the same per role and feature, those with 3 people or more; someone with two roles counts in both.",
             "`growth` has one entry per period, oldest first: `new` (first use), `back` (after a period or more without use), `stayed`, `left` (active in the period before, not in this one). `change` = `active` − `before` = `new` + `back` − `left`, always. `quick_ratio` is (`new` + `back`) ÷ `left`, null when nobody left. With `feature`, new means new to the feature in the days read. `accounts` is the same for accounts, null when the app sends none or when `notes` says why. `unavailable_days` could not be counted (without `feature` and `account`, in the curves of the features only); `uncounted_days` are in no number of everyone either.",
+            WHO,
+        ],
+    ),
+    (
+        "people",
+        &[
+            "The period is `period_days` whole UTC days, `from` to `to` (yesterday). `days` are the days of it on which the person used the app; somebody who `left` has none, and `last_day` can be today. `account` is null with `small_account` true when it has fewer than 3 known users: a search does not find it either, so finding nobody does not say that the account is unknown.",
+            "`totals` counts the people of the whole app with these filters, not those that `q` finds. `uncounted_days` are in no number.",
             WHO,
         ],
     ),

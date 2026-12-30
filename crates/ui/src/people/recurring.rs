@@ -112,6 +112,7 @@ pub(super) fn section(r: &Recurring) -> Markup {
             }
         }
         @if let Some(b) = &r.behaviour { (behaviour(b)) }
+        @if r.behaviour_unread { p.muted.small { "The features these accounts use could not be read. Reload the page to try again." } }
         p.muted.small {
             "From the subscriptions the app's server records, in " (r.environment) ", per calendar month (UTC). Quarterly and yearly amounts are spread over their months; trials and pauses count for nothing. Quick ratio: what was won ÷ what was lost."
             @if r.converted { " Converted with the fixed rates of the feature map." }
