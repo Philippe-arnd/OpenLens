@@ -32,6 +32,9 @@ export declare const PARK_CAP = 256000;
 export declare const PARK_TTL_MS: number;
 /** Size in bytes on the wire (UTF-8), not in characters. */
 export declare function bytes(s: string): number;
+/** `body` without the names of people (D-451): what waits in the browser holds
+ * none. The server ignores a null; an empty name, which takes one away, stays. */
+export declare const nameless: (body: string) => string;
 /** Keep `item` for the next visit, within [`PARK_CAP`] bytes: the chunks of
  * a recording (`/r`) make room for the events, and the oldest go first. */
 export declare function park(store: Store, item: Parked): void;

@@ -58,7 +58,7 @@ export interface Dimensions {
      * user who signed up long before the wiring is not counted as new. Sent
      * on `$identify` only, never stored on the device. */
     created_at?: string | Date;
-    /** The name that the pages show instead of the id. Only when you pass it;
+    /** The name that the pages show beside the id. Only when you pass it;
      * never an email address. Sent on `$identify` only. */
     display_name?: string;
     /** The seats the account pays (#1103). Sent on `$identify` only. */
