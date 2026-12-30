@@ -207,13 +207,14 @@ impl Person {
 
     /// The projects as they are stored: `None` is every one of them, which
     /// `*` says in so many words. A maintainer has a list, never all, and it
-    /// is empty until they create their app's project (#841). `none_left`:
-    /// the person sees none now, and saving their name must not open the rest.
-    fn listed(&self, none_left: bool) -> Option<&[String]> {
+    /// is empty until they create their app's project (#841). `has_list`:
+    /// the person has one now, so without a box ticked they see no project;
+    /// only `*` opens the rest.
+    fn listed(&self, has_list: bool) -> Option<&[String]> {
         if self.projects.iter().any(|p| p == "*") {
             return None;
         }
-        let list = !self.projects.is_empty() || none_left || self.role == "maintainer";
+        let list = !self.projects.is_empty() || has_list || self.role == "maintainer";
         list.then_some(&self.projects[..])
     }
 }
@@ -347,8 +348,8 @@ pub(crate) async fn update(
     let pid = id.clone();
     let res = tokio::task::spawn_blocking(move || {
         let now = meta.user(&pid)?;
-        let none_left = now.is_some_and(|u| u.projects.is_some_and(|p| p.is_empty()));
-        meta.update_user(&pid, Some(&f.name), &f.email, &f.role, f.listed(none_left))
+        let has_list = now.is_some_and(|u| u.projects.is_some());
+        meta.update_user(&pid, Some(&f.name), &f.email, &f.role, f.listed(has_list))
     })
     .await;
     let errors = match res {

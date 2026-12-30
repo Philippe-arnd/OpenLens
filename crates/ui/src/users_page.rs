@@ -151,8 +151,8 @@ impl Fields<'_> {
             .unwrap_or_default()
             .split(',')
             .collect();
-        // Every project is said in so many words to who sees none now: an
-        // empty list keeps them there. A maintainer has a list, never all.
+        // Who has a list keeps one, without a box ticked too: every project
+        // is a box of its own for them. A maintainer has a list, never all.
         let none = listed.is_some_and(Vec::is_empty);
         html! {
             (self.text("email", "Email", "email", now.map(|u| u.email.as_str())))
@@ -170,11 +170,9 @@ impl Fields<'_> {
             fieldset.field.picks aria-describedby=[er.described_by(&projects_id)] {
                 legend { "Projects" }
                 (er.message(&projects_id))
-                @if none {
-                    p.small { "They see no project now." }
-                    @if role != "maintainer" {
-                        label { input type="checkbox" name="projects" value="*"; span { "Every project" } }
-                    }
+                @if none { p.small { "They see no project now." } }
+                @if listed.is_some() && role != "maintainer" {
+                    label { input type="checkbox" name="projects" value="*" checked[ticked.contains(&"*")]; span { "Every project" } }
                 }
                 @for (i, (id, name)) in self.projects.iter().enumerate() {
                     label {
@@ -182,7 +180,8 @@ impl Fields<'_> {
                         span { (name) }
                     }
                 }
-                @if !none { small { "None ticked: every project. A maintainer then sees only the apps they create." } }
+                @if listed.is_none() { small { "None ticked: every project. A maintainer then sees only the apps they create." } }
+                @else if !none { small { "None ticked: they see no project." } }
             }
         }
     }

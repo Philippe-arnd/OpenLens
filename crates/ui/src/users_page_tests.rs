@@ -74,6 +74,11 @@ fn a_member_who_sees_no_project_is_told_what_their_role_accepts() {
     let html = edit(&someone("viewer", None));
     assert!(html.contains("None ticked: every project"), "{html}");
     assert!(!html.contains("They see no project now"), "{html}");
+    let html = edit(&someone("viewer", Some(vec!["shop".to_owned()])));
+    assert!(
+        html.contains(every) && html.contains("they see no project"),
+        "{html}"
+    );
     let html = edit(&someone("maintainer", Some(vec!["shop".to_owned()])));
     assert!(html.contains(r#"value="shop" checked"#), "{html}");
     assert!(!html.contains(r#"value="back" checked"#), "{html}");

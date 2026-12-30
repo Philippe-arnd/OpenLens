@@ -90,6 +90,7 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 - The limit of 5 people in Ask counts the people with a daily id as many as on an average day of the group (D-369). A group with few of them a day is left out: ask about a shorter time or a wider group.
 
 ### Fixed
+- **Taking the last project away from a person takes it away.** With no box ticked on their page in Administration → Team, they see no project; *Every project* is a box of its own.
 - **Uptime: *Up since*** gives the end of the last outage. It gave the start of an open alert.
 - **The goals still show when the objectives cannot be read.**
 - **An App maintainer sees the forms of *Environments***, which they may use.

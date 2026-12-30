@@ -47,6 +47,17 @@ async fn the_boxes_ticked_are_the_projects_they_see() {
         }
         assert_eq!(seen, want, "{name}");
     }
+    // Taking the last project away opens none of the others; only `*` does.
+    let ada = h.state.meta.user_by_email(&email("ada")).unwrap().unwrap();
+    for (form, want) in [("", list(&[])), ("&projects=*", None)] {
+        let body = format!("name=Ada&email={}&role=viewer{form}", encoded("ada"));
+        let uri = format!("/users/{}", ada.id);
+        assert_eq!(
+            post_form(&h, &uri, &owner, &body).await,
+            StatusCode::SEE_OTHER
+        );
+        assert_eq!(stored(&h, "ada").1, want, "{form}");
+    }
     // The link is shown on that one page only.
     let html = body_text(get(&h, "/users", Some(&owner), false).await).await;
     assert!(
