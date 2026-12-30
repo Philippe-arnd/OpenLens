@@ -27,7 +27,6 @@ fn with_everything() -> Board {
     let mood = |great| Answers {
         levels: [2, 3, great],
         shown: 40,
-        ..Answers::default()
     };
     Board {
         role_gaps: vec![("Admin ".into(), 3)],

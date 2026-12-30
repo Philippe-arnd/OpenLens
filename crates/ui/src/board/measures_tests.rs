@@ -15,7 +15,7 @@ fn visits(good: i64, visits: i64) -> Visits {
     Visits {
         visits,
         good,
-        share: (visits > 0).then(|| good as f64 / visits as f64),
+        share: (visits > 0).then_some(good as f64 / visits as f64),
         share_range: None,
     }
 }

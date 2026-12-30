@@ -181,15 +181,22 @@ pub fn feature_lines(lines: &[FeatureLine<'_>]) -> Markup {
 }
 
 fn feature_line(l: &FeatureLine<'_>, longest: f64) -> Markup {
-    let used = change_words(l.share, l.change);
+    // In the first days nothing has a value before: said once above the
+    // lines, not on each.
+    let told = |now, change: Option<Change>| change.map(|c| change_words(now, Some(c)));
+    let used = told(l.share, l.change);
     html! {
         details.fline {
             summary {
                 span.sr-only {
-                    (l.name) ": " (pct(l.share)) " of people. " (used) ". "
+                    (l.name) ": " (pct(l.share)) " of people. "
+                    @if let Some(used) = &used { (used) ". " }
                     @match l.finished {
                         Finished::NoEndStep => "No end step.",
-                        Finished::Share(s, c) => { (pct(s)) " finished. " (change_words(s, c)) "." }
+                        Finished::Share(s, c) => {
+                            (pct(s)) " finished."
+                            @if let Some(said) = told(s, c) { " " (said) "." }
+                        }
                     }
                 }
                 span.fl-name aria-hidden="true" { (l.name) }
@@ -205,9 +212,9 @@ fn feature_line(l: &FeatureLine<'_>, longest: f64) -> Markup {
             }
             div.fl-more {
                 p { (l.detail) }
-                p { "Used it: " (pct(l.share)) ". " (used) "." }
+                p { "Used it: " (pct(l.share)) "." @if let Some(used) = &used { " " (used) "." } }
                 @if let Finished::Share(s, c) = l.finished {
-                    p { "Finished: " (pct(s)) ". " (change_words(s, c)) "." }
+                    p { "Finished: " (pct(s)) "." @if let Some(said) = told(s, c) { " " (said) "." } }
                 }
                 @if let Some(href) = l.href { p { a href=(href) { "Open " (l.name) } } }
             }

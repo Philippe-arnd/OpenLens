@@ -240,6 +240,8 @@ fn more(p: &ProjectInfo<'_>, v: &UptimeView<'_>, checked: bool) -> Markup {
     };
     html! {
         section.card.wide #more aria-label="More" {
+            // Said without a check too: an app that sends nothing any more.
+            @if let Some(t) = &v.last_event { p.muted.small { "Last event received: " (t) "." } }
             (crate::page_parts::fold_link(&format!("{to}#more"), "More", v.more.is_some()))
             @if v.more.is_none() {
                 p.muted.small { "The last 24 hours, 12 months, the latest checks, every period and environment, planned maintenance, announcements, all incidents and alerts." }
@@ -262,7 +264,6 @@ fn more(p: &ProjectInfo<'_>, v: &UptimeView<'_>, checked: bool) -> Markup {
             @if !v.last.is_empty() {
                 section.card.wide {
                     h2 { "Latest checks" }
-                    @if let Some(t) = &v.last_event { p.muted.small { "Last event received: " (t) "." } }
                     ul.plain-list.small { @for (t, ok, status, ms, err) in v.last.iter().take(15) {
                         li { (crate::rows::state(if *ok { "Answered" } else { "Failed" }, if *ok { Tone::Quiet } else { Tone::Worse })) " " (t)
                             @if let Some(s) = status { " · HTTP " (s) } @if let Some(m) = ms { " · " (m) " ms" } @if let Some(e) = err { " · " span.muted { (e) } } }
