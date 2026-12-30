@@ -293,7 +293,10 @@ pub(crate) async fn aside_from_home(
     .await
 }
 
-/// What a read of the board of Home keeps when its page does not wait.
+/// What a read of the board of Home keeps when its page does not wait. Each
+/// role, release and environment has a board of its own: a reader who goes
+/// through them starts one after the other, so these leave a slot to the
+/// queries of the pages (D-310).
 fn owned(
     state: &AppState,
     project: &str,
@@ -305,7 +308,7 @@ fn owned(
         ..f.clone()
     };
     let map = map.map(|(m, v)| (m.clone(), v));
-    (state.clone(), project.to_owned(), f, map)
+    (state.behind_pages(), project.to_owned(), f, map)
 }
 
 /// What `read` gives within [`SOON`]; after that it goes on alone.

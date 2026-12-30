@@ -112,6 +112,8 @@ runs = [json.loads(l) for l in open("runs.jsonl") if l.strip()]
 g = json.load(open(gen_json))
 board_ms = []
 # The default board that each of the three starts computed ahead (#1183).
+# Its window is 28 whole days since 0.21 (D-373), the last hours before.
+windows = ("window: Whole { days: 28 }", "window: Rolling")
 default_ms, starting = [], False
 for line in open("server.log", errors="replace"):
     line = re.sub(r"\x1b\[[0-9;]*m", "", line)
@@ -120,7 +122,7 @@ for line in open("server.log", errors="replace"):
     m = re.search(r"board computed .*?ms=(\d+)", line)
     if m:
         board_ms.append(int(m.group(1)))
-        if starting and "role: None" in line and "window: Rolling" in line:
+        if starting and "role: None" in line and any(w in line for w in windows):
             default_ms.append(int(m.group(1)))
             starting = False
 # bench-gen also writes the rollups of closed days (D-046): report that

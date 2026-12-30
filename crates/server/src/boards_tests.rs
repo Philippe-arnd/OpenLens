@@ -848,3 +848,22 @@ async fn the_releases_are_compared_behind_the_list() {
     assert_eq!(later.state, State::Compared);
     assert!(later.better.is_some() && later.worse.is_some());
 }
+
+/// D-310: the board of Home that a page asks for beside its own numbers does
+/// not take the slot of the pages: a reader who goes from role to role starts
+/// one for each, and they go on after the page is gone.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_board_read_beside_a_page_leaves_a_slot_to_the_pages() {
+    let dir = tempfile::tempdir().unwrap();
+    let meta = openlens_meta::Meta::in_memory().unwrap();
+    let p = meta.create_project("Beside", None).unwrap();
+    let state = state_in(dir.path(), meta);
+    let f = crate::board_query::BoardQuery::default()
+        .filters("UTC")
+        .unwrap();
+    let (beside, _, asked, _) = super::owned(&state, &p.id, &f, None);
+    assert!(beside.query.is_behind_pages() && !state.query.is_behind_pages());
+    // It is the board of Home all the same: kept for it.
+    super::board(&beside, &p.id, &asked, None).await.unwrap();
+    assert!(super::warm(&state, &p.id, &f, None));
+}

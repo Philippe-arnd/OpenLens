@@ -43,7 +43,10 @@ pub(crate) async fn run_jobs(state: AppState, digest: Job, digest_first: Duratio
     // boards are computed ahead only after the start-up work, so the two
     // do not add up in memory (D-074).
     let (started, mut started_rx) = tokio::sync::watch::channel(false);
-    crate::churn_daily::spawn(state.clone(), started.subscribe());
+    // Set once these boards had their turn: what people did before they left
+    // reads 90 days of events, and must not slow the first board down.
+    let (ahead, first_boards) = tokio::sync::watch::channel(false);
+    crate::churn_daily::spawn(state.clone(), started.subscribe(), first_boards);
     let every = |first: Duration, period: Duration| {
         let mut t = interval_at(tokio::time::Instant::now() + first, period);
         t.set_missed_tick_behavior(MissedTickBehavior::Delay);
@@ -98,6 +101,7 @@ pub(crate) async fn run_jobs(state: AppState, digest: Job, digest_first: Duratio
         loop {
             t.tick().await;
             caught("boards ahead", boards::prewarm(&st)).await;
+            ahead.send_replace(true);
         }
     });
     // S3 copy: 5 minutes after start, then hourly.
