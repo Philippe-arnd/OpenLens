@@ -10,14 +10,18 @@
 use openlens_engine::Filters;
 use openlens_engine::churn::{count_days, count_reasons};
 use openlens_featuremap::FeatureMap;
+use tokio::sync::watch::Receiver;
 
 use crate::AppState;
 
 /// After each pass of the daily tables, which `passed` tells, count what
-/// people did before they left where it is not kept.
-pub(crate) fn spawn(state: AppState, mut passed: tokio::sync::watch::Receiver<bool>) {
+/// people did before they left where it is not kept. After a start, the
+/// default boards go first: `first_boards` tells when they were computed.
+pub(crate) fn spawn(state: AppState, mut passed: Receiver<bool>, mut first_boards: Receiver<bool>) {
     tokio::spawn(async move {
         while passed.changed().await.is_ok() {
+            // Without anybody to compute them, there is nothing to wait for.
+            let _ = first_boards.wait_for(|done| *done).await;
             crate::rounds::caught("churn reasons", reasons(&state)).await;
         }
     });
@@ -117,6 +121,35 @@ mod tests {
         assert_eq!([reasons(&state).await, reasons(&state).await], [1, 0]);
         crate::privacy::erased(&state, &project);
         assert_eq!([reasons(&state).await, reasons(&state).await], [1, 0]);
+    }
+
+    /// Home opens first after a start: the reasons wait for its board, then
+    /// are counted without another pass.
+    #[tokio::test]
+    async fn the_reasons_wait_for_the_first_boards() {
+        let dir = tempfile::tempdir().unwrap();
+        let day = Utc::now().date_naive() - Duration::days(20);
+        let (state, _) = server_with(dir.path(), &[day]).await;
+        let reads = openlens_query::Reads::default();
+        let state = AppState {
+            query: state.query.clone().keeping_long().noting(&reads),
+            ..state
+        };
+        let (passed, on_pass) = tokio::sync::watch::channel(false);
+        let (ahead, first_boards) = tokio::sync::watch::channel(false);
+        super::spawn(state, on_pass, first_boards);
+        passed.send_replace(true);
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        assert!(reads.take().is_empty(), "the boards are not there yet");
+
+        ahead.send_replace(true);
+        let counted = async {
+            while reads.take().is_empty() {
+                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            }
+        };
+        let limit = std::time::Duration::from_secs(20);
+        tokio::time::timeout(limit, counted).await.unwrap();
     }
 
     /// Home never counts the days: it says that they are being counted until
