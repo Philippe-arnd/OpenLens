@@ -1,0 +1,136 @@
+/* Shell (#540) */
+@layer components {
+  /* Sidebar: brand, project switcher, Go to…, the sections, the user menu. */
+  .side { position: sticky; top: 0; z-index: 2; flex: none; display: flex; flex-direction: column; box-sizing: border-box; height: 100dvh; width: 232px; gap: 12px;
+    padding: 16px 12px 12px; border-right: 1px solid var(--line); background: var(--bg); overflow: hidden auto; font-size: var(--step-0); }
+  .side .brand { padding: 2px 6px; }
+  :is(.side, .drawer) .switch { display: flex; align-items: center; gap: 10px; padding: 8px 10px; margin: 0; border: 1px solid var(--line); border-radius: var(--r);
+    background: var(--raised); color: var(--ink); font-size: var(--step-0); font-weight: 500; }
+  .side .switch:hover { text-decoration: none; border-color: color-mix(in oklab, var(--accent) 40%, var(--line)); }
+  :is(.switch, .me) .label small { display: block; color: var(--muted); font-size: 12.5px; font-weight: 400; }
+  .monogram { width: 24px; height: 24px; border-radius: 7px; display: grid; place-items: center; flex: none;
+    font-size: 12.5px; font-weight: 600; line-height: 1; color: var(--accent); background: color-mix(in oklab, var(--accent) var(--tint), transparent); }
+  .side form.goto { position: relative; margin: 0; }
+  .side form.goto input { width: 100%; box-sizing: border-box; height: 36px; padding: 0 56px 0 10px; border-radius: var(--r-s); background: var(--bg); font-size: 13px; }
+  .side form.goto input::placeholder { color: var(--muted); }
+  .side-nav a { display: flex; align-items: center; gap: 11px; width: 100%; box-sizing: border-box; min-height: 36px; padding: 0 10px; border: 0; border-radius: var(--r-s);
+    background: none; color: var(--ink-2); font: inherit; font-size: var(--step-0); font-weight: 450; text-align: left; cursor: pointer; }
+  .side-nav a[aria-current="page"] { color: var(--ink); background: var(--surface); box-shadow: 0 0 0 1px var(--line), var(--shadow); font-weight: 550; }
+  .side-foot { margin-top: auto; padding-top: 10px; border-top: 1px solid var(--line-2); }
+  .me { anchor-name: --me; display: flex; align-items: center; gap: 10px; width: 100%; padding: 6px 8px; border: 0; border-radius: var(--r-s);
+    background: transparent; color: var(--ink); font-size: var(--step-0); font-weight: 500; text-align: left; }
+  .me:hover { background: var(--line-2); }
+  .avatar { width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; flex: none; color: var(--ink-2); background: var(--line); }
+  html[data-nav="collapsed"] .me { justify-content: center; padding: 6px; }
+  /* The account button and the sidebar toggle on one row (#897); stacked on the rail. */
+  .me-row { display: flex; align-items: center; gap: 4px; }
+  .me-row .me { flex: 1; min-width: 0; }
+  .nav-toggle { flex: none; display: flex; align-items: center; justify-content: center; width: 36px; height: 36px; border-radius: var(--r-s); color: var(--ink-2); }
+  .nav-toggle:hover { background: var(--line-2); color: var(--ink); text-decoration: none; }
+  html[data-nav="collapsed"] .me-row { flex-direction: column; }
+  .avatar.initial { color: var(--accent); background: color-mix(in oklab, var(--accent) var(--tint), transparent); font-size: 13px; font-weight: 600; }
+  .me .chev { margin-left: auto; display: flex; color: var(--muted); }
+  html[data-nav="collapsed"] .me .chev { display: none; }
+
+  /* The user menu: a native popover, anchored where supported. */
+  .me-menu { flex-direction: column; gap: 2px; min-width: 220px; padding: 6px; color: var(--ink); }
+  .me-menu[popover] { border: 1px solid var(--line); border-radius: var(--r); background: var(--surface);
+    box-shadow: 0 12px 32px -8px oklch(20% 0.03 285 / .22), 0 2px 6px oklch(20% 0.03 285 / .08); }
+  .me-menu[popover]:popover-open { display: flex; }
+  @supports (position-area: block-start) {
+    .me-menu[popover] { position-anchor: --me; position-area: block-start span-inline-end; margin: 0 0 6px; }
+    .more-menu[popover] { position-anchor: --more; position-area: block-end span-inline-start; margin: 6px 0 0; }
+  }
+  .more-btn { anchor-name: --more; }
+  .more-menu .danger { color: var(--bad); }
+  .me-menu a, .me-menu button { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 36px; padding: 0 10px; border: 0;
+    border-radius: var(--r-s); background: none; color: var(--ink-2); font-size: var(--step-0); font-weight: 450; text-align: left; }
+  .me-menu a:hover, .me-menu button:hover { background: var(--line-2); color: var(--ink); text-decoration: none; }
+  .me-menu a[aria-current="page"] { color: var(--accent); }
+  .me-menu form { margin: 2px 0 0; padding-top: 2px; border-top: 1px solid var(--line-2); }
+
+  /* Top bar: the breadcrumb, then the page's context; sticky, translucent. */
+  .topbar { position: sticky; top: 0; z-index: 3; border-bottom: 1px solid var(--line);
+    background: color-mix(in oklab, var(--bg) 88%, transparent); -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px); }
+  .topbar .bar, .subnav .section-tabs { width: min(1200px, 100% - 40px); margin-inline: auto; }
+  .topbar .bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 20px; min-height: 52px; padding-block: 8px; font-size: var(--step-0); }
+  .topbar .crumbs ol { margin: 0; font-size: 13px; }
+  .topbar .context { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 0 0 0 auto; }
+
+  /* Section tabs, under the top bar: an underline on the current one. */
+  .subnav { border-bottom: 1px solid var(--line); }
+  .subnav .section-tabs { margin-block: 0; border-bottom: 0; }
+  /* Overflowing tabs fade at the scrolling edge (#684). */
+  @property --fade-l { syntax: "<length>"; inherits: false; initial-value: 0px; }
+  @property --fade-r { syntax: "<length>"; inherits: false; initial-value: 0px; }
+  @keyframes tabs-fade { 0% { --fade-l: 0px; --fade-r: 28px; } 6% { --fade-l: 16px; } 94% { --fade-r: 28px; } 100% { --fade-l: 16px; --fade-r: 0px; } }
+  @media (prefers-reduced-motion: no-preference) {
+    @supports (animation-timeline: scroll(x)) {
+      .subnav .section-tabs { animation: tabs-fade linear both; animation-timeline: scroll(self x);
+        mask-image: linear-gradient(to right, transparent, #000 var(--fade-l), #000 calc(100% - var(--fade-r)), transparent); }
+    }
+  }
+  .subnav .section-tabs a { margin-bottom: 0; }
+  .subnav + main { padding-top: 14px; }
+
+  /* A pill in the top bar (Live's refresh). */
+  .signal { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-height: 32px; padding: 4px 12px; border: 1px solid var(--line);
+    border-radius: var(--r-pill); background: var(--surface); color: var(--ink-2); font-size: 13px; }
+  /* Production right now (#614): a dot, a word, a line, per cell; they stack on a phone. */
+  .now { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(190px, 100%), 1fr)); }
+  .now > * { display: flex; flex-direction: column; gap: 4px; padding: 14px 18px; color: inherit; min-width: 0; }
+  .now > * + * { border-left: 1px solid var(--line-2); }
+  .now a:hover { background: var(--raised); text-decoration: none; }
+  .now .k { display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--muted); }
+  .now .v { font-size: var(--step-1); font-weight: 600; }
+  .now .tone-bad .v { color: var(--bad); }
+  .now .s { font-size: 12.5px; color: var(--muted); }
+  .now .state-dot { width: 9px; height: 9px; flex: none; border-radius: 50%; background: var(--tone, var(--muted)); }
+  /* Phone: two cells a row, so the strip stays about one screen tall. */
+  @media (max-width: 760px) { .now { grid-template-columns: repeat(2, minmax(0, 1fr)); } .now > * { padding: 10px 12px; } .now > * + * { border-left: 0; } .now > :nth-child(even) { border-left: 1px solid var(--line-2); } .now > :nth-child(n+3) { border-top: 1px solid var(--line-2); } }
+
+  /* Phones (#801, B3): a 56 px bar with its border; the menu is a drawer, Filters a sheet. */
+  .logo-btn, .bar-btn { display: grid; place-items: center; flex: none; width: 44px; height: 44px; padding: 0; border: 0; background: none; color: var(--ink); }
+  .bar-btn .icon { width: 20px; height: 20px; }
+  .logo-btn .blob { width: 26px; height: 26px; }
+  .short-title, .env-badge { display: block; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+  .env-badge { flex: none; margin-right: auto; padding: 2px 8px; border-radius: var(--r-pill); background: var(--line-2); font: 12px var(--mono); }
+  .filters-btn { flex: none; min-height: 36px; white-space: nowrap; }
+  .drawer[popover] { inset: 0 auto 0 0; margin: 0; width: min(300px, 86vw); height: 100dvh; }
+  .drawer-foot { margin-top: auto; border-top: 1px solid var(--line-2); }
+  .sheet[popover] { inset: auto 0 0; margin: 0; padding: 12px; width: 100%; max-height: 85dvh; border: 1px solid var(--line); background: var(--surface); }
+  .sheet .field :is(select, input) { font-size: 16px; }
+  .sheet .pop-foot { justify-content: flex-end; }
+  :is(.drawer, .sheet, .palette)::backdrop { background: #0005; }
+  @media (min-width: 641px) { .topbar .bar > :is(.logo-btn, .short-title, .env-badge, .filters-btn, .bar-btn), .topbar.is-empty { display: none; } }
+  @media (max-width: 640px) {
+    .side { display: none; }
+    .topbar .bar { flex-wrap: nowrap; gap: 4px; min-height: 55px; padding-block: 0; }
+    .topbar .crumbs, .topbar .context { display: none; }
+    .topbar .signal { flex: none; white-space: nowrap; }
+    .topbar .bar, .subnav .section-tabs { width: calc(100% - 20px); }
+    /* Table rows stack (B3): the name, one number, one signal. */
+    table.stacked thead, .stacked [data-more] { display: none; }
+    table.stacked, .stacked tbody { display: block; }
+    .stacked tr { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 14px; padding: 10px 16px; border-top: 1px solid var(--line-2); }
+    .table-card .stacked :is(td, th) { padding: 0; border: 0; text-align: left; white-space: normal; }
+    .stacked tr > :first-child { flex: 1 0 100%; font-weight: 500; }
+    .stacked tr.group td { padding: 0; }
+    .stacked [data-label]:not(:first-child)::before { content: attr(data-label) " "; color: var(--muted); font-size: 12.5px; }
+    /* Filters: one line that scrolls. */
+    :is(.filters, .refine, .active-filters) { flex-wrap: nowrap; overflow-x: auto; white-space: nowrap; }
+    :is(.filters, .refine) label { flex: none; }
+  }
+  /* The Ctrl K palette (B3). */
+  .palette[popover] { inset: 10vh 0 auto; margin: 0 auto; width: min(560px, 100vw - 24px); max-height: 70dvh; padding: 0; border: 1px solid var(--line);
+    border-radius: var(--r); background: var(--surface); color: var(--ink); box-shadow: 0 24px 48px -16px #0006; }
+  .palette:popover-open { display: flex; flex-direction: column; }
+  .palette form { padding: 6px; border-bottom: 1px solid var(--line-2); }
+  .palette input { width: 100%; box-sizing: border-box; min-height: 44px; border: 0; font-size: 16px; }
+  .palette ul { margin: 0; padding: 6px; list-style: none; overflow-y: auto; }
+  .palette a { display: flex; justify-content: space-between; align-items: center; min-height: 40px; padding: 0 10px; border-radius: var(--r-s); color: var(--ink); }
+  .palette a:is(:hover, [aria-selected=true]) { background: var(--line-2); text-decoration: none; }
+  .kbd-hint { position: absolute; right: 8px; top: 9px; padding: 0 5px; border: 1px solid var(--line); border-radius: 5px; font: 11px/16px var(--mono); color: var(--muted); pointer-events: none; }
+
+}
+

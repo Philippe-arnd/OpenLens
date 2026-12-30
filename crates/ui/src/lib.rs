@@ -9,6 +9,11 @@
 
 use maud::{Markup, PreEscaped, html};
 
+mod admin_about;
+mod admin_ai;
+mod admin_audit;
+mod admin_storage;
+mod admin_tokens;
 mod ai_outcomes;
 mod alert_channels;
 mod alert_routing;
@@ -25,9 +30,11 @@ mod check_ins;
 mod components;
 mod connect_app;
 mod cost;
+mod css;
 mod delivery;
 mod dependencies_table;
 mod page_parts;
+pub use css::CSS;
 pub use dependencies_table::ErrorsBackend;
 mod detail;
 mod entry;
@@ -44,9 +51,13 @@ pub use form_errors::FormErrors;
 mod browser_zone;
 mod copy_button;
 mod dialog_script;
+mod digest_page;
 mod digest_story;
 mod feedback_page;
 mod filters_script;
+mod flags_page;
+mod flow;
+mod forms_page;
 mod get_started;
 mod glossary;
 mod goals;
@@ -54,6 +65,7 @@ mod goto;
 pub use feedback_page::feedback_page;
 mod handbook;
 pub use handbook::handbook_page;
+mod heatmap;
 mod icons;
 mod live;
 mod live_screens;
@@ -83,6 +95,7 @@ pub use player_assets::{
     PLAYER_CSS, PLAYER_JS, player_css_file, player_css_href, player_js_file, player_js_src,
 };
 pub use toast_script::{TOAST_JS, toast_file, toast_src, toast_tag};
+mod pages_page;
 mod people;
 mod portfolio;
 mod profile;
@@ -92,11 +105,11 @@ mod release_notes;
 mod release_runtime;
 mod release_verdict;
 mod releases;
+mod replays_page;
 mod routes_page;
 mod rules_page;
 mod s3_holdings;
 mod searches;
-mod settings;
 mod setup_activity;
 mod setup_progress;
 pub use setup_progress::{SetupProgress, by_words, project_setup_steps, setup_progress_page};
@@ -107,16 +120,25 @@ pub(crate) use tables::family_label;
 mod instance_status;
 mod slo;
 mod status_page;
+mod surveys_page;
 pub use instance_status::{
     InstanceStatusRow, InstanceStatusSettings, instance_status_page, instance_status_settings,
 };
 mod team;
+mod tickets_page;
+mod timeline_page;
 mod totp;
 mod uptime_views;
+mod users_page;
 mod vitals;
 mod waiting;
 pub use waiting::{ShellFilters, waiting_shell};
 mod world;
+pub use admin_about::*;
+pub use admin_ai::*;
+pub use admin_audit::*;
+pub use admin_storage::*;
+pub use admin_tokens::*;
 pub use alert_channels::{
     CHANNEL_TEST_FAILED, ChannelAddFailed, ChannelsCard, alert_channels_card, alert_channels_page,
 };
@@ -132,6 +154,7 @@ pub use components::*;
 pub use connect_app::*;
 pub use cost::board_confirm;
 pub use detail::{Confirm, Pending, RowActions};
+pub use digest_page::*;
 pub use entry::{
     WelcomeAccount, login, login_continue, message, message_html, welcome, welcome_account,
 };
@@ -139,10 +162,14 @@ pub use events::events;
 pub use explore::*;
 pub use feature_page::*;
 pub use features::*;
+pub use flags_page::*;
+pub use flow::*;
+pub use forms_page::*;
 pub use get_started::*;
 pub(crate) use glossary::{th_def, th_num, vital_info};
 pub use goals::*;
 pub use goto::{GotoPlace, goto_results, goto_sections};
+pub use heatmap::*;
 pub use icons::icon;
 pub use live::live;
 pub use maintainers::{MemberStart, SharedProject, invite_maintainers_page, member_start_page};
@@ -151,15 +178,16 @@ pub use manage::*;
 pub use my_tokens::{MyTokensView, my_tokens};
 pub use next_actions::next_actions;
 use openlens_engine::{Board, EventRow, Filters};
+pub use pages_page::*;
 pub use people::*;
 pub use portfolio::portfolio;
 pub use profile::*;
 pub use project_settings::*;
 pub use releases::*;
+pub use replays_page::*;
 pub use routes_page::routes_page;
 pub use rules_page::{RuleForm, RulesPage, rule_form, rules_page};
 pub use s3_holdings::S3Holdings;
-pub use settings::*;
 pub(crate) use shell::{Crumbs, NAV, layout, layout_in, layout_with, population_note};
 pub use shell::{
     FILTERS_END, FILTERS_START, NavProject, set_admin_source, set_icon_source, set_name_source,
@@ -169,12 +197,12 @@ pub use slo::{AvailabilityView, availability_card};
 pub use status_page::{
     StatusComponentRow, StatusPageCard, state_words, status_page, status_page_card,
 };
+pub use surveys_page::*;
 pub use team::*;
+pub use tickets_page::*;
+pub use timeline_page::*;
 pub use totp::{TotpCard, login_code, totp_recovery_codes};
-
-/// Stylesheet, served at [`css_href`] (and at `/assets/app.css` for pages
-/// cached before #579).
-pub const CSS: &str = include_str!("../assets/app.css");
+pub use users_page::*;
 
 /// The stylesheet's file name under `/assets/app/`: the start of its
 /// SHA-256 and `.css`. A new release changes the name, so the browser may
@@ -492,6 +520,9 @@ mod tests {
 mod behaviour_tests;
 
 #[cfg(test)]
+mod colour_tests;
+
+#[cfg(test)]
 mod diff_tests {
     #[test]
     fn line_diff_keeps_common_lines() {
@@ -513,12 +544,13 @@ mod script_rule_tests;
 
 #[cfg(test)]
 mod css_budget_tests {
-    /// The gzip budget of `app.css` (docs/design/ui-v2/README.md §3.1),
+    /// The gzip budget of the stylesheet (docs/design/ui-v2/README.md §3.1),
     /// revised in #579 to the pruned size rounded up to the next kB, then
     /// to 24 kB with the owner's OK (#841) for the onboarding's icons and
-    /// motion, then to 28 kB for the v3 data views (D-167): the hashed,
-    /// immutable URL makes it a once-per-release download.
-    const BUDGET_GZ: usize = 28 * 1024;
+    /// motion, then to 28 kB for the v3 data views (D-167), then to
+    /// 34 kB for UI v4 (D-377): the hashed, immutable URL makes it a
+    /// once-per-release download.
+    const BUDGET_GZ: usize = 34 * 1024;
 
     fn gzip_best(s: &str) -> usize {
         use std::io::Write;
@@ -532,7 +564,7 @@ mod css_budget_tests {
         let size = gzip_best(crate::CSS);
         assert!(
             size <= BUDGET_GZ,
-            "app.css is {size} bytes gzipped, over its {BUDGET_GZ}-byte budget (§3.1)"
+            "the stylesheet is {size} bytes gzipped, over its {BUDGET_GZ}-byte budget (§3.1)"
         );
     }
 }

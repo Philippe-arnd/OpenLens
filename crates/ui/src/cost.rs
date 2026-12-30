@@ -4,7 +4,7 @@
 //! that starts the board as a background job (#515, D-063).
 
 use super::*;
-use crate::settings::bytes;
+use crate::admin_storage::bytes;
 use openlens_engine::Estimate;
 
 /// A rough time: "under a second", "about 4 s", "about 3 min".
