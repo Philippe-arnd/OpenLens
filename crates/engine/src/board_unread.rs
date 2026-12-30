@@ -22,6 +22,8 @@ pub enum BoardBlock {
     Curves,
     /// [`Board::movement`].
     Movement,
+    /// [`Board::feature_moves`], and the period before of every feature.
+    FeatureMoves,
     /// [`Board::lifecycle`].
     Lifecycle,
     /// [`Board::visitors`].
@@ -52,6 +54,7 @@ impl BoardBlock {
             Self::Vitals => "vitals",
             Self::Curves => "curves",
             Self::Movement => "movement",
+            Self::FeatureMoves => "feature_moves",
             Self::Lifecycle => "lifecycle",
             Self::Visitors => "visitors",
             Self::Mood => "mood",

@@ -213,6 +213,7 @@ fn block_name(block: BoardBlock) -> &'static str {
         BoardBlock::Vitals => "Web Vitals",
         BoardBlock::Curves => "daily curves",
         BoardBlock::Movement => "who is new, back or gone",
+        BoardBlock::FeatureMoves => "what changed in the features",
         BoardBlock::Lifecycle => "lifecycle",
         BoardBlock::Visitors => "visitors",
         BoardBlock::Mood => "how people feel",
