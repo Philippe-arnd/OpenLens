@@ -69,6 +69,7 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
   - the pages of a feature come the slowest first, and no longer by use;
   - the timeline has every release of the last 90 days, 100 at most;
   - `alerts.set` changes only the fields it is given, in one step, and answers all of them: two changes made at the same time both hold;
+  - `churn` has `followed_days`, the longest time that somebody was followed (89 days at most): `survival` stops there, where it went to 90 days, and the share of a role after 30 days is null when nobody with it was followed that long;
   - `recurring_revenue` still gives the amounts when the events cannot be read, and says what is missing.
 - **On a large app, Goals, Next actions and the digest open faster** (#1317): they share one read of the last 16 weeks, kept for up to an hour in proportion to what it cost ([D-266](docs/decisions/D-266.md)).
 - **The feature map is at `/p/{project}/map`.** `/p/{project}/features` is the list of the features.
@@ -104,6 +105,9 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 - **The dialog of a paused alert rule says that saving the rule starts it again** (#1378).
 - **The replays of one environment show when a project records many sessions with long ids** (#1062). The page said that the recordings could not be read.
 - **The *Uptime* page no longer loads again over what an admin is typing** (#1373), nor over an open dialog.
+- **A form that is refused keeps what was typed** (#1294): the one of an objective, the prediction on a next action, and the goals when the numbers cannot be read. Each error is on its field.
+- **People › Retention says nothing of days that nobody has lived yet** (#1294): the curve stops at the longest time that somebody was followed, and a number after it reads *Not known yet*. An app of 20 days had a share after 30, 60 and 90 days.
+- **A session that meets the same error before and after midnight counts once in the days of that error** (#1313), as it does in the curve of all the errors.
 - **A goal page loaded again after a refused change shows the goals** (#1294), and no longer an error.
 - **The comparison of the performance on Home is no longer left out for a day that is not in it** (#1317), when the period before ends at midnight.
 - **An App maintainer sees the forms of *Environments***, which they may use.

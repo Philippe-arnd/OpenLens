@@ -159,7 +159,10 @@ const KM_BOTTOM: f64 = 22.0;
 /// Every length is an SVG attribute (the CSP forbids `style`); the
 /// `<desc>` lists every point for screen readers.
 fn survival_curve(points: &[(i64, f64)]) -> Markup {
-    let last = points.iter().map(|p| p.0).max().unwrap_or(0).max(1) as f64;
+    let end = points.iter().map(|p| p.0).max().unwrap_or(0).max(1);
+    let last = end as f64;
+    // The last day has its label too, when no other one is beside it.
+    let labelled = |d: i64| d % 30 == 0 || (d == end && d % 30 > end / 8);
     let (pw, ph) = (KM_W - KM_LEFT - KM_RIGHT, KM_H - KM_TOP - KM_BOTTOM);
     let x = |d: i64| KM_LEFT + d.max(0) as f64 / last * pw;
     let y = |s: f64| KM_TOP + (1.0 - s.clamp(0.0, 1.0)) * ph;
@@ -187,7 +190,7 @@ fn survival_curve(points: &[(i64, f64)]) -> Markup {
                 line.grid x1=(x0) x2=(x1) y1=(format!("{:.1}", y(s))) y2=(format!("{:.1}", y(s))) {}
                 text x=(KM_LEFT - 6.0) y=(format!("{:.1}", y(s) + 4.0)) text-anchor="end" { (format!("{:.0}%", s * 100.0)) }
             }
-            @for (d, _) in points.iter().filter(|p| p.0 % 30 == 0) {
+            @for (d, _) in points.iter().filter(|p| labelled(p.0)) {
                 text x=(format!("{:.1}", x(*d))) y=(KM_H - 6.0) text-anchor="middle" { "day " (d) }
             }
             path.km d=(path) {}
@@ -201,10 +204,10 @@ fn survival_curve(points: &[(i64, f64)]) -> Markup {
 /// How long users stay: the curve, and its key points in words.
 fn how_long(s: &openlens_engine::churn::Stay) -> Markup {
     let at = |day: i64| s.survival.iter().find(|p| p.0 == day).map(|p| p.1);
-    let key: Vec<(i64, f64)> = [7, 30, 60, 90]
-        .into_iter()
-        .filter_map(|d| Some((d, at(d)?)))
-        .collect();
+    // The end of the curve comes last, once it is past the others.
+    let longest = s.followed_days.unwrap_or(0);
+    let end = if longest > 60 { longest } else { 90 };
+    let key = [7, 30, 60, end].map(|d| (d, at(d)));
     let of_100 = |share: f64| (share * 100.0).round() as i64;
     card(
         "stay-h",
@@ -216,14 +219,17 @@ fn how_long(s: &openlens_engine::churn::Stay) -> Markup {
             } @else {
                 p {
                     @if let Some(share) = at(30) { "After 30 days, " strong { (of_100(share)) " of 100" } " are still here. " }
+                    @else { "After 30 days: not known yet, nobody was followed for more than " (longest) " " (if longest == 1 { "day" } else { "days" }) ". " }
                     @match s.median_days {
                         Some(d) => { "Half are gone by day " (d) "." }
                         None => { "Fewer than half have left so far." }
                     }
                 }
                 (survival_curve(&s.survival))
-                dl.stay-values { @for (d, share) in &key { div { dt { "After " (d) " days" } dd { (pct(*share)) } } } }
-                p.muted.small { "Share still active N days after their first visit (Kaplan–Meier: users who joined recently count only for the days they could have stayed). A user has left after " (s.window) " days without using the app. Only users whose first visit is in the last 90 days are counted." }
+                dl.stay-values { @for (d, share) in &key { div { dt { "After " (d) " days" } dd {
+                    @if let Some(share) = share { (pct(*share)) } @else { span.muted { "Not known yet" } }
+                } } } }
+                p.muted.small { "Share still active N days after their first visit (Kaplan–Meier: users who joined recently count only for the days they could have stayed). A user has left after " (s.window) " days without using the app. Only users whose first visit is in the last 90 days are counted. The curve stops at the longest time that one of them was followed." }
             }
         },
     )

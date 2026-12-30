@@ -63,6 +63,25 @@ async fn show(
     }
 }
 
+/// The page after a prediction that is not kept, with what was typed.
+pub(crate) async fn not_predicted(
+    state: &AppState,
+    (id, action): (&str, &str),
+    f: &crate::learnings::ExpectForm,
+    e: &Error,
+) -> Response {
+    let status = match e {
+        Error::NotFound => return unknown(id),
+        Error::Invalid(_) => StatusCode::BAD_REQUEST,
+        _ => StatusCode::SERVICE_UNAVAILABLE,
+    };
+    let at = RecommendationAt {
+        expect: f.kept(e),
+        ..RecommendationAt::default()
+    };
+    show(state, (id, action), &at, true, status).await
+}
+
 /// Nothing is known of this address.
 fn unknown(project: &str) -> Response {
     let body = maud::html! {
@@ -114,6 +133,7 @@ pub(crate) async fn record(
         errors: FormErrors::field(field, &said)
             .keep("issue-url", &f.url)
             .keep("issue-closed", &f.closed),
+        ..RecommendationAt::default()
     };
     show(&state, (&id, &action), &at, true, status).await
 }

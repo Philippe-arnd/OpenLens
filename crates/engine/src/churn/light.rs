@@ -76,6 +76,15 @@ struct Alike {
     gone: bool,
 }
 
+/// Those of a role who arrived.
+#[derive(Debug)]
+struct Role {
+    /// How long they stayed and whether they left, and how many did.
+    lives: BTreeMap<(i64, bool), i64>,
+    /// The longest time that one of them was followed.
+    followed: i64,
+}
+
 /// What the scan counts.
 #[derive(Debug, Default)]
 pub(super) struct People {
@@ -83,9 +92,8 @@ pub(super) struct People {
     at_start: i64,
     churned: i64,
     cancelled: i64,
-    /// Per role, those who arrived: how long they stayed, and whether they
-    /// left.
-    roles: HashMap<String, BTreeMap<(i64, bool), i64>>,
+    /// Per role, those who arrived.
+    roles: HashMap<String, Role>,
     /// There are more than [`MOST`] roles: none is kept.
     too_many: bool,
     /// The days between two active days of someone, and how often.
@@ -134,22 +142,24 @@ impl People {
             *self.gaps.entry(before - after).or_default() += 1;
         }
         if let Some(came) = came {
-            self.role(p.role.unwrap_or("(none)"), (came - last, gone));
+            let days = followed(came - last, last, gone);
+            self.role(p.role.unwrap_or("(none)"), (came - last, gone), days);
         }
         if !gone {
             self.quiet(p, last, c, quiet);
         }
     }
 
-    fn role(&mut self, role: &str, life: (i64, bool)) {
+    fn role(&mut self, role: &str, life: (i64, bool), followed: i64) {
         if self.too_many {
             return;
         }
-        if let Some(lives) = self.roles.get_mut(role) {
-            *lives.entry(life).or_default() += 1;
+        if let Some(of) = self.roles.get_mut(role) {
+            *of.lives.entry(life).or_default() += 1;
+            of.followed = of.followed.max(followed);
         } else if self.roles.len() < MOST {
-            self.roles
-                .insert(role.to_owned(), BTreeMap::from([(life, 1)]));
+            let lives = BTreeMap::from([(life, 1)]);
+            self.roles.insert(role.to_owned(), Role { lives, followed });
         } else {
             self.too_many = true;
             self.roles = HashMap::new();
@@ -223,6 +233,7 @@ impl People {
             };
             let life = came - last;
             out.arrived += n;
+            out.followed_days = out.followed_days.max(Some(followed(life, last, gone)));
             lives.extend(same(life, gone, n));
             if came <= window {
                 out.new_recent += n;
@@ -233,16 +244,16 @@ impl People {
         }
         out.by_week = weeks.into_iter().collect();
         out.leave_week = leave.into_iter().collect();
-        out.survival = survival(&lives, &SURVIVAL_AT);
+        out.survival = curve(&lives, out.followed_days);
         out.median_days = median_days(&lives);
         out.by_role = self
             .roles
             .into_iter()
-            .map(|(role, lives)| {
-                let lives = lives.into_iter();
+            .map(|(role, of)| {
+                let lives = of.lives.into_iter();
                 let lives: Vec<_> = lives.flat_map(|((d, g), n)| same(d, g, n)).collect();
-                let s30 = survival(&lives, &[30]).first().map_or(1.0, |x| x.1);
-                (role, lives.len() as i64, s30)
+                let s30 = survival(&lives, &[30]).first().map(|x| x.1);
+                (role, lives.len() as i64, s30.filter(|_| of.followed >= 30))
             })
             .collect();
         out.by_role

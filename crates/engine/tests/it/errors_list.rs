@@ -251,3 +251,42 @@ async fn an_error_of_today_is_not_in_the_period_and_counts_since_the_release() {
     assert_eq!((today.sessions, today.errored), (1, 1));
     assert_eq!(list.period.to, sessions.period.to);
 }
+
+/// A session with the same error before and after midnight is one session of
+/// that error, by the day and by the week.
+#[tokio::test]
+async fn a_session_over_midnight_counts_once() {
+    let today = Utc::now().date_naive();
+    let midnight = (today - Duration::days(9)).and_time(chrono::NaiveTime::MIN);
+    let at = |mut e: Event, mins: i64| {
+        e.timestamp = midnight.and_utc() + Duration::minutes(mins);
+        e.received_at = e.timestamp;
+        e
+    };
+    let evs = [
+        at(error("ann", "s1", "boom", 1, "v1"), -10),
+        at(error("ann", "s1", "boom", 2, "v1"), 10),
+        at(error("bob", "s2", "boom", 3, "v1"), 20),
+        // The data go back to before the longer period.
+        at(visit("ann", "s0", 4, "v1"), -120 * DAY),
+    ];
+    let (_dir, q) = store(&evs);
+    for (n, week) in [(28, false), (90, true)] {
+        let f = Filters {
+            window: openlens_engine::Window::Range {
+                from: today - Duration::days(n),
+                to: today - Duration::days(1),
+            },
+            ..Filters::default()
+        };
+        let list = read(&q, "p", None, &f, Ask::default()).await.unwrap();
+        assert!(list.unread.is_empty(), "{:?}", list.unread);
+        let boom = group(&list, "boom");
+        let days = boom.days.clone().unwrap();
+        let series = &list.sessions.as_ref().unwrap().series;
+        assert_eq!(series.iter().any(|p| p.from != p.to), week, "{n}");
+        assert_eq!((boom.group.sessions, days.iter().sum::<i64>()), (2, 2));
+        let errored: Vec<i64> = series.iter().map(|p| p.errored).collect();
+        assert_eq!(errored, days, "the error is the only one: {n} days");
+    }
+}
