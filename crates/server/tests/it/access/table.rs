@@ -528,6 +528,8 @@ pub(super) const ROUTES: &[(&str, &str, Access)] = &[
     ("POST", "/settings/storage/backups", Admin),
     ("POST", "/settings/storage/backups/run", Admin),
     ("GET", "/settings/storage/backups/latest.tar.gz", Admin),
+    ("GET", "/p/{project}/map", Read),
+    ("POST", "/p/{project}/map", Wire),
     ("GET", "/p/{project}/features", Read),
     ("POST", "/p/{project}/features", Wire),
     ("GET", "/p/{project}/features/{file}", Read),

@@ -206,8 +206,12 @@ pub(crate) fn routes() -> Router<AppState> {
             get(crate::storage::latest),
         )
         .route(
-            "/p/{project}/features",
+            "/p/{project}/map",
             get(crate::features::page).post(crate::features::edit),
+        )
+        .route(
+            "/p/{project}/features",
+            get(crate::features::moved).post(crate::features::edit),
         )
         .route(
             "/p/{project}/features/{file}",
