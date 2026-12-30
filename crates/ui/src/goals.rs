@@ -126,9 +126,11 @@ pub fn goals(
     let n = ev.rows.len();
     // Every deadline is YYYY-MM-DD: the greatest is the last.
     let last = ev.rows.iter().map(|r| r.goal.deadline.as_str()).max();
+    let unread = ev.goals_unread.is_some();
     let line = html! {
         @match last {
             Some(day) => { (n) " " (if n == 1 { "goal" } else { "goals" }) ", until " (day_in_words(day)) },
+            None if unread => { "The goals could not be read now" },
             None => { "No goal yet" },
         }
     };
@@ -148,7 +150,15 @@ pub fn goals(
             (page_head(&PageHead { title: "Goals", about: Some(about), line, actions: offer }))
             div.goals-page {
                 @if admin { (dialog::dialog(p.id, ev, deadline, form)) }
-                @if n == 0 {
+                @if unread {
+                    section.card.pad aria-labelledby="unread-h" {
+                        h2 id="unread-h" { "Goals" }
+                        p.muted {
+                            "The goals cannot be read. If it stays so, an admin of every project starts them again from an empty list. The old content is set aside. "
+                            a href=(UNREADABLE_HOW) { "How to do it" }
+                        }
+                    }
+                } @else if n == 0 {
                     (free)
                 } @else {
                     (list::your_goals(p.id, ev, admin, changing))
@@ -157,7 +167,7 @@ pub fn goals(
                 (objectives::open(p.id, ev, admin))
                 // Where the board's "Set goal" lands for someone who cannot.
                 @if !admin { p.muted.small #set-goal-h { "Only an admin can set a goal." } }
-                @if admin && (n > 0 || refused.is_some()) { (objectives::set(p.id, &ev.rows, deadline, refused)) }
+                @if admin && (n > 0 || refused.is_some()) { (objectives::set(p.id, ev, deadline, refused)) }
                 (list::past_goals(p.id, ev, admin))
                 (objectives::past(ev))
             }

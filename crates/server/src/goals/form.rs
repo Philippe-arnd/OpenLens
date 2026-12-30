@@ -204,8 +204,8 @@ fn about(e: &Error) -> FormErrors {
     FormErrors::field(id, &said)
 }
 
-/// The page of `project` with the form that was refused. None when neither
-/// the numbers nor the goals can be read.
+/// The page of `project` with the form that was refused, also when the
+/// numbers or the goals cannot be read. None without such a project.
 pub(super) async fn refused(
     state: &AppState,
     headers: &HeaderMap,
@@ -214,16 +214,15 @@ pub(super) async fn refused(
 ) -> Option<Response> {
     let p = state.project(project).await?;
     let tz = crate::auth::tz_for(state, headers);
-    let ev = match cmd::evaluate(state, &p, &tz).await {
-        Ok(ev) => ev,
-        Err(e) => cmd::unmeasured(&state.meta, &p.id, &e.to_string()).ok()?,
-    };
+    let ev = cmd::evaluate(state, &p, &tz)
+        .await
+        .unwrap_or_else(|e| cmd::unmeasured(&state.meta, &p.id, &e.to_string()));
     Some(again(&p, &ev, status, form))
 }
 
 /// What a post reads first: the project, and its goals now. When the numbers
-/// cannot be read, the page comes back with what was typed, `f`, for a new
-/// goal or for the one to `change`.
+/// or the goals cannot be read, the page comes back with what was typed, `f`,
+/// for a new goal or for the one to `change`.
 async fn read(
     state: &AppState,
     headers: &HeaderMap,
@@ -244,14 +243,18 @@ async fn read(
     match cmd::evaluate(state, &p, &tz).await {
         Ok(ev) => Ok((p, ev)),
         Err(e) => {
-            let said =
-                "The numbers could not be read now, so nothing was saved. Try again in a moment.";
-            let Ok(ev) = cmd::unmeasured(&state.meta, &p.id, &e.to_string()) else {
-                return Err(oops(said));
+            let ev = cmd::unmeasured(&state.meta, &p.id, &e.to_string());
+            let what = if ev.goals_unread.is_some() {
+                "goals"
+            } else {
+                "numbers"
             };
+            let said = format!(
+                "The {what} could not be read now, so nothing was saved. Try again in a moment."
+            );
             let form = GoalForm {
                 change: change.map(str::to_owned),
-                errors: f.kept(FormErrors::form(said)),
+                errors: f.kept(FormErrors::form(&said)),
                 ..GoalForm::default()
             };
             Err(Box::new(again(
