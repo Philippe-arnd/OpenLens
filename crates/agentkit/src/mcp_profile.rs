@@ -71,6 +71,7 @@ pub(crate) const PRODUCT_TOOLS: &[&str] = &[
     "forms",
     "frictions",
     "goals",
+    "change_goal",
     "guide",
     "init",
     "insights",

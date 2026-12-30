@@ -438,7 +438,7 @@ impl Command for Brief {
         }
         let tickets = super::tickets::read(host.meta(), &p.id)?;
         let history = crate::inforce::History::load(host.meta(), &p.id, &env);
-        let goals = super::goals::stored(host.meta(), &p.id);
+        let goals = super::goals::open(host.meta(), &p.id);
         let goals_unread = goals.is_err();
         let goals = goals.unwrap_or_default();
         let users = host.meta().users().unwrap_or_default();

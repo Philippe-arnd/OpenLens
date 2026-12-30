@@ -26,6 +26,7 @@ fn served(profile: Profile) -> Vec<&'static str> {
 const TOOL_OF: &[(&str, &str)] = &[
     ("goals.list", "goals"),
     ("goals.set", "set_goal"),
+    ("goals.change", "change_goal"),
     ("releases.list", "releases"),
     ("releases.report", "release_report"),
     // `release_report` carries the release's notes (#574).

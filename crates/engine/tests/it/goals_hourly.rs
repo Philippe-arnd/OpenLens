@@ -27,7 +27,7 @@ fn map() -> FeatureMap {
 
 /// An app where every KPI has a value: twelve people who came six weeks ago
 /// and since, a visitor, and a subscription.
-fn shop() -> (TestHost, Project) {
+pub(super) fn shop() -> (TestHost, Project) {
     let (host, p) = TestHost::new();
     host.set_map(map());
     let mut events: Vec<Event> = Vec::new();
@@ -106,7 +106,7 @@ fn shop() -> (TestHost, Project) {
 }
 
 /// A goal on `kpi`, out of reach either way, with these guardrails.
-fn goal(kpi: &str, guardrails: Vec<Guardrail>) -> Goal {
+pub(super) fn goal(kpi: &str, guardrails: Vec<Guardrail>) -> Goal {
     let day = |ahead: i64| (Utc::now() + Duration::days(ahead)).format("%Y-%m-%d");
     let (_, up, _) = goals::kpi_info(kpi);
     Goal {
@@ -120,10 +120,12 @@ fn goal(kpi: &str, guardrails: Vec<Guardrail>) -> Goal {
         created: day(-30).to_string(),
         guardrails,
         releases: None,
+        releases_from: None,
+        ended: None,
     }
 }
 
-fn set(host: &TestHost, p: &Project, all: &[Goal]) {
+pub(super) fn set(host: &TestHost, p: &Project, all: &[Goal]) {
     let json = serde_json::to_string(all).unwrap();
     host.meta()
         .set_project_setting(&p.id, "goals", &json)

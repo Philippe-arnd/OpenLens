@@ -66,11 +66,14 @@ pub(crate) async fn page(
                 .format("%Y-%m-%d")
                 .to_string();
             let pending = q.pending();
+            // Those that ended stay on the page, after the others (D-381).
+            let mut rows = ev.rows;
+            rows.extend(ev.past);
             html_page(
                 StatusCode::OK,
                 openlens_ui::goals(
                     &info,
-                    &ev.rows,
+                    &rows,
                     &ev.choices,
                     &ev.objectives,
                     &ev.unavailable,
@@ -347,9 +350,8 @@ pub(crate) async fn api_set(
     Path(id): Path<String>,
     Json(g): Json<NewGoal>,
 ) -> Response {
-    let bad = |s: StatusCode, m: &str| crate::apierr::json(s, m);
     if !auth::has_bearer(&state, &headers) {
-        return bad(StatusCode::UNAUTHORIZED, "admin bearer token required");
+        return crate::apierr::json(StatusCode::UNAUTHORIZED, "admin bearer token required");
     }
     let input = cmd::SetGoalInput {
         project: id.clone(),
@@ -360,9 +362,42 @@ pub(crate) async fn api_set(
             crate::privacy::audit(&state, &headers, Some(&id), "goal.set", "api");
             Json(json!({ "stored": true, "goal": goal })).into_response()
         }
-        Err(Error::NotFound) => bad(StatusCode::NOT_FOUND, "unknown project"),
-        Err(e @ Error::Unavailable(_)) => bad(StatusCode::BAD_REQUEST, &e.to_string()),
-        Err(e @ Error::Invalid(_)) => bad(StatusCode::UNPROCESSABLE_ENTITY, &e.to_string()),
-        Err(e @ Error::Storage(_)) => bad(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()),
+        Err(e) => refused(&e),
+    }
+}
+
+/// Why a goal was not stored, as the API says it.
+fn refused(e: &Error) -> Response {
+    let status = match e {
+        Error::NotFound => return crate::apierr::json(StatusCode::NOT_FOUND, "unknown project"),
+        Error::Unavailable(_) => StatusCode::BAD_REQUEST,
+        Error::Invalid(_) => StatusCode::UNPROCESSABLE_ENTITY,
+        Error::Storage(_) => StatusCode::INTERNAL_SERVER_ERROR,
+    };
+    crate::apierr::json(status, &e.to_string())
+}
+
+/// `PATCH /api/projects/{id}/goals/{goal}` (bearer, D-380): `goals.change`,
+/// with the fields given; the others keep their value.
+pub(crate) async fn api_change(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path((id, goal)): Path<(String, String)>,
+    Json(change): Json<cmd::GoalChange>,
+) -> Response {
+    if !auth::has_bearer(&state, &headers) {
+        return crate::apierr::json(StatusCode::UNAUTHORIZED, "admin bearer token required");
+    }
+    let input = cmd::ChangeGoalInput {
+        project: id.clone(),
+        goal,
+        change,
+    };
+    match cmd::ChangeGoal::run(&state, &Caller::default(), input).await {
+        Ok(c) => {
+            crate::privacy::audit(&state, &headers, Some(&id), "goal.change", &c.said);
+            Json(json!({ "stored": true, "goal": c.goal })).into_response()
+        }
+        Err(e) => refused(&e),
     }
 }

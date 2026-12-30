@@ -159,6 +159,7 @@ pub(super) const ROUTES: &[(&str, &str, Access)] = &[
     ("DELETE", "/api/projects/{project}/flags/{key}", Api),
     ("PUT", "/api/projects/{project}/flags/{key}", Api),
     ("PATCH", "/api/projects/{project}/flags/{key}", Api),
+    ("PATCH", "/api/projects/{project}/goals/{goal}", Api),
     ("DELETE", "/api/projects/{project}/goals/{goal}", Api),
     ("POST", "/api/projects/{project}/objectives", Api),
     (
