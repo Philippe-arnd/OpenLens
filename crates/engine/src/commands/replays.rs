@@ -318,23 +318,3 @@ fn same_error_rows(
         .collect();
     (rows, span)
 }
-
-/// Each recording's frictions and errors for the replay list (#1061):
-/// read from the cache kept next to it (D-155) when it is fresh, and
-/// absent otherwise. A list request never reads a recording: the cache is
-/// written when `frictions.list` or the insights derive a session.
-pub async fn tallies<H: Host>(
-    host: &H,
-    project: &str,
-    list: &[openlens_replay::Summary],
-) -> BTreeMap<String, Tally> {
-    let version = host.feature_map(project).await.map_or(0, |(_, v)| v);
-    let (root, pid, list) = (
-        host.data_dir().to_path_buf(),
-        project.to_owned(),
-        list.to_vec(),
-    );
-    tokio::task::spawn_blocking(move || derive::tallies(&root, &pid, &list, version))
-        .await
-        .unwrap_or_default()
-}

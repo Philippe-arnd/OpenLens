@@ -24,6 +24,9 @@ pub(crate) fn specs() -> Vec<ToolSpec> {
                 "days":{"description":"The last days read (default 28)","type":"integer","minimum":1,"maximum":30},
                 "show":{"description":"troubled: only those with a friction or an error; errors: only those with an error (default: all)","type":"string","enum":["all","troubled","errors"]},
                 "search":{"description":"Only those of a person (id, or a part of it) or that saw a page whose address holds this text","type":"string","maxLength":200},
+                "person":{"description":"Only those of one person, by their exact id","type":"string","maxLength":200},
+                "active":{"description":"Only those with more than this many minutes of activity, among the 200 latest","type":"integer","minimum":0,"maximum":1440},
+                "sort":{"description":"active: the most active first, among the 200 latest (default: recent)","type":"string","enum":["recent","active"]},
                 "env":{"description":"Only sessions with an event in this environment (default: every environment)","type":"string"},
                 "limit":{"description":"Recordings given (default 20)","type":"integer","minimum":1,"maximum":50},
                 "cursor":{"description":"`next` of the answer before, for the ones after it","type":"string"}
@@ -86,8 +89,8 @@ fn replays(c: &dyn Api, args: &Value) -> Result<Value, String> {
     let mut path = numbered(
         args,
         "/recordings",
-        &["show", "search", "env", "cursor"],
-        &["days", "limit"],
+        &["show", "search", "person", "sort", "env", "cursor"],
+        &["days", "active", "limit"],
     );
     if !args.get("limit").is_some_and(Value::is_number) {
         path.push(if path.contains('?') { '&' } else { '?' });

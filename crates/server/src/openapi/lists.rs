@@ -144,7 +144,7 @@ pub(super) const ROUTES: &[super::Route] = &[
         "GET",
         "/api/projects/{project}/recordings",
         "read",
-        "The recorded sessions of the last `days` (1 to 30, default 28), newest first, 50 at most. Each has `person`, `started`, `secs`, `browser`, `read` (false: its moments are not read yet, so nothing is known of them), `tally` (frictions, errors), `moments` (`ms`, `kind`, `error`; 100 at most, never a pause) and `used`: the features it used with, for those with a success event, `end` (`finished`, `finished_after_error`, `not_finished`; absent while it is not known). `counts` gives how many there are for each `show` (`all`, `troubled`, `errors`), `unread` how many are not read yet. `search` keeps a person or a page, `env` an environment, `cursor` takes `next`.",
+        "The recorded sessions of the last `days` (1 to 30, default 28), newest first, 50 at most. Each has `person`, `started`, `secs`, `browser`, `read` (false: its moments are not read yet, so nothing is known of them), `tally` (frictions, errors), `moments` (`ms`, `kind`, `error`; 100 at most, never a pause) and `used`: the features it used with, for those with a success event, `end` (`finished`, `finished_after_error`, `not_finished`; absent while it is not known). `counts` gives how many there are for each `show` (`all`, `troubled`, `errors`), `unread` how many are not read yet. `search` keeps a person or a page, `person` one person by their exact id, `active` those with more than so many minutes of activity, `env` an environment; `sort=active` gives the most active first (`active` and this order look at the 200 latest); `cursor` takes `next`.",
     ),
     (
         "GET",

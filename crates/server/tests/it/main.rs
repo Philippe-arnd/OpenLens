@@ -89,6 +89,7 @@ mod release_impact;
 mod releases;
 mod replay_csp;
 mod replay_story;
+mod replays_list;
 mod routes;
 mod searches;
 mod sessions;
