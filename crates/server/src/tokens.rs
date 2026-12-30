@@ -24,6 +24,8 @@ struct Shown<'a> {
     created: Option<String>,
     notice: Option<&'a str>,
     error: Option<&'a str>,
+    /// A refused creation, with what was typed.
+    errors: openlens_ui::FormErrors,
     confirm: Option<openlens_ui::Confirm>,
     /// `?confirm=revoke&item=<id>`: that token's revoke dialog (#681).
     pending: Option<openlens_ui::Pending>,
@@ -125,11 +127,18 @@ async fn render_with(state: &AppState, headers: &HeaderMap, shown: Shown<'_>) ->
         created: shown.created,
         notice: shown.notice.map(str::to_owned),
         error,
+        errors: shown.errors,
+        tz: auth::tz_for(state, headers),
         confirm: shown.confirm,
         pending: shown.pending,
         admin_token_agent,
     };
-    let mut r = html_page(StatusCode::OK, openlens_ui::tokens(&view));
+    let status = if view.errors.is_empty() {
+        StatusCode::OK
+    } else {
+        StatusCode::BAD_REQUEST
+    };
+    let mut r = html_page(status, openlens_ui::tokens(&view));
     // The page can carry a fresh token: never cache it.
     r.headers_mut().insert(
         axum::http::header::CACHE_CONTROL,
@@ -190,15 +199,21 @@ pub(crate) async fn create(
             _ => {}
         }
     }
+    let typed = openlens_ui::FormErrors::new()
+        .keep("token-label", &label)
+        .keep("token-owner", owner.as_deref().unwrap_or_default())
+        .keep("token-scope", &scope)
+        .keep("token-projects", &picked.join(","));
+    let refused = |errors| {
+        let shown = Shown {
+            errors,
+            ..Shown::default()
+        };
+        render_with(&state, &headers, shown)
+    };
     if label.is_empty() {
-        return render(
-            &state,
-            &headers,
-            None,
-            None,
-            Some("Give the token a label: what it is for."),
-        )
-        .await;
+        let errors = typed.with_field("token-label", "Say what the token is for.");
+        return refused(errors).await;
     }
     let input = CreateInput {
         scope,
@@ -223,17 +238,8 @@ pub(crate) async fn create(
             );
             render(&state, &headers, Some(made.token), None, None).await
         }
-        Err(Error::Invalid(m)) => render(&state, &headers, None, None, Some(&m)).await,
-        Err(_) => {
-            render(
-                &state,
-                &headers,
-                None,
-                None,
-                Some("The token could not be created."),
-            )
-            .await
-        }
+        Err(Error::Invalid(m)) => refused(typed.with_form(&m)).await,
+        Err(_) => refused(typed.with_form("The token could not be created.")).await,
     }
 }
 

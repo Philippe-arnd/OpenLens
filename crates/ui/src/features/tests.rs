@@ -235,6 +235,8 @@ fn the_instance_forms_post_the_same_fields() {
         created: None,
         notice: None,
         error: None,
+        errors: crate::FormErrors::new(),
+        tz: "UTC".into(),
         confirm: None,
         pending: None,
         admin_token_agent: None,
