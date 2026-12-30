@@ -1,17 +1,23 @@
-//! Alert channels (#800): the card of a project's *Alerts* tab (its own
-//! channels and the instance's it inherits) and the instance's page
-//! (Settings → Alerts: its channels and every project's own). Targets are
-//! always masked; each channel has its test, its edit, its removal and
-//! its delivery log, with no script (forms and `details`).
+//! Alert channels (#800): one list, on a project's *Alerts* tab (its own
+//! channels and those of the administration it uses) and on the
+//! administration's page (its channels, then every project's own). A line
+//! opens in place on its test, its form, its messages and its removal, with
+//! no script (forms and `details`). Targets are always masked.
 
 use openlens_engine::commands::alert_channels::{
-    ChannelView, FLAG_AFTER, FORMATS, Listing, Routing,
+    ChannelView, FLAG_AFTER, FORMATS, Listing, Routing, Standing, last_message, rule_group,
+    standing,
 };
+use openlens_engine::environments::split_incident_rule;
 use openlens_meta::AlertDelivery;
 
 use super::*;
+use crate::alert_routing::{group_short, routing_fields, routing_words};
+use crate::draw::Tone;
+use crate::rows::{ListLine, line_title, list_line, state};
+use crate::setting_line::{card_head, columns};
 
-/// What the card needs.
+/// What the list needs.
 pub struct ChannelsCard<'a> {
     /// The channels and, for a project, whether it inherits.
     pub listing: &'a Listing,
@@ -25,26 +31,40 @@ pub struct ChannelsCard<'a> {
     /// `?confirm=remove&item=<id>`: the dialog removing that channel
     /// (#681).
     pub pending: Option<&'a Pending>,
-    /// The projects (id, name) an instance channel's routing may be
-    /// limited to; empty on a project's card.
+    /// Every project (id, name): the names shown, and those an instance
+    /// channel may be limited to. Empty on a project's card.
     pub projects: &'a [(String, String)],
-    /// A failed add (#1028 B2): its dialog comes back open with them.
+    /// A refused form (#1028 B2): it comes back open with its errors.
     pub failed: Option<&'a ChannelAddFailed>,
+    /// The channel whose line is open.
+    pub open: Option<i64>,
+    /// The reader's time zone.
+    pub timezone: &'a str,
 }
 
-/// A failed *Add a channel*: the errors, on the fields `channel-target`,
-/// `channel-label`, `channel-format`, `channel-key`, `channel-chat` and
-/// `channel-headers` (or the whole form), and what was typed
-/// (`channel-label`, `channel-format`, `channel-chat`, the header names as
-/// `channel-headers`, and the routing). Never the target, the key or a
-/// header value: they are secrets, stored then never shown again, so they
-/// are typed again.
+/// A refused form of a channel: the errors, on the fields
+/// [`channel_field`] names (or the whole form), and what was typed (the
+/// label, the format, the chat id, the header names and the routing). Never
+/// the target, the key or a header value: they are secrets, stored then
+/// never shown again, so they are typed again.
 #[derive(Debug, Clone, Default)]
 pub struct ChannelAddFailed {
+    /// The channel edited; none for *Add a channel*.
+    pub item: Option<i64>,
     /// The errors and the values kept.
     pub errors: FormErrors,
     /// The routing picked.
     pub routing: Routing,
+}
+
+/// The element id of a field (`target`, `label`, `format`, `key`, `chat` or
+/// `headers`) in the form of the channel `item`, or in *Add a channel*.
+#[must_use]
+pub fn channel_field(item: Option<i64>, field: &str) -> String {
+    match item {
+        Some(id) => format!("channel-{id}-{field}"),
+        None => format!("channel-{field}"),
+    }
 }
 
 impl ChannelsCard<'_> {
@@ -55,43 +75,34 @@ impl ChannelsCard<'_> {
             None => "/settings/alerts".to_owned(),
         }
     }
-}
 
-fn when(t: i64) -> String {
-    chrono::DateTime::from_timestamp(t, 0)
-        .map_or_else(String::new, |d| d.format("%Y-%m-%d %H:%M UTC").to_string())
-}
+    /// The name of a project, or its id when it has no name here.
+    fn name_of<'a>(&'a self, id: &'a str) -> &'a str {
+        self.projects
+            .iter()
+            .find(|(p, _)| p == id)
+            .map_or(id, |(_, name)| name)
+    }
 
-/// One attempt, in a few words: `200`, `HTTP 404`, the error.
-fn outcome(d: &AlertDelivery) -> Markup {
-    let ok = d.error.is_none();
-    let what = match (&d.error, d.status) {
-        (None, Some(s)) => format!("Delivered ({s})"),
-        (None, None) => "Delivered".to_owned(),
-        (Some(e), _) => e.clone(),
-    };
-    html! {
-        span class={ "tag tone-" (if ok { "good" } else { "bad" }) } { (what) }
+    /// The reader may change this channel here: a project changes its own.
+    fn may_change(&self, c: &ChannelView) -> bool {
+        self.admin && (self.project.is_none() || !c.inherited)
+    }
+
+    fn when(&self, at: i64) -> String {
+        chrono::DateTime::from_timestamp(at, 0)
+            .map_or_else(String::new, |t| crate::replay_story::when(t, self.timezone))
     }
 }
 
-fn log(c: &ChannelView) -> Markup {
-    html! {
-        details {
-            summary { "Delivery log (" (c.log.len()) ")" }
-            @if c.log.is_empty() { p.small.muted { "Nothing sent yet." } }
-            ul.small {
-                @for d in &c.log {
-                    li {
-                        span.muted { (when(d.at)) } " · " (d.rule)
-                        @if !d.project.is_empty() { " · " (d.project) }
-                        @if d.attempt > 1 { " · attempt " (d.attempt) }
-                        " · " (outcome(d))
-                        @if let Some(x) = &d.excerpt { br; code.small { (x) } }
-                    }
-                }
-            }
-        }
+/// Why a message was not taken, in words; any other code as it is.
+fn refusal(d: &AlertDelivery) -> String {
+    match d.status {
+        Some(404 | 410) => "the address no longer exists".into(),
+        Some(401 | 403) => "the key was refused".into(),
+        Some(500..=599) => "the service did not work".into(),
+        Some(s) => format!("HTTP {s}"),
+        None => "no answer".into(),
     }
 }
 
@@ -112,90 +123,64 @@ fn format_name(f: &str) -> &str {
     }
 }
 
-/// The format choice; `current` is selected (none: detected).
-fn format_select(current: Option<&str>) -> Markup {
-    format_field(current, None, &FormErrors::new())
+/// What people call a channel: its label, else its service.
+fn name(c: &ChannelView) -> &str {
+    if c.label.is_empty() {
+        format_name(&c.delivery.format)
+    } else {
+        &c.label
+    }
 }
 
-/// [`format_select`], with the element `id` its errors are tied to (the
-/// add form's, #1028 B2).
-fn format_field(current: Option<&str>, id: Option<&str>, e: &FormErrors) -> Markup {
-    let id = id.unwrap_or_default();
-    html! {
-        label.field { "Format" (e.message(id))
-            select id=[(!id.is_empty()).then_some(id)] name="format" aria-invalid=[e.invalid(id)] aria-describedby=[e.described_by(id)] {
-                option value="" selected[current.is_none()] { "Detected from the address" }
-                @for f in FORMATS {
-                    option value=(f) selected[current == Some(f)] { (format_name(f)) }
-                }
-            }
+/// Which projects use it, under its name.
+fn used_by(v: &ChannelsCard<'_>, c: &ChannelView) -> String {
+    let served = &c.delivery.routing.projects;
+    match (v.project, &c.project) {
+        (None, Some(p)) => v.name_of(p).to_owned(),
+        (None, None) if served.is_empty() => "Every project".into(),
+        (None, None) => {
+            let names: Vec<&str> = served.iter().map(|p| v.name_of(p)).collect();
+            names.join(", ")
         }
+        (Some(_), _) if !c.inherited => "This project only".into(),
+        (Some(_), _) if !c.active => "From the administration, not used here".into(),
+        (Some(_), _) if served.is_empty() => {
+            "From the administration, used by every project".into()
+        }
+        (Some(_), _) => "From the administration, used by some projects".into(),
     }
 }
 
-/// The format, and what is set besides the target (never its value).
-fn delivery(c: &ChannelView) -> Markup {
-    let d = &c.delivery;
-    html! {
-        span.small { (format_name(&d.format)) }
-        @if d.detected { span.small.muted { " (detected)" } }
-        @if let Some(chat) = &d.chat_id { br; span.small.muted { "chat " (chat) } }
-        @if d.key_set { br; span.small.muted { "key set" } }
-        @if !d.headers.is_empty() { br; span.small.muted { "headers: " (d.headers.join(", ")) } }
-        (crate::alert_routing::routing_summary(&d.routing))
-    }
+/// What a message was about: its rule, in words, and its environment.
+fn subject(rule: &str) -> String {
+    let (env, check) = split_incident_rule(rule).map_or((None, rule), |(e, c)| (Some(e), c));
+    let what = match (check, rule_group(check)) {
+        ("test", _) => "Test",
+        (_, Some(group)) => group_short(group),
+        (other, None) => other,
+    };
+    env.map_or_else(|| what.to_owned(), |e| format!("{what}, {e}"))
 }
 
-fn row(v: &ChannelsCard<'_>, c: &ChannelView) -> Markup {
-    let base = format!("{}/{}", v.action, c.id);
-    // A project changes its own channels; it tests the instance's too.
-    let own = v.project.is_none() || !c.inherited;
+/// Its messages, newest first.
+fn messages(v: &ChannelsCard<'_>, c: &ChannelView) -> Markup {
     html! {
-        tr {
-            td {
-                @if !c.label.is_empty() { (c.label) br; }
-                (delivery(c))
-            }
-            td.mono.small { (c.target) }
-            td.small {
-                @match (&c.project, v.project) {
-                    (Some(p), None) => a href={ "/p/" (p) "/settings/alerts" } { (p) },
-                    (None, None) => span.tag.tone-info { "Instance" },
-                    (_, Some(_)) if c.inherited && c.active => span.tag.tone-info { "Inherited from the instance" },
-                    (_, Some(_)) if c.inherited => span.muted { "Instance's, replaced here" },
-                    _ => span { "This project" },
-                }
-            }
-            td.small {
-                @match c.log.first() {
-                    Some(d) => { span.muted { (when(d.at)) } br; (outcome(d)) },
-                    None => span.muted { "never" },
-                }
-                @if c.failed_in_a_row >= FLAG_AFTER {
-                    br; span.tag.tone-bad { "Failing: " (c.failed_in_a_row) " messages in a row" }
-                }
-                (log(c))
-            }
-            td {
-                @if v.admin && (own || c.active) {
-                    form.inline method="post" action={ (base) "/test" } { button.ghost type="submit" { "Test" } }
-                }
-                @if v.admin && own {
-                    a.btn.ghost href={ (crate::detail::confirm_item_href(&v.page(), Confirm::Remove, &c.id.to_string())) "#channels" } { "Remove…" }
-                    details {
-                        summary { "Edit" }
-                        form method="post" action={ (base) "/edit" } {
-                            label.field { "Label" input type="text" name="label" value=(c.label) maxlength="80"; }
-                            label.field { "New target" input type="text" name="target" maxlength="500" placeholder="empty: keep it"; small { "The stored one is never shown again. On another server, give the key and headers again or remove them." } }
-                            (format_select((!c.delivery.detected).then_some(c.delivery.format.as_str())))
-                            label.field { "Telegram chat id" input type="text" name="chat_id" maxlength="65" value=[c.delivery.chat_id.as_deref()]; }
-                            label.field { "New key" input type="password" name="key" maxlength="1000" autocomplete="off" placeholder="empty: keep it"; }
-                            label { input type="checkbox" name="clear_key" value="1"; " Remove the key" }
-                            label.field { "New headers" textarea name="headers" rows="2" maxlength="5200" placeholder="empty: keep them" {} }
-                            label { input type="checkbox" name="clear_headers" value="1"; " Remove the headers" }
-                            (crate::alert_routing::routing_fields(&c.delivery.routing, if c.project.is_none() { v.projects } else { &[][..] }))
-                            button.btn type="submit" { "Save" }
+        details {
+            summary { "Messages sent (" (c.log.len()) ")" }
+            @if c.log.is_empty() { p.small.muted { "Nothing sent yet." } }
+            ul.small {
+                @for d in &c.log {
+                    li {
+                        span.muted { (v.when(d.at)) } " · " (subject(&d.rule))
+                        @if !d.project.is_empty() && v.project.is_none() { " · " (v.name_of(&d.project)) }
+                        @if d.attempt > 1 { " · attempt " (d.attempt) }
+                        " · "
+                        @match &d.error {
+                            None => "delivered",
+                            Some(e) => { (refusal(d)) @if d.status.is_none() { ": " (e) } }
                         }
+                        @if let Some(s) = d.status { " (" (s) ")" }
+                        @if let Some(x) = &d.excerpt { br; code.small { (x) } }
                     }
                 }
             }
@@ -203,95 +188,227 @@ fn row(v: &ChannelsCard<'_>, c: &ChannelView) -> Markup {
     }
 }
 
-/// The add form and the inheritance switch.
-fn forms(v: &ChannelsCard<'_>) -> Markup {
+/// The fields of a channel: `c` is the one edited, none for a new one.
+fn fields(v: &ChannelsCard<'_>, c: Option<&ChannelView>, failed: &ChannelAddFailed) -> Markup {
+    let e = &failed.errors;
+    let id = |field: &str| channel_field(c.map(|c| c.id), field);
+    let (target, label, format) = (id("target"), id("label"), id("format"));
+    let (key, chat, headers) = (id("key"), id("chat"), id("headers"));
+    let picked = c
+        .filter(|c| !c.delivery.detected)
+        .map(|c| c.delivery.format.as_str());
+    let picked = e.value(&format, picked).filter(|f| !f.is_empty());
+    let keep = c.is_some().then_some("empty: keep it");
+    let routing = match c {
+        Some(c) if e.is_empty() => &c.delivery.routing,
+        _ => &failed.routing,
+    };
+    // Only a channel of the administration may be limited to projects.
+    let projects = if c.is_none_or(|c| c.project.is_none()) {
+        v.projects
+    } else {
+        &[]
+    };
     html! {
-        @let none = ChannelAddFailed::default();
-        @let failed = v.failed.unwrap_or(&none);
-        @let e = &failed.errors;
-        (crate::components::action_dialog(
-            &crate::components::ActionDialog {
-                id: "add-channel",
-                icon: "plus",
-                label: "Add a channel",
-                action: &v.action,
-                submit: "Add the channel",
-                note: html! { "The address, key and header values are stored, then never shown again. A person sets them: agents cannot. A failure with a 5xx or no answer is tried again twice within 5 minutes." },
-                open: !e.is_empty(),
-            },
-            html! {
-                div.form-grid {
-                    label.field { "Webhook URL or ntfy topic" (e.message("channel-target"))
-                        input #channel-target type="text" name="target" required maxlength="500" placeholder="https://hooks.slack.com/… or my-app-alerts"
-                            aria-invalid=[e.invalid("channel-target")] aria-describedby=[e.described_by("channel-target")];
-                        small { "Slack, Discord, Teams, Google Chat, Mattermost, any JSON webhook; https://api.telegram.org, https://events.pagerduty.com or https://api.opsgenie.com with their key; an ntfy topic on ntfy.sh, or an https:// topic URL on your own server." } }
-                    label.field { "Label" (e.message("channel-label"))
-                        input #channel-label type="text" name="label" maxlength="80" placeholder="what it is for" value=[e.value("channel-label", None)]
-                            aria-invalid=[e.invalid("channel-label")] aria-describedby=[e.described_by("channel-label")];
-                        small { "Optional." } }
-                    (format_field(e.value("channel-format", None).filter(|f| !f.is_empty()), Some("channel-format"), e))
+        div.form-grid {
+            label.field { @if c.is_some() { "New address" } @else { "Webhook URL or ntfy topic" } (e.message(&target))
+                input id=(target) type="text" name="target" required[c.is_none()] maxlength="500" placeholder=(keep.unwrap_or("https://hooks.slack.com/… or my-app-alerts"))
+                    aria-invalid=[e.invalid(&target)] aria-describedby=[e.described_by(&target)];
+                small {
+                    @if c.is_some() { "The stored one is never shown again. On another server, give the key and headers again or remove them." }
+                    @else { "Slack, Discord, Teams, Google Chat, Mattermost, any JSON webhook; https://api.telegram.org, https://events.pagerduty.com or https://api.opsgenie.com with their key; an ntfy topic on ntfy.sh, or an https:// topic URL on your own server." }
                 }
-                details open[["channel-key", "channel-chat", "channel-headers"].iter().any(|id| e.error(id).is_some())] {
-                    summary { "Key, chat id and headers" }
-                    div.form-grid {
-                        label.field { "Key" (e.message("channel-key"))
-                            input #channel-key type="password" name="key" maxlength="1000" autocomplete="off"
-                                aria-invalid=[e.invalid("channel-key")] aria-describedby=[e.described_by("channel-key")];
-                            small { "Telegram: the bot token. PagerDuty: the routing key. Opsgenie: the API key. ntfy: an access token, for a server that needs one. JSON: a signing key (16 characters or more) for the X-OpenLens-Signature header." } }
-                        label.field { "Telegram chat id" (e.message("channel-chat"))
-                            input #channel-chat type="text" name="chat_id" maxlength="65" placeholder="-1001234567890 or @channel" value=[e.value("channel-chat", None)]
-                                aria-invalid=[e.invalid("channel-chat")] aria-describedby=[e.described_by("channel-chat")]; }
-                        label.field { "Headers" (e.message("channel-headers"))
-                            textarea #channel-headers name="headers" rows="2" maxlength="5200" placeholder="Authorization: Bearer …"
-                                aria-invalid=[e.invalid("channel-headers")] aria-describedby=[e.described_by("channel-headers")] { (e.value("channel-headers", None).unwrap_or_default()) }
-                            small { "One per line, Name: value; at most 5. For basic auth: Authorization: Basic followed by the base64 of user:password." } }
+            }
+            label.field { "Label" (e.message(&label))
+                input id=(label) type="text" name="label" maxlength="80" placeholder="what it is for" value=[e.value(&label, c.map(|c| c.label.as_str()))]
+                    aria-invalid=[e.invalid(&label)] aria-describedby=[e.described_by(&label)];
+                small { "Optional." }
+            }
+            label.field { "Format" (e.message(&format))
+                select id=(format) name="format" aria-invalid=[e.invalid(&format)] aria-describedby=[e.described_by(&format)] {
+                    option value="" selected[picked.is_none()] { "Detected from the address" }
+                    @for f in FORMATS { option value=(f) selected[picked == Some(f)] { (format_name(f)) } }
+                }
+            }
+        }
+        details open[[&key, &chat, &headers].iter().any(|id| e.error(id).is_some())] {
+            summary { "Key, chat id and headers" }
+            div.form-grid {
+                label.field { "Key" (e.message(&key))
+                    input id=(key) type="password" name="key" maxlength="1000" autocomplete="off" placeholder=[keep]
+                        aria-invalid=[e.invalid(&key)] aria-describedby=[e.described_by(&key)];
+                    small { "Telegram: the bot token. PagerDuty: the routing key. Opsgenie: the API key. ntfy: an access token, for a server that needs one. JSON: a signing key (16 characters or more) for the X-OpenLens-Signature header." }
+                }
+                label.field { "Telegram chat id" (e.message(&chat))
+                    input id=(chat) type="text" name="chat_id" maxlength="65" placeholder="-1001234567890 or @channel" value=[e.value(&chat, c.and_then(|c| c.delivery.chat_id.as_deref()))]
+                        aria-invalid=[e.invalid(&chat)] aria-describedby=[e.described_by(&chat)];
+                }
+                label.field { "Headers" (e.message(&headers))
+                    textarea id=(headers) name="headers" rows="2" maxlength="5200" placeholder=(if c.is_some() { "empty: keep them" } else { "Authorization: Bearer …" })
+                        aria-invalid=[e.invalid(&headers)] aria-describedby=[e.described_by(&headers)] { (e.value(&headers, None).unwrap_or_default()) }
+                    small { "One per line, Name: value; at most 5. For basic auth: Authorization: Basic followed by the base64 of user:password." }
+                }
+            }
+            @if c.is_some() {
+                label.check { input type="checkbox" name="clear_key" value="1"; " Remove the key" }
+                label.check { input type="checkbox" name="clear_headers" value="1"; " Remove the headers" }
+            }
+        }
+        (routing_fields(routing, projects))
+    }
+}
+
+/// What the open line says.
+fn facts(v: &ChannelsCard<'_>, c: &ChannelView) -> Vec<(&'static str, Markup)> {
+    let d = &c.delivery;
+    let mut all = vec![
+        ("Address", html! { code { (c.target) } }),
+        (
+            "Service",
+            html! { (format_name(&d.format)) @if d.detected { span.muted { " (detected)" } } },
+        ),
+    ];
+    if let Some(p) = c.project.as_deref().filter(|_| v.project.is_none()) {
+        let link = html! { a href={ "/p/" (p) "/settings/alerts" } { (v.name_of(p)) } };
+        all.push(("Project", link));
+    }
+    if let Some(chat) = &d.chat_id {
+        all.push(("Chat", html! { (chat) }));
+    }
+    if d.key_set {
+        all.push(("Key", html! { "Stored" }));
+    }
+    if !d.headers.is_empty() {
+        all.push(("Headers", html! { (d.headers.join(", ")) }));
+    }
+    if c.failed_in_a_row >= FLAG_AFTER {
+        all.push((
+            "Failed",
+            html! { "The last " (c.failed_in_a_row) " messages, one after the other" },
+        ));
+    }
+    all
+}
+
+/// One channel, a line that opens in place.
+fn line(v: &ChannelsCard<'_>, c: &ChannelView) -> Markup {
+    let base = format!("{}/{}", v.action, c.id);
+    let (own, id) = (v.may_change(c), format!("channel-{}", c.id));
+    let failed = v.failed.filter(|f| f.item == Some(c.id));
+    let last = last_message(&c.log);
+    let (words, tone) = match standing(&c.log, chrono::Utc::now().timestamp()) {
+        Standing::Unused => ("Not used yet", Tone::Quiet),
+        Standing::Works => ("Works", Tone::Better),
+        Standing::Trying => ("Trying again", Tone::Close),
+        Standing::Failed => ("Failed", Tone::Worse),
+    };
+    let none = ChannelAddFailed::default();
+    list_line(&ListLine {
+        id: Some(&id),
+        cells: html! {
+            (line_title(name(c), &used_by(v, c)))
+            span { (routing_words(&c.delivery.routing)) }
+            span.muted.small { @if let Some(d) = last { span.sr-only { "Last message: " } (v.when(d.at)) } }
+            (state(words, tone))
+        },
+        facts: facts(v, c),
+        actions: html! {
+            @if v.admin && (own || c.active) {
+                form.inline method="post" action={ (base) "/test" } { button.btn.sm type="submit" { "Send a test" } }
+            }
+            @if own {
+                a.btn.sm href={ (crate::detail::confirm_item_href(&v.page(), Confirm::Remove, &c.id.to_string())) "#channels" } { "Remove…" }
+            } @else if v.admin {
+                a.btn.sm.ghost href={ "/settings/alerts?item=" (c.id) "#" (id) } { "Change it in Administration" }
+            }
+            @if own {
+                details open[failed.is_some()] {
+                    summary { "Edit" }
+                    form method="post" action={ (base) "/edit" } {
+                        (fields(v, Some(c), failed.unwrap_or(&none)))
+                        div { button.btn.primary type="submit" { "Save" } }
                     }
                 }
-                (crate::alert_routing::routing_fields(&failed.routing, v.projects))
-            },
-        ))
+            }
+            (messages(v, c))
+        },
+        open: v.open == Some(c.id) || failed.is_some(),
+    })
+}
+
+/// The channels of a list, under their heads.
+fn lines(v: &ChannelsCard<'_>, channels: &[&ChannelView]) -> Markup {
+    columns(
+        "chans",
+        &["Where", "What goes there", "Last message", "State"],
+        html! { @for c in channels { (line(v, c)) } },
+    )
+}
+
+/// One sentence for each channel in use that refused its last message.
+fn refused(v: &ChannelsCard<'_>) -> Markup {
+    let now = chrono::Utc::now().timestamp();
+    let bad = v
+        .listing
+        .channels
+        .iter()
+        .filter(|c| c.active && standing(&c.log, now) == Standing::Failed)
+        .filter_map(|c| Some((c, last_message(&c.log)?)));
+    html! {
+        @for (c, d) in bad {
+            p.said.tone-worse {
+                (icon("circle-alert"))
+                span {
+                    strong { (name(c)) }
+                    @if d.status.is_some() { " refused the last message: " } @else { " did not take the last message: " }
+                    (refusal(d)) "."
+                }
+            }
+        }
+    }
+}
+
+/// *Add a channel*.
+fn add(v: &ChannelsCard<'_>) -> Markup {
+    let none = ChannelAddFailed::default();
+    let failed = v.failed.filter(|f| f.item.is_none()).unwrap_or(&none);
+    crate::components::action_dialog(
+        &crate::components::ActionDialog {
+            id: "add-channel",
+            icon: "plus",
+            label: "Add a channel",
+            action: &v.action,
+            submit: "Add the channel",
+            note: html! { "The address, key and header values are stored, then never shown again. A person sets them: agents cannot. A failure with a 5xx or no answer is tried again twice within 5 minutes." },
+            open: !failed.errors.is_empty(),
+        },
+        fields(v, None, failed),
+    )
+}
+
+/// Whether a project uses the channels of the administration.
+fn inherit(v: &ChannelsCard<'_>) -> Markup {
+    html! {
         @if let (Some(_), Some(inherit)) = (v.project, v.listing.inherit) {
             form.card.wide.form-card method="post" action={ (v.action) "/inherit" } aria-labelledby="inherit-h" {
-                div.section-head { h2 #inherit-h { (icon("route")) "The instance's channels" } }
+                div.section-head { h2 #inherit-h { "The channels of the administration" } }
                 fieldset.field {
                     legend { "This project's alerts go to" }
-                    label { input type="radio" name="inherit" value="on" checked[inherit]; " Its own channels and the instance's (add to the instance's)" }
+                    label { input type="radio" name="inherit" value="on" checked[inherit]; " Its own channels and those of the administration" }
                     br;
-                    label { input type="radio" name="inherit" value="off" checked[!inherit]; " Only its own channels (replace the instance's; with none, no webhook or ntfy)" }
+                    label { input type="radio" name="inherit" value="off" checked[!inherit]; " Only its own channels" }
                 }
-                (crate::project_settings::form_foot("Save", html! { "Instance channels are set in Settings → Alerts, by an admin." }))
+                (crate::project_settings::form_foot("Save", html! { "An admin sets them in Administration, Alerts." }))
             }
         }
     }
 }
 
-/// The channels card: the table, then (for admins) the forms.
-pub fn alert_channels_card(v: &ChannelsCard<'_>) -> Markup {
-    let cols = [
-        crate::tables::Col::Shown("Channel"),
-        crate::tables::Col::Shown("Target"),
-        crate::tables::Col::Shown(if v.project.is_some() { "From" } else { "Scope" }),
-        crate::tables::Col::Shown("Last send"),
-        crate::tables::Col::Hidden("Actions"),
-    ];
+/// The dialog removing a channel this list may change (#681).
+fn removal(v: &ChannelsCard<'_>) -> Markup {
     html! {
-        (crate::tables::TableCard {
-            label: "Alert channels",
-            head: html! { h2 #channels { (icon("bolt")) "Alert channels" } },
-            cols: &cols,
-            body: html! {
-                @if v.listing.channels.is_empty() { tr { td.muted colspan="5" { "No webhook or ntfy channel yet." } } }
-                @for c in &v.listing.channels { (row(v, c)) }
-            },
-            foot: html! {},
-        }
-        .render())
-        @if v.admin { (forms(v)) }
-        // The dialog removing a channel this card may change (#681).
         @for c in v.listing.channels.iter().filter(|c| {
-            v.admin
-                && (v.project.is_none() || !c.inherited)
-                && Pending::asks(v.pending, Confirm::Remove, &c.id.to_string())
+            v.may_change(c) && Pending::asks(v.pending, Confirm::Remove, &c.id.to_string())
         }) {
             (crate::detail::word_dialog(&format!("Remove the {} channel {}?", c.kind, c.target),
                 html! { "Alerts stop going there. Its delivery log goes with it." },
@@ -300,45 +417,62 @@ pub fn alert_channels_card(v: &ChannelsCard<'_>) -> Markup {
     }
 }
 
+/// The channels of a project's *Alerts* tab.
+pub fn alert_channels_card(v: &ChannelsCard<'_>) -> Markup {
+    let all: Vec<&ChannelView> = v.listing.channels.iter().collect();
+    html! {
+        section.card.wide #channels aria-labelledby="channels-h" {
+            (card_head("channels-h", "Where alerts go", None, html! {}))
+            (refused(v))
+            @if all.is_empty() { p.muted { "No webhook or ntfy channel yet." } } @else { (lines(v, &all)) }
+            @if v.admin { (add(v)) }
+        }
+        @if v.admin { (inherit(v)) }
+        (removal(v))
+    }
+}
+
 /// The notice after a channel test that failed: bad news, so the page
 /// keeps it inline rather than as a toast that goes (#1028 B4).
-pub const CHANNEL_TEST_FAILED: &str = "The test was not delivered: the channel's log says why.";
+pub const CHANNEL_TEST_FAILED: &str = "The test was not delivered: the channel's messages say why.";
 
-/// Settings → Alerts (#800): the instance's channels, which every project
-/// inherits unless it replaced them, and every project's own.
-/// `pending`: the channel whose removal dialog is open (#681).
-/// `projects` (id, name): those an instance channel may be limited to.
-/// `failed`: an add just refused, its dialog open (#1028 B2).
-pub fn alert_channels_page(
-    listing: &Listing,
-    notice: Option<&str>,
-    failed: Option<&ChannelAddFailed>,
-    pending: Option<&Pending>,
-    projects: &[(String, String)],
-) -> Markup {
-    let card = ChannelsCard {
-        listing,
-        action: "/settings/alerts/channels".into(),
-        project: None,
-        admin: true,
-        pending,
-        projects,
-        failed,
-    };
+/// A notice of the channel forms.
+pub(crate) fn channel_notice(n: &str) -> Markup {
+    html! {
+        // A failed test is bad news: it stays in the page.
+        @if n == CHANNEL_TEST_FAILED { p.notice role="status" { (n) } } @else { (flash(n)) }
+    }
+}
+
+/// Administration → Alerts (#800): the instance's channels, which every
+/// project uses unless it replaced them, and every project's own.
+pub fn alert_channels_page(v: &ChannelsCard<'_>, notice: Option<&str>) -> Markup {
+    let (every, own): (Vec<&ChannelView>, Vec<&ChannelView>) =
+        v.listing.channels.iter().partition(|c| c.project.is_none());
     layout(
         "Alert channels",
         None,
         html! {
-            div.heading { div {
-                h1 { "Alert channels" }
-                p.muted { "Webhooks and ntfy topics set once for the instance: every project uses them, unless it replaced them with its own (its Alerts tab). Projects' own channels are listed too. What raises an alert stays each project's choice." }
-            } }
-            @if let Some(n) = notice {
-                // A failed test is bad news: it stays in the page.
-                @if n == CHANNEL_TEST_FAILED { p.notice role="status" { (n) } } @else { (flash(n)) }
+            (crate::page_head::admin_head(html! { "Webhooks and ntfy topics that say when something is wrong. What raises an alert stays the choice of each project." }))
+            @if let Some(n) = notice { (channel_notice(n)) }
+            @if let Some(f) = v.failed { (f.errors.summary()) }
+            (refused(v))
+            section.card.wide #channels aria-labelledby="channels-h" {
+                (card_head("channels-h", "Channels for every project", Some(html! { "Every project uses them, unless it replaced them with its own on its Alerts tab." }), html! {}))
+                @if every.is_empty() { p.muted { "No channel yet. Add one, so that somebody hears about a problem." } } @else { (lines(v, &every)) }
+                (add(v))
             }
-            @if let Some(f) = failed { (f.errors.summary()) }
-            (alert_channels_card(&card))
+            @if !own.is_empty() {
+                section.card.wide aria-labelledby="own-h" {
+                    (card_head("own-h", "Channels of one project", None, html! {}))
+                    (lines(v, &own))
+                }
+            }
+            (removal(v))
         },
     )
 }
+
+#[cfg(test)]
+#[path = "alert_channels_tests.rs"]
+mod tests;

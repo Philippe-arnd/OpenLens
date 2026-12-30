@@ -21,6 +21,7 @@ mod agent_visitors;
 mod agents;
 mod ai_outcomes;
 mod ai_settings;
+mod alert_channel_lines;
 mod alert_channels;
 mod alert_email;
 mod alert_rules;

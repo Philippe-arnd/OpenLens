@@ -154,6 +154,7 @@ pub use admin_storage::*;
 pub use admin_tokens::*;
 pub use alert_channels::{
     CHANNEL_TEST_FAILED, ChannelAddFailed, ChannelsCard, alert_channels_card, alert_channels_page,
+    channel_field,
 };
 pub use announcements::{
     NOTICE_DELETE_WORD, NoticeForm, NoticeRow, NoticesView, OfferRow, linked, notice_page, notices,

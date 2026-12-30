@@ -183,7 +183,7 @@ pub fn project_settings(p: &ProjectInfo<'_>, v: &SettingsView<'_>) -> Markup {
                 line: html! { (p.name) },
                 actions: html! { @if let Some(c) = chip { (c) } },
             }))
-            @if let Some(n) = v.notice { (crate::components::flash(n)) }
+            @if let Some(n) = v.notice { (crate::alert_channels::channel_notice(n)) }
             // The errors of General and Sharing are in their dialogs,
             // rendered open; the other tabs' above their forms.
             @if !matches!(tab, SettingsTab::General | SettingsTab::Sharing) { (v.errors.summary()) }

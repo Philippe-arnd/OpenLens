@@ -6,8 +6,17 @@
   .srow-open dd { font-weight: 400; } .srow-open form { display: grid; gap: 14px; max-width: 560px; margin: 0; }
   .line-foot { display: flex; flex-wrap: wrap; gap: 8px; }
   .icon-value { display: inline-flex; align-items: center; gap: 10px; }
+  /* A list in columns. */
+  :is(.lcols-head, .lcols .lline > summary, .lcols a.lline) { display: grid; grid-template-columns: var(--cols); align-items: center; gap: 4px 24px; }
+  .lcols-head { padding: 6px 26px 8px 0; border-bottom: 1px solid var(--line); font-size: var(--step--1); color: var(--muted); }
+  .lcols-head + .lline { border-top: 0; } .lcols .lline { scroll-margin-top: 80px; }
+  .lcols form { display: grid; gap: 14px; max-width: 560px; margin: 12px 0; } .lcols form.inline { display: inline-flex; margin: 0; }
+  .ll-actions > details { flex-basis: 100%; }
+  .said { display: flex; gap: 8px; align-items: baseline; margin: 0 0 8px; } .said .icon { flex: none; align-self: center; color: var(--c); }
+  .chans { --cols: minmax(0, 1.4fr) minmax(0, 1.3fr) 150px 120px; }
+  @media (max-width: 760px) { .lcols { --cols: minmax(0, 1fr) auto; } .lcols-head { display: none; } }
   @media (max-width: 640px) {
     .srow.srow-open { grid-template-columns: minmax(0, 1fr); gap: 8px; }
-    .srow-open :is(input:not([type=checkbox], [type=radio]), select, .btn) { min-height: 44px; font-size: 16px; }
+    :is(.srow-open, .ll-more) :is(input:not([type=checkbox], [type=radio]), select, .btn, summary) { min-height: 44px; font-size: 16px; }
   }
 }

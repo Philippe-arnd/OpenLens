@@ -63,6 +63,17 @@ pub(crate) fn card_head(id: &str, title: &str, about: Option<Markup>, right: Mar
     }
 }
 
+/// A list in columns: the heads, then its lines. `class` gives the widths
+/// (`--cols`). On a phone the heads go and the cells stack.
+pub(crate) fn columns(class: &str, heads: &[&str], lines: Markup) -> Markup {
+    html! {
+        div class={ "lcols " (class) } {
+            div.lcols-head aria-hidden="true" { @for h in heads { span { (h) } } }
+            (lines)
+        }
+    }
+}
+
 /// The page that the lines are on.
 #[derive(Clone, Copy)]
 pub(crate) struct LinesOf<'a> {

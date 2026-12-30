@@ -194,8 +194,8 @@ pub(crate) async fn environments_page(
     .await
 }
 
-/// The *Alerts* tab after a refused *Add a channel* (#1028 B2): a 400,
-/// the add dialog open with the error and what was typed.
+/// The *Alerts* tab after a refused form of a channel (#1028 B2): a 400,
+/// that form open with the error and what was typed.
 pub(crate) async fn alerts_failed(
     state: AppState,
     headers: HeaderMap,
@@ -412,6 +412,7 @@ async fn page_at(
             &p.id,
             viewer.admin,
             pending.as_ref(),
+            crate::alert_channels::opened(nq.item.as_deref()),
             nq.failed.as_ref(),
         )
         .await;
