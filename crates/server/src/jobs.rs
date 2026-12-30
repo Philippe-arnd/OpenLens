@@ -16,7 +16,8 @@ pub async fn background(state: AppState) {
 
 /// A periodic job, as a future factory (tests swap the digest for one
 /// that never finishes, #311).
-type Job = fn(AppState) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>>;
+pub(crate) type Job =
+    fn(AppState) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>>;
 
 /// One task per periodic job (#311), each on its own interval, so a slow
 /// one (an SMTP server that hangs, a long backup) never holds up the
@@ -24,7 +25,7 @@ type Job = fn(AppState) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()
 /// compaction take turns on one lock. So do backups and the S3 copy, on
 /// another: a transfer can last hours, and compaction does not wait for it
 /// (D-306).
-async fn run_jobs(state: AppState, digest: Job, digest_first: Duration) {
+pub(crate) async fn run_jobs(state: AppState, digest: Job, digest_first: Duration) {
     use rounds::caught;
     use tokio::time::{MissedTickBehavior, interval_at};
     // A board that a job asks for is nobody looking at it (D-264), and no
@@ -197,7 +198,7 @@ async fn run_jobs(state: AppState, digest: Job, digest_first: Duration) {
 /// Closed days rolled up per project and pass, so a first pass over a
 /// long history does not hold the heavy lock for long (#322). Counted in
 /// tables, whatever the days they belong to.
-const ROLLUPS_PER_PASS: usize = 7;
+pub(crate) const ROLLUPS_PER_PASS: usize = 7;
 
 /// How long a pass goes on starting tables of one project (#1196, D-261).
 /// A protection, not a setting (rule 17): a table may take two minutes and
@@ -212,7 +213,7 @@ const PASS_LIMIT: Duration = Duration::from_secs(300);
 /// came (#1215, D-272). A table that fails is left to a later pass (`retries`)
 /// and stops nothing else; one whose events were erased or imported meanwhile
 /// is done on the next pass. Returns the days that got their last table.
-async fn roll_up(
+pub(crate) async fn roll_up(
     state: &AppState,
     now: chrono::DateTime<chrono::Utc>,
     retries: &mut rollup_pass::Retries,
@@ -250,7 +251,3 @@ async fn roll_up(
     }
     complete
 }
-
-#[cfg(test)]
-#[path = "jobs_tests.rs"]
-mod jobs_tests;

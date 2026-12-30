@@ -401,3 +401,6 @@ pub(crate) fn short_hash(s: &str) -> String {
     use sha2::Digest;
     hex::encode(sha2::Sha256::digest(s.as_bytes()))[..12].to_owned()
 }
+
+#[cfg(test)]
+mod jobs_tests;
