@@ -14,12 +14,13 @@ use openlens_featuremap::FeatureMap;
 
 use super::{Error, Host};
 use crate::board::board_of;
+use crate::board_aside::aside_of;
 use crate::board_blocks::{Block, Blocks};
 use crate::board_detail::releases_table;
 use crate::commands::subscriptions;
 use crate::goals::{self, Behind, Weekly, WeeklyPart};
 use crate::ranges::Range;
-use crate::{Board, Detail, EngineError, Filters, FullBoard, Long, retention_cohorts};
+use crate::{Aside, Board, Detail, EngineError, Filters, FullBoard, Long, retention_cohorts};
 
 /// The KPIs asked for, and what they are read from.
 pub(super) struct Now {
@@ -133,14 +134,21 @@ pub(super) async fn read<H: Host>(
     let f = Filters::default();
     // As patient as the board that the pages read (D-267).
     let q = host.query().patient();
+    let long = Long::of(&q, project, &f, map.map(|(_, v)| v)).await;
+    let only = Blocks::Only(&blocks);
     let home = if blocks.iter().any(|b| !b.on_demand()) {
-        let long = Long::of(&q, project, &f, map.map(|(_, v)| v)).await;
-        let only = Blocks::Only(&blocks);
         let read = Box::pin(board_of(&q, project, &f, map, None, &long, only)).await;
         read.and_then(|b| b.all_read().map(|()| b))
             .map_err(unavailable)?
     } else {
         Board::default()
+    };
+    let aside = if blocks.iter().any(|b| b.aside()) {
+        let read = Box::pin(aside_of(&q, project, &f, map, &home, &long, only)).await;
+        read.and_then(|a| a.all_read().map(|()| a))
+            .map_err(unavailable)?
+    } else {
+        Aside::default()
     };
     let mut detail = Detail::default();
     if blocks.contains(&Block::Releases) {
@@ -153,7 +161,11 @@ pub(super) async fn read<H: Host>(
             .await
             .map_err(unavailable)?;
     }
-    let board = FullBoard { home, detail };
+    let board = FullBoard {
+        home,
+        aside,
+        detail,
+    };
     let parts: BTreeSet<WeeklyPart> = kpis
         .iter()
         .filter(|k| goals::kpi_values(&board, k).0.is_none())

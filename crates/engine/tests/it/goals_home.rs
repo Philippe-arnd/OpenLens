@@ -78,7 +78,7 @@ async fn a_goal_has_the_value_of_home_and_of_the_page() {
     // Each has its range, or is a count; and Home gives the same reading.
     let today = Utc::now().date_naive();
     let all: Vec<Goal> = KPIS.iter().map(|k| goal(k, Vec::new())).collect();
-    let standings = goals::standings(&home, &all, today);
+    let standings = goals::standings(&home, None, &all, today);
     assert_eq!(standings.len(), 3, "{standings:?}");
     for s in standings {
         let behind = goals::behind(&fixed, &w, &s.kpi);
@@ -86,7 +86,11 @@ async fn a_goal_has_the_value_of_home_and_of_the_page() {
         assert_eq!(behind.spread == Spread::Exact, s.kpi == "active_people");
     }
     // The fixed windows are not those of Home: the board says nothing then.
-    assert_eq!(goals::standings(&fixed, &all, today).len(), 1, "churn only");
+    assert_eq!(
+        goals::standings(&fixed, None, &all, today).len(),
+        1,
+        "churn only"
+    );
 }
 
 /// Performance has a point per release, the oldest first: what a target is

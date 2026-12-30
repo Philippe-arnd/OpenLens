@@ -268,6 +268,15 @@ pub fn on_features(
         .collect())
 }
 
+impl crate::FullBoard {
+    /// [`Board::read_goals`], with the measures that Home does not show.
+    pub fn read_goals(&mut self, meta: &Meta, project: &str) {
+        let goals = crate::commands::goals::stored(meta, project).unwrap_or_default();
+        let (aside, today) = (Some(&self.aside), Utc::now().date_naive());
+        self.home.goal_standings = crate::goals::standings(&self.home, aside, &goals, today);
+    }
+}
+
 impl Board {
     /// Read the findings of this board's `environment` now, and say what
     /// changed since each: they are newer than a kept board.
@@ -284,14 +293,15 @@ impl Board {
     /// says it.
     pub fn read_goals(&mut self, meta: &Meta, project: &str) {
         let goals = crate::commands::goals::stored(meta, project).unwrap_or_default();
-        self.goal_standings = crate::goals::standings(self, &goals, Utc::now().date_naive());
+        let today = Utc::now().date_naive();
+        self.goal_standings = crate::goals::standings(self, None, &goals, today);
     }
 
     /// What a share link shows of the findings ([`Analysed::for_share`]),
     /// the one on the newest release and those on the tickets in flight
-    /// included, the tickets without their title (D-333); and, as in a shared digest, the accounts counted, never
-    /// named, the frictions without the element, and no page of the app
-    /// (D-281). When fewer than 3 people are measured in detail, nothing
+    /// included, the tickets without their title (D-333). No block of
+    /// [`crate::Aside`] is there: nor an account, a friction or a page of the
+    /// app (D-281). When fewer than 3 people are measured in detail, nothing
     /// that comes from them alone either ([`crate::population`]).
     pub fn share_findings(&mut self) {
         self.analysed.for_share();
@@ -304,17 +314,6 @@ impl Board {
                 evidence.clear();
                 by.clear();
             }
-        }
-        if let Some(a) = &mut self.accounts {
-            a.falls.clear();
-        }
-        for g in self.frictions.iter_mut().flatten() {
-            g.element = None;
-            g.page = None;
-            g.page_note = None;
-        }
-        if let Some(v) = &mut self.visitors {
-            v.pages.clear();
         }
         if let Some(LatestRelease::Compared(r)) = &mut self.latest_release
             && let Some(f) = &mut r.finding
@@ -397,27 +396,22 @@ pub(crate) mod tests {
         assert_eq!(line, "Last analysis: 27 Dec 2026 (today)");
     }
 
-    /// D-281: how many came and from where, not which pages the app has.
+    /// D-281, #1318: what a share link reads has no place for a page of the
+    /// app, nor for what is said of its people.
     #[test]
-    fn a_shared_board_carries_no_entry_page() {
-        use crate::visitors::{VisitorRow, Visitors};
-        let row = |value: &str| VisitorRow {
-            value: value.into(),
-            ..VisitorRow::default()
-        };
-        let mut b = Board {
-            visitors: Some(Visitors {
-                sessions: 3,
-                pages: vec![row("/internal/margins")],
-                channels: vec![row("search")],
-                ..Visitors::default()
-            }),
-            ..Board::default()
-        };
+    fn a_shared_board_carries_no_block_of_another_page() {
+        let aside = serde_json::to_value(crate::Aside {
+            plans: Some(crate::plans::PlanMoves::default()),
+            visitors: Some(crate::visitors::Visitors::default()),
+            agent_visitors: Some(crate::agent_visitors::AgentVisitors::default()),
+            ..crate::Aside::default()
+        });
+        let mut b = Board::default();
         b.share_findings();
-        let json = serde_json::to_string(&b).unwrap_or_default();
-        assert!(json.contains("search"), "{json}");
-        assert!(!json.contains("/internal"), "{json}");
+        let shared = serde_json::to_value(&b).unwrap();
+        for key in aside.unwrap().as_object().unwrap().keys() {
+            assert!(shared.get(key).is_none(), "{key}");
+        }
     }
 
     #[test]

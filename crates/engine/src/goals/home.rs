@@ -107,7 +107,7 @@ type Read = (Option<f64>, Vec<(String, f64)>);
 /// of now.
 pub(super) fn values(b: &FullBoard, w: &Weekly, kpi: &str) -> Option<Read> {
     Some(match kpi {
-        "churn" => (standing::home_value(b, kpi), churn_weeks(b)),
+        "churn" => (standing::home_value(b, Some(&b.aside), kpi), churn_weeks(b)),
         "performance" => (w.home.performance.share, w.home.releases.clone()),
         "active_people" => (
             w.home.active.map(|n| n as f64),
@@ -120,7 +120,7 @@ pub(super) fn values(b: &FullBoard, w: &Weekly, kpi: &str) -> Option<Read> {
 /// What the value of [`values`] is made from; none for another KPI.
 pub(super) fn behind(b: &FullBoard, w: &Weekly, kpi: &str) -> Option<Behind> {
     Some(match kpi {
-        "churn" => standing::home_behind(b, kpi),
+        "churn" => standing::home_behind(b, Some(&b.aside), kpi),
         "performance" => Behind::visits(&w.home.performance),
         "active_people" if w.home.active.is_some() => Behind::EXACT,
         "active_people" => Behind::default(),

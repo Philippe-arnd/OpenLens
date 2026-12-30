@@ -257,7 +257,7 @@ fn visited(
         newest_releases: newest.map(marker).collect(),
         ..openlens_engine::Board::default()
     };
-    b.in_flight = openlens_engine::commands::in_flight::in_flight(&state.meta, project, &b);
+    b.in_flight = openlens_engine::commands::in_flight::in_flight(&state.meta, project);
     let production = openlens_engine::releases::PRODUCTION;
     b.read_findings(&state.meta, project, production, "UTC");
     let who = (user, project, production);

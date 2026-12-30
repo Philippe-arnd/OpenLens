@@ -1,36 +1,38 @@
 //! The blocks that left Home for the page that owns them (#1317). They read
-//! the board of Home, kept in the cache of the server; a page asks for it
-//! and does not wait: until it is there, the block says that it is being
-//! counted, and the rest of the page shows.
+//! the board of Home, kept in the cache of the server, and what is read
+//! aside from it (#1318). A page asks for them and does not wait: until they
+//! are there, the block says that it is being counted, and the rest of the
+//! page shows.
 
 use openlens_engine::goals::Standing;
 use openlens_engine::mood_score::{MoodScore, show};
-use openlens_engine::{BoardBlock, UnreadReason};
+use openlens_engine::{BoardBlock, UnreadReason, WithAside};
 
 use super::tiles::{Delta, delta, signed};
 use super::{Kpi, agent_visitors, kpi_tile, lifecycle, period, seen, states, tasks, visitors};
 use crate::measure::{Chart, Day, big_chart};
 use crate::*;
 
-/// The board of Home, as another page got it.
+/// The board of Home as another page got it: a [`Board`], or [`WithAside`]
+/// for a page that shows a block of it that Home does not read.
 #[derive(Debug, Clone)]
-pub enum FromHome {
+pub enum FromHome<T> {
     /// Read. A block may still be missing, and says so.
-    Read(Box<Board>),
+    Read(Box<T>),
     /// The server counts it in the background.
     BeingCounted,
     /// It could not be read, and why.
     Unread(UnreadReason),
 }
 
-impl FromHome {
+impl<T> FromHome<T> {
     /// `what` ("Visitors") drawn from the board, or a line that says why it
-    /// is not there. `block` is the one it needs.
+    /// is not there. `unread` is why the board lacks it, if it does.
     fn show(
         &self,
         what: &str,
-        block: Option<BoardBlock>,
-        draw: impl FnOnce(&Board) -> Markup,
+        unread: impl FnOnce(&T) -> Option<UnreadReason>,
+        draw: impl FnOnce(&T) -> Markup,
     ) -> Markup {
         let why = match self {
             Self::BeingCounted => {
@@ -39,11 +41,7 @@ impl FromHome {
                 };
             }
             Self::Unread(why) => Some(*why),
-            Self::Read(b) => b
-                .unread
-                .iter()
-                .find(|u| Some(u.block) == block)
-                .map(|u| u.reason),
+            Self::Read(b) => unread(b),
         };
         match (self, why) {
             (Self::Read(b), None) => draw(b),
@@ -58,20 +56,28 @@ impl FromHome {
     }
 }
 
+/// Why a board could not read `block`; none when it did.
+fn lacks(block: BoardBlock) -> impl Fn(&WithAside) -> Option<UnreadReason> {
+    move |w| {
+        let unread = w.home.unread.iter().find(|u| u.block == block);
+        unread.map(|u| u.reason)
+    }
+}
+
 /// On Acquisition: who came, signed up, paid and stayed, then where the
 /// visitors who have no account came from.
-pub(crate) fn acquisition(home: &FromHome) -> Markup {
+pub(crate) fn acquisition(home: &FromHome<WithAside>) -> Markup {
     html! {
-        (home.show("Lifecycle", Some(BoardBlock::Lifecycle), lifecycle::lifecycle))
-        (home.show("Visitors", Some(BoardBlock::Visitors), visitors::visitors))
+        (home.show("Lifecycle", lacks(BoardBlock::Lifecycle), lifecycle::lifecycle))
+        (home.show("Visitors", lacks(BoardBlock::Visitors), visitors::visitors))
     }
 }
 
 /// On Audience: the sessions of each day, and those that agents made.
-pub(crate) fn audience(home: &FromHome) -> Markup {
+pub(crate) fn audience(home: &FromHome<WithAside>) -> Markup {
     html! {
-        (home.show("Sessions per day", Some(BoardBlock::Curves), sessions))
-        (home.show("Sessions by agents", Some(BoardBlock::AgentVisitors), agent_visitors::agent_visitors))
+        (home.show("Sessions per day", lacks(BoardBlock::Curves), |w| sessions(&w.home)))
+        (home.show("Sessions by agents", lacks(BoardBlock::AgentVisitors), agent_visitors::agent_visitors))
     }
 }
 
@@ -119,19 +125,23 @@ fn sessions(b: &Board) -> Markup {
 
 /// On Features: the declared features that nobody used, and the most done
 /// tasks.
-pub(crate) fn features(pid: &str, f: &Filters, home: &FromHome) -> Markup {
-    home.show("The most done tasks", None, |b| {
-        html! { (tasks::unused(pid, f, b)) (tasks::tasks(pid, f, b)) }
-    })
+pub(crate) fn features(pid: &str, f: &Filters, home: &FromHome<Board>) -> Markup {
+    home.show(
+        "The most done tasks",
+        |_| None,
+        |b| {
+            html! { (tasks::unused(pid, f, b)) (tasks::tasks(pid, f, b)) }
+        },
+    )
 }
 
 /// On Feedback: how people answer when the app asks how they feel. Nothing
 /// for an app that never asked.
-pub(crate) fn feedback(home: &FromHome) -> Markup {
-    home.show("How people feel", Some(BoardBlock::Mood), |b| {
-        let period = period(b, "last 7 days");
+pub(crate) fn feedback(home: &FromHome<WithAside>) -> Markup {
+    home.show("How people feel", lacks(BoardBlock::Mood), |w| {
+        let period = period(&w.home, "last 7 days");
         html! {
-            @if let Some(m) = &b.mood {
+            @if let Some(m) = &w.aside.mood {
                 div.kpis { (kpi_tile(None, "How people feel", mood(m, &period))) }
             }
         }
@@ -189,7 +199,7 @@ fn mood(m: &MoodScore, period: &str) -> Kpi {
 
 /// On Revenue: the moves between plans. Nothing when the feature map
 /// declares none.
-pub(crate) fn plans(b: &Board) -> Markup {
+pub(crate) fn plans(w: &WithAside) -> Markup {
     let tile = |name: &str, now: i64, before: i64| {
         let moved = delta(now as f64, before as f64).map(|d| (d, "vs the 30 days before".into()));
         let k = Kpi {
@@ -201,8 +211,8 @@ pub(crate) fn plans(b: &Board) -> Markup {
         kpi_tile(None, name, k)
     };
     html! {
-        (states::unread(b, BoardBlock::Plans))
-        @if let Some(p) = &b.plans {
+        (states::unread(&w.home, BoardBlock::Plans))
+        @if let Some(p) = &w.aside.plans {
             div.kpis {
                 (tile("Upgrades", p.upgrades, p.prev_upgrades))
                 (tile("Downgrades", p.downgrades, p.prev_downgrades))
