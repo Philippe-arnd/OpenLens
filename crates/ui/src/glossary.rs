@@ -480,7 +480,7 @@ fn col_info(label: &str) -> Markup {
 /// elsewhere closes it, and the browser sets `aria-expanded` (#682). The
 /// popover is a sibling of the button, so a click inside it does not
 /// toggle it.
-fn help(id: &str, what: &str, body: Markup) -> Markup {
+pub(crate) fn help(id: &str, what: &str, body: Markup) -> Markup {
     html! {
         button.kpi-info type="button" popovertarget=(id) aria-label={ "What is " (what) "?" } { "ⓘ" }
         span.kpi-def popover="auto" id=(id) { (body) }

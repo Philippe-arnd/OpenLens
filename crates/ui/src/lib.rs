@@ -54,6 +54,7 @@ mod dialog_script;
 mod digest_page;
 mod digest_story;
 mod feedback_page;
+mod filter_bar;
 mod filters_script;
 mod flags_page;
 mod flow;
@@ -96,6 +97,8 @@ pub use player_assets::{
     PLAYER_CSS, PLAYER_JS, player_css_file, player_css_href, player_js_file, player_js_src,
 };
 pub use toast_script::{TOAST_JS, toast_file, toast_src, toast_tag};
+mod page_head;
+pub use page_head::{PageHead, days_read, list_sentence, page_head, shown_of};
 mod pages_page;
 mod people;
 mod portfolio;
