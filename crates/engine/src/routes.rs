@@ -51,12 +51,14 @@ pub mod drift;
 pub mod health;
 mod keys;
 mod labels;
+mod ranges;
 mod stores;
 
 #[cfg(test)]
 use keys::normalize;
 pub use keys::{USES_DAYS, assign, key_actions, rank, ranked_key_actions};
 pub use labels::{LabelStat, MAX_LABELS};
+pub use ranges::P95Range;
 pub use stores::{STORE_KINDS, StoreStat, StoreUse};
 
 /// Upper bounds of the histogram buckets as the SDKs send them: one more
@@ -432,6 +434,18 @@ pub(crate) fn stats_sql(w: &str, extra: Option<&str>, limit: usize) -> String {
     build_stats_sql(w, extra, limit, false)
 }
 
+/// The start of the last statistics of the route `name` (`METHOD /route`, a
+/// bound value) where `w` holds: one row, `last`.
+pub(crate) fn last_stats_sql(w: &str, name: &str) -> String {
+    let route = attr_sql("http\\.route", "\"((?:[^\"\\\\]|\\\\.){1,300})\"");
+    let method = attr_sql("http\\.request\\.method", "\"([A-Z]{1,10})\"");
+    format!(
+        "SELECT CAST(max(timestamp) AS VARCHAR) AS last FROM raw_events \
+         WHERE event = '{event}' AND {w} AND concat({method}, ' ', {route}) = {name}",
+        event = openlens_event::names::REQUEST_STATS,
+    )
+}
+
 /// [`stats_sql`] with the data-store sums of [`STORE_KINDS`] (#772):
 /// `<kind>_calls`, `<kind>_calls_max`, `<kind>_time_s`, `<kind>_wait_s`.
 /// Only the reads that show them pay for the extra columns.
@@ -768,6 +782,12 @@ pub struct Change {
     pub p95_ms: f64,
     /// p95 in the release before, ms.
     pub previous_p95_ms: f64,
+    /// The 95% range of `p95_ms` (#1386).
+    pub p95_range: Option<P95Range>,
+    /// The 95% range of `previous_p95_ms`.
+    pub previous_p95_range: Option<P95Range>,
+    /// The two ranges have no time in common: the p95 really changed.
+    pub p95_clear: bool,
 }
 
 /// The routes named and used on both sides, `(now, before)`.
@@ -792,6 +812,7 @@ fn pairs<'a>(
 pub fn changes(current: &[RouteStat], previous: &[RouteStat]) -> HashMap<String, Change> {
     pairs(current, previous)
         .map(|(c, p)| {
+            let (p95_range, previous_p95_range) = (c.p95_range(), p.p95_range());
             let change = Change {
                 requests: c.requests,
                 previous_requests: p.requests,
@@ -800,6 +821,11 @@ pub fn changes(current: &[RouteStat], previous: &[RouteStat]) -> HashMap<String,
                 interval: difference((c.errors, c.requests), (p.errors, p.requests)).map(|d| d.0),
                 p95_ms: c.p95(),
                 previous_p95_ms: p.p95(),
+                p95_range,
+                previous_p95_range,
+                p95_clear: p95_range
+                    .zip(previous_p95_range)
+                    .is_some_and(|(now, before)| now.apart_from(&before)),
             };
             (c.name(), change)
         })

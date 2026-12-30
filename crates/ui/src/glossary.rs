@@ -34,7 +34,7 @@ pub(crate) const KPI: &[(&str, &str)] = &[
     ),
     (
         "Active users",
-        "Distinct identified users with at least one event over the board's period: the last 7 days by default (a release or a date range when picked), or the last 30 days on a shared board or one release. Known users: identified users seen in the last 90 days. Today, so far: users with an event today. Robots and, unless ticked, the team are left out. When some users are measured anonymously, the number of a period is the average of its days.",
+        "Distinct identified users with at least one event over the board's period: the last 28 whole days by default (a release or a date range when picked), or the last 30 days on a shared board or one release. Known users: identified users seen in the last 90 days. Today, so far: users with an event today. Robots and, unless ticked, the team are left out. When some users are measured anonymously, the number of a period is the average of its days.",
     ),
     (
         "Stickiness",
@@ -42,15 +42,15 @@ pub(crate) const KPI: &[(&str, &str)] = &[
     ),
     (
         "Task completion",
-        "Started tasks that were completed, over the board's period (the last 7 days by default): a session that uses a feature with a success event starts one task, completed when it reaches that event. A session counts 30 minutes after its last event. Against the same length before.",
+        "Started tasks that were completed, over the board's period (the last 28 whole days by default): a session that uses a feature with a success event starts one task, completed when it reaches that event. A session counts 30 minutes after its last event. Against the same length before.",
     ),
     (
         "Sessions with a completed task",
-        "Share of the board's period's sessions (the last 7 days by default) with a feature use. A session counts 30 minutes after its last event. Shown instead of task completion when the feature map declares no success event: add one to a feature to measure completion.",
+        "Share of the board's period's sessions (the last 28 whole days by default) with a feature use. A session counts 30 minutes after its last event. Shown instead of task completion when the feature map declares no success event: add one to a feature to measure completion.",
     ),
     (
         "Sessions with errors",
-        "Share of the board's period's sessions (the last 7 days by default) with at least one captured error.",
+        "Share of the board's period's sessions (the last 28 whole days by default) with at least one captured error.",
     ),
     (
         "Largest paint p75",
@@ -472,17 +472,19 @@ fn col_info(label: &str) -> Markup {
             c.get()
         })
     );
-    help(&id, label, html! { (def) })
+    bubble(&id, label, html! { (def) })
 }
 
-/// The ⓘ button and the popover it opens, for a definition: native
-/// `popovertarget`, so a click or Enter opens it, Escape or a click
-/// elsewhere closes it, and the browser sets `aria-expanded` (#682). The
-/// popover is a sibling of the button, so a click inside it does not
-/// toggle it.
-fn help(id: &str, what: &str, body: Markup) -> Markup {
+/// The ⓘ button and the bubble it opens, the one function for all of them
+/// (#1304): native `popovertarget`, so a click, a tap or Enter opens it,
+/// Escape or a click elsewhere closes it, and the browser sets
+/// `aria-expanded` (#682). With a mouse it opens on hover too
+/// ([`crate::info_script`]). The bubble is the next sibling of the button,
+/// so a click inside it does not toggle it. `id` is unique in the page,
+/// `what` is what the text is about.
+pub(crate) fn bubble(id: &str, what: &str, body: Markup) -> Markup {
     html! {
-        button.kpi-info type="button" popovertarget=(id) aria-label={ "What is " (what) "?" } { "ⓘ" }
+        button.kpi-info type="button" popovertarget=(id) aria-label={ "What is " (what) "?" } { (crate::icon("info")) }
         span.kpi-def popover="auto" id=(id) { (body) }
     }
 }
@@ -519,7 +521,7 @@ pub(crate) fn info(label: &str) -> Markup {
             })
             .collect::<String>()
     );
-    help(&id, label, html! { (def) })
+    bubble(&id, label, html! { (def) })
 }
 
 /// The ⓘ of a Web Vital (#408): what the visitor feels and the
@@ -530,7 +532,7 @@ pub(crate) fn vital_info(name: &str) -> Markup {
     };
     let id = format!("def-vital-{}", name.to_ascii_lowercase());
     let show = |v| openlens_engine::vitals::show(name, v);
-    help(
+    bubble(
         &id,
         name,
         html! { strong { (g.title) } ". " (g.feels) " Good: " (show(g.good)) " or less; poor: above " (show(g.poor)) "." },

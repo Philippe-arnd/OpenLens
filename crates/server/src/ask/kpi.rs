@@ -93,6 +93,8 @@ mod tests {
             success_rate: Some(0.025),
             success_of: 40,
             declared: true,
+            before: None,
+            no_before: None,
         };
         b.home.features = vec![
             search.clone(),

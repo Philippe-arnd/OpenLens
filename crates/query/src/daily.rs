@@ -42,6 +42,9 @@ const ALL_PER_DAY: &str = "all_per_day";
 const ALL_PER_DAY_BETWEEN: &str = "all_per_day_between";
 /// Seconds of a day.
 const DAY: i64 = 86_400;
+/// How long after its span was made a query may count the span's days, in
+/// seconds. A span that ends this soon after midnight does not count that day.
+const LATE: i64 = 300;
 
 /// How a project's people are counted over several days.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
@@ -95,11 +98,18 @@ impl Daily {
 
     fn days_at(self, now: i64, start: i64, end: i64) -> i64 {
         let day = |ago: i64| now.saturating_sub(ago).div_euclid(DAY);
+        // The day that starts as the span ends is none of its days. The query
+        // runs a little after its span was made.
+        let last = if end > 0 {
+            day(end.saturating_add(LATE))
+        } else {
+            day(end)
+        };
         let whole = start
             .saturating_sub(end)
             .saturating_add(DAY - 1)
             .div_euclid(DAY);
-        self.used(day(start), day(end)).min(whole).max(1)
+        self.used(day(start), last).min(whole).max(1)
     }
 
     /// The whole UTC days from `from` to `to`, both included, that a period is
@@ -370,6 +380,11 @@ mod tests {
         assert_eq!(from(10).days_at(now, 7 * DAY, 0), 7);
         assert_eq!(from(10).days_at(now, 14 * DAY, 7 * DAY), 7);
         assert_eq!(from(10).days_at(now, DAY / 24, 0), 1, "never none");
+        // Whole days, the last one yesterday, a few seconds later.
+        let midnight = 100 * DAY;
+        let ago = now - midnight;
+        assert_eq!(from(98).days_at(now + 5, 7 * DAY + ago, ago), 2);
+        assert_eq!(from(10).days_at(now + 5, 7 * DAY + ago, ago), 7);
         // The first anonymous user came the day before yesterday.
         assert_eq!(from(98).days_at(now, 7 * DAY, 0), 3);
         assert_eq!(from(98).days_at(now, 14 * DAY, 7 * DAY), 1);

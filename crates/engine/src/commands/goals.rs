@@ -11,15 +11,19 @@ use super::{Access, Caller, Change, Command, Error, Host, short_hash};
 use crate::Filters;
 use crate::goals::{self, Behind, Goal, Move, Objective, Standing, Status};
 
+mod change;
+mod checks;
+mod ended;
 mod hourly;
 mod now;
 mod store;
+pub use self::change::{ChangeGoal, ChangeGoalInput, ChangedGoal, GoalChange};
 pub(crate) use self::hourly::guard_rules;
 pub use self::hourly::{
     GuardCheck, Measured, MeasuredGoal, Snapshot, hourly, measured, ranges, snapshot,
 };
-pub(crate) use self::store::stored;
 use self::store::{GOALS, OBJECTIVES, edit, read};
+pub(crate) use self::store::{open, stored};
 
 async fn project<H: Host>(host: &H, id: &str) -> Result<Project, Error> {
     host.project(id).await.ok_or(Error::NotFound)
@@ -113,8 +117,10 @@ pub struct GoalChoice {
 /// Goals, objectives and suggestions, evaluated now. Serialised as the
 /// REST API returns them.
 pub struct Evaluated {
-    /// Every goal.
+    /// Every goal that runs.
     pub rows: Vec<GoalRow>,
+    /// Those whose time is over, as they ended, the latest first (D-381).
+    pub past: Vec<GoalRow>,
     /// A suggestion per KPI with a value.
     pub choices: Vec<GoalChoice>,
     /// Every objective.
@@ -152,12 +158,21 @@ impl Serialize for Evaluated {
                 if let Some(n) = r.behind.n {
                     v["n"] = json!(n);
                 }
+                // Its time is over, and the value of its last day is not read yet.
+                if r.days_left < 0 && r.goal.releases.is_none() {
+                    v["last_value_pending"] = json!(true);
+                }
                 // The app outcomes behind its KPI (#1077, D-171).
                 if !r.app_outcomes.is_empty() {
                     v["app_outcomes"] = json!(r.app_outcomes);
                 }
                 v
             }).collect::<Vec<_>>(),
+            "past_goals": self.past.iter().map(|r| json!({
+                "goal": r.goal, "label": r.label, "value": r.current,
+                "range": r.behind.spread.range(), "n": r.behind.n,
+                "status": r.status, "standing": r.standing,
+            })).collect::<Vec<_>>(),
             "objectives": self.objectives.iter().map(|o| json!({
                 "objective": o.objective, "status": o.status,
             })).collect::<Vec<_>>(),
@@ -180,7 +195,9 @@ impl Serialize for Evaluated {
 /// [`Error::Unavailable`] when the board cannot be computed,
 /// [`Error::Storage`] when the goals cannot be read.
 pub async fn evaluate<H: Host>(host: &H, p: &Project, tz: &str) -> Result<Evaluated, Error> {
-    let stored: Vec<Goal> = read(host.meta(), &p.id, GOALS)?;
+    let (running, over): (Vec<Goal>, Vec<Goal>) = stored(host.meta(), &p.id)?
+        .into_iter()
+        .partition(Goal::open);
     let planned: Vec<Objective> = read(host.meta(), &p.id, OBJECTIVES)?;
     let map = host.feature_map(&p.id).await;
     let f = Filters {
@@ -208,7 +225,23 @@ pub async fn evaluate<H: Host>(host: &H, p: &Project, tz: &str) -> Result<Evalua
         .into_iter()
         .filter(|m| m.kind != "release")
         .collect();
-    let rows: Vec<GoalRow> = stored
+    let outcomes = |kpi: &str| {
+        map.as_ref()
+            .map(|(m, _)| crate::outcomes::of_kpi(m, kpi))
+            .unwrap_or_default()
+    };
+    let mut past: Vec<GoalRow> = over
+        .into_iter()
+        .map(|g| GoalRow {
+            app_outcomes: outcomes(&g.kpi),
+            ..ended::past_row(g, today)
+        })
+        .collect();
+    past.sort_by(|a, b| {
+        let day = |r: &GoalRow| r.goal.ended.as_ref().map(|e| e.day.clone());
+        day(b).cmp(&day(a))
+    });
+    let rows: Vec<GoalRow> = running
         .into_iter()
         .map(|g| {
             let moves = goals::movers(&b, &g);
@@ -218,10 +251,7 @@ pub async fn evaluate<H: Host>(host: &H, p: &Project, tz: &str) -> Result<Evalua
                 .take(5)
                 .cloned()
                 .collect();
-            let app_outcomes = map
-                .as_ref()
-                .map(|(m, _)| crate::outcomes::of_kpi(m, &g.kpi))
-                .unwrap_or_default();
+            let app_outcomes = outcomes(&g.kpi);
             GoalRow {
                 moves,
                 marks: during,
@@ -271,9 +301,10 @@ pub async fn evaluate<H: Host>(host: &H, p: &Project, tz: &str) -> Result<Evalua
             Some(choice(k, current?, &series))
         })
         .collect();
-    let objectives = objective_rows(planned, &rows);
+    let objectives = objective_rows(planned, &rows, &past);
     Ok(Evaluated {
         rows,
+        past,
         choices,
         objectives,
         unavailable,
@@ -356,13 +387,19 @@ fn choice(kpi: String, current: f64, series: &[(String, f64)]) -> GoalChoice {
     }
 }
 
-/// The objectives with their key results, among the goals `rows`.
-fn objective_rows(planned: Vec<Objective>, rows: &[GoalRow]) -> Vec<ObjectiveRow> {
+/// The objectives with their key results, among the goals `rows` and those
+/// that ended.
+fn objective_rows(
+    planned: Vec<Objective>,
+    rows: &[GoalRow],
+    past: &[GoalRow],
+) -> Vec<ObjectiveRow> {
     planned
         .into_iter()
         .map(|o| {
             let krs: Vec<&GoalRow> = rows
                 .iter()
+                .chain(past)
                 .filter(|r| o.goals.contains(&r.goal.id))
                 .collect();
             let st = goals::objective_status(&krs.iter().map(|r| r.state).collect::<Vec<_>>());
@@ -477,48 +514,13 @@ fn build_goal(ev: &Evaluated, existing: usize, i: NewGoal) -> Result<Goal, Strin
     let Some(c) = ev.choices.iter().find(|c| c.kpi == i.kpi) else {
         return Err(refusal(ev, &i.kpi));
     };
-    if !i.target.is_finite() || i.target < 0.0 || (c.share && i.target > 1.0) {
-        return Err("The target is out of range.".into());
-    }
+    checks::target(i.target, c.share)?;
     let today = chrono::Utc::now().date_naive();
-    let deadline = match (
-        i.releases.filter(|n| *n > 0),
-        i.deadline.as_deref().filter(|d| !d.is_empty()),
-    ) {
-        (Some(n), _) => goals::deadline_in_releases(&ev.release_days, n.min(50), today)
-            .ok_or("A deadline in releases needs at least two releases seen.")?,
-        (None, Some(d)) => chrono::NaiveDate::parse_from_str(d, "%Y-%m-%d")
-            .map_err(|_| "The deadline is a date (YYYY-MM-DD).")?,
-        (None, None) => return Err("Give a deadline, or a number of releases.".into()),
-    };
-    if deadline <= today || deadline > today + chrono::Duration::days(3 * 366) {
-        return Err("The deadline is a date in the next three years.".into());
-    }
+    let deadline = checks::deadline(i.releases, i.deadline.as_deref(), &ev.release_days, today)?;
     if existing >= 50 {
-        return Err("At most 50 goals per project.".into());
+        return Err("At most 50 goals per project. Those that ended do not count.".into());
     }
-    let mut guardrails: Vec<goals::Guardrail> = Vec::new();
-    for NewGuardrail { kpi: k, limit } in i.guardrails.into_iter().take(3) {
-        if k.is_empty() || k == i.kpi {
-            continue;
-        }
-        if guardrails.iter().any(|g| g.kpi == k) {
-            return Err(format!("Give one guardrail on `{k}`, with one limit."));
-        }
-        let Some(gc) = ev.choices.iter().find(|x| x.kpi == k) else {
-            return Err(format!("The guardrail: {}", refusal(ev, &k)));
-        };
-        let limit =
-            limit.unwrap_or_else(|| goals::Guardrail::suggested(gc.current, gc.up, gc.share));
-        if !limit.is_finite() || limit < 0.0 || (gc.share && limit > 1.0) {
-            return Err(format!("The limit of `{k}` is out of range."));
-        }
-        guardrails.push(goals::Guardrail {
-            kpi: k,
-            limit,
-            up: gc.up,
-        });
-    }
+    let guardrails = checks::guardrails(ev, &i.kpi, i.guardrails)?;
     let deadline = deadline.format("%Y-%m-%d").to_string();
     Ok(Goal {
         id: short_hash(&format!(
@@ -531,12 +533,19 @@ fn build_goal(ev: &Evaluated, existing: usize, i: NewGoal) -> Result<Goal, Strin
         target: i.target,
         up: c.up,
         deadline,
-        owner: i.owner.trim().chars().take(80).collect(),
+        owner: owner(&i.owner),
         baseline: c.current,
         created: today.format("%Y-%m-%d").to_string(),
         guardrails,
         releases: i.releases.filter(|n| *n > 0),
+        releases_from: None,
+        ended: None,
     })
+}
+
+/// The owner of a goal, as it is kept.
+fn owner(given: &str) -> String {
+    given.trim().chars().take(80).collect()
 }
 
 /// A project, for the commands that only name it.
@@ -606,8 +615,9 @@ pub fn set_evaluated(
     ev: &Evaluated,
     goal: NewGoal,
 ) -> Result<Goal, Error> {
-    edit(meta, project, GOALS, |all| {
-        let goal = build_goal(ev, all.len(), goal).map_err(Error::Invalid)?;
+    edit(meta, project, GOALS, |all: &mut Vec<Goal>| {
+        let running = all.iter().filter(|g| g.open()).count();
+        let goal = build_goal(ev, running, goal).map_err(Error::Invalid)?;
         all.push(goal.clone());
         Ok(goal)
     })
@@ -674,7 +684,8 @@ impl Command for SetObjective {
         if title.is_empty() {
             return Err(bad("Say what the objective is, in a sentence."));
         }
-        let known: Vec<Goal> = read(host.meta(), &p.id, GOALS)?;
+        // One that ended has its result already.
+        let known = open(host.meta(), &p.id)?;
         let mut ids: Vec<String> = input.goals.into_iter().filter(|g| !g.is_empty()).collect();
         ids.dedup();
         if ids.is_empty() || ids.len() > 3 || ids.iter().any(|g| !known.iter().any(|k| &k.id == g))

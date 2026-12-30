@@ -40,7 +40,7 @@ Plain words first. Generic category terms (funnel, retention, heatmap, feature f
 | What people use most | The board's five most used features: share of the active users, curve, change against the days before and the one signal worth knowing (#1059) |
 | Most done tasks | Beside *What people use most*: the features with a success event, by successes reached, with how often their users succeed (#1059) |
 | Portfolio | `/portfolio` (linked in the sidebar for a person who can open two projects or more) and `portfolio`: one row per project with its Outcomes, latest release and its finding, missed goals, open incidents, first open finding and last analysis, by the priority given to its findings, then by activity; the weekly digest across projects follows its order |
-| Period picker | On the board: the form that picks the last 7 days (the default, D-161), a past release or a date range for the period blocks |
+| Period picker | On the board and the Errors page: the form that picks the last 28 whole days (the default, D-373), a past release or a date range for the period blocks |
 | Release markers | On the board's daily active users chart: a dashed line on the day each release of the period went out, its tooltip naming them, and the count under the title ("3 releases in this period", D-161) |
 | Board job | A long period of the board computed in the background after *Run it*: its own page, progress and Cancel, kept an hour for whoever started it |
 | Features (board) | One row per feature: adoption, users, completion, uses per user, a mini bar per role and its signals; the unused features too (#618) |

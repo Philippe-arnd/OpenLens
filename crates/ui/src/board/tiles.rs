@@ -354,8 +354,11 @@ pub(super) fn outcomes(
 ) -> Markup {
     // The window and the one before, when the board compares them and
     // the earlier one had sessions.
-    let compared = b.window.as_ref().filter(|w| w.previous.sessions.count > 0);
-    let against = compared.map(|w| format!("vs the {} before", super::days_before(w)));
+    let compared = b.window.as_ref().and_then(|w| {
+        let before = w.previous.as_ref().filter(|p| p.sessions.count > 0)?;
+        Some((w, before))
+    });
+    let against = compared.map(|(w, _)| format!("vs the {} before", super::days_before(w)));
     let now = &b.sessions;
     let period = |fixed: &str| super::period(b, fixed);
     let moved = |now: f64, then: f64| Some((delta(now, then)?, against.clone()?));
@@ -366,9 +369,9 @@ pub(super) fn outcomes(
             sub: reach_sub(b, f, &period("")),
             // With anonymous users, the change is made before the averages
             // are rounded (D-322).
-            moved: compared.and_then(|p| match p.users_change {
+            moved: compared.and_then(|(w, before)| match w.users_change {
                 Some(c) => Some((relative(c), against.clone()?)),
-                None => moved(w.current.users as f64, p.previous.users as f64),
+                None => moved(w.current.users as f64, before.users as f64),
             }),
             graded: None,
             more: None,
@@ -405,8 +408,8 @@ pub(super) fn outcomes(
             more: None,
         },
         Some(rate) => {
-            let vs = compared.and_then(|p| {
-                let then = p.previous.sessions.value;
+            let vs = compared.and_then(|(_, before)| {
+                let then = before.sessions.value;
                 if then.completion != v.completion {
                     return None;
                 }
@@ -481,10 +484,10 @@ pub(super) fn outcomes(
             ranged(now.error_rate, now.error_rate_range)
         },
         sub: period("last 7 days"),
-        moved: compared.and_then(|p| {
-            let was = p.previous.sessions.error_rate;
+        moved: compared.and_then(|(_, before)| {
+            let was = before.sessions.error_rate;
             Some((
-                share_delta(failed(now), failed(&p.previous.sessions), false)?,
+                share_delta(failed(now), failed(&before.sessions), false)?,
                 format!("was {}", pct(was)),
             ))
         }),

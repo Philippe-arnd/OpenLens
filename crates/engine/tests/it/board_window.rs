@@ -1,6 +1,6 @@
-//! The board's default window (#1030, D-161) on stored events: the board
-//! pages read their period blocks over the last 7 days and compare them
-//! with the 7 days before, whatever the releases, which are markers on
+//! The board's rolling window (#1030, D-161) on stored events: it reads
+//! the period blocks over the last 7 × 24 hours and compares them
+//! with those before, whatever the releases, which are markers on
 //! it; one release stays readable with `since` (D-060). Every other
 //! caller keeps the fixed windows.
 
@@ -62,17 +62,23 @@ fn store_at(
     (dir, q)
 }
 
-fn default_window() -> Filters {
+/// The users of the period before the window.
+fn before(w: &openlens_engine::BoardWindow) -> i64 {
+    w.previous.as_ref().unwrap().users
+}
+
+/// The last 7 × 24 hours.
+fn rolling() -> Filters {
     Filters {
         window: Window::Rolling,
         ..Filters::default()
     }
 }
 
-/// The default window is the last 7 days whether the current release is
+/// The rolling window is the last 7 days whether the current release is
 /// an hour or three days old (#1030); `since` still reads one release.
 #[tokio::test]
-async fn the_default_window_is_the_last_7_days_whatever_the_current_release() {
+async fn the_rolling_window_is_the_last_7_days_whatever_the_current_release() {
     // v1 for weeks, then v2 about three days ago, which now has all the
     // traffic. Every event is at noon UTC sharp, counted from yesterday's
     // noon, so none sits near a day boundary whatever the hour the test
@@ -88,7 +94,7 @@ async fn the_default_window_is_the_last_7_days_whatever_the_current_release() {
         (Some("v2"), 0..4, noon - Duration::days(2)),
         (Some("v2"), 0..4, noon),
     ]);
-    let b = board(&q, "p", &default_window(), None).await.unwrap();
+    let b = board(&q, "p", &rolling(), None).await.unwrap();
     let w = b.window.as_ref().unwrap();
     assert!(w.release.is_none(), "no release anchors the window");
     assert_eq!(w.days, 7);
@@ -120,7 +126,7 @@ async fn the_default_window_is_the_last_7_days_whatever_the_current_release() {
         (Some("v2"), 0..4, noon),
         (Some("v3"), 0..4, now - Duration::hours(1)),
     ]);
-    let fresh = board(&q3, "p", &default_window(), None).await.unwrap();
+    let fresh = board(&q3, "p", &rolling(), None).await.unwrap();
     let fw = fresh.window.as_ref().unwrap();
     assert_eq!(fw.days, w.days);
     assert!(fresh.sessions.count > b.sessions.count, "v3's on top");
@@ -139,12 +145,12 @@ async fn the_default_window_is_the_last_7_days_whatever_the_current_release() {
     assert!(ow.days < w.days);
     assert!(one.sessions.count < b.sessions.count);
     // The same length before it holds v1's last two users only.
-    assert!(ow.current.users > ow.previous.users);
-    assert!(ow.previous.users > 0);
+    assert!(ow.current.users > before(ow));
+    assert!(before(ow) > 0);
     // A board filtered on one release already reads that release.
     let on_v1 = Filters {
         release: Some("v1".into()),
-        ..default_window()
+        ..rolling()
     };
     assert!(board(&q, "p", &on_v1, None).await.unwrap().window.is_none());
 }
@@ -152,12 +158,12 @@ async fn the_default_window_is_the_last_7_days_whatever_the_current_release() {
 #[tokio::test]
 async fn without_a_release_the_window_is_still_7_days_against_the_7_before() {
     let (_d, q) = store(&[(None, 0..3, 10 * 24), (None, 0..2, 2 * 24)]);
-    let b = board(&q, "p", &default_window(), None).await.unwrap();
+    let b = board(&q, "p", &rolling(), None).await.unwrap();
     let w = b.window.as_ref().unwrap();
     assert!(w.release.is_none());
     assert_eq!(w.days, 7);
     assert!(w.releases_in_window.is_empty());
-    assert!(w.previous.users > w.current.users, "three users then two");
+    assert!(before(w) > w.current.users, "three users then two");
     assert!(w.current.users > 0);
 }
 
@@ -178,10 +184,7 @@ async fn a_date_range_or_a_past_release_narrows_the_period_blocks() {
     assert_eq!(w.days, 12);
     assert!(w.label.starts_with("From "), "{}", w.label);
     assert!(w.until.is_some(), "a range in the past has an end");
-    assert!(
-        w.current.users > w.previous.users,
-        "v1's users, none before"
-    );
+    assert!(w.current.users > before(w), "v1's users, none before");
     assert_eq!(b.sessions.count, w.current.sessions.count);
     let recent = Filters {
         window: Window::Range {
@@ -264,7 +267,7 @@ async fn the_portfolio_reads_the_last_7_days_right_after_a_release() {
         (Some("v1"), 0..4, 2 * 24),
         (Some("v2"), 0..1, 1),
     ]);
-    let b = board(&q, "p", &default_window(), None).await.unwrap();
+    let b = board(&q, "p", &rolling(), None).await.unwrap();
     let w = b.window.as_ref().unwrap();
     assert!(w.release.is_none());
     assert!(w.current.users > 1, "{}", w.current.users);
@@ -283,7 +286,7 @@ async fn the_portfolio_reads_the_last_7_days_right_after_a_release() {
 async fn a_week_without_sessions_says_so_instead_of_zero() {
     let outcomes = async |hours: i64| {
         let (_d, q) = store(&[(Some("v1"), 0..2, hours)]);
-        let b = board(&q, "p", &default_window(), None).await.unwrap();
+        let b = board(&q, "p", &rolling(), None).await.unwrap();
         openlens_engine::commands::portfolio::Outcomes::of(&b)
     };
     // No session in the 7 days: no number, and why.

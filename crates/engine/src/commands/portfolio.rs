@@ -115,7 +115,11 @@ impl Outcomes {
                 .find(|v| v.name == "LCP" && v.samples > 0)
                 .map(|v| v.p75),
             not_enough_data,
-            mood: b.mood.clone(),
+            // Over the same 7 days as the sessions.
+            mood: match b.sessions_7d {
+                Some(_) => b.mood_7d.clone(),
+                None => b.mood.clone(),
+            },
         }
     }
 }

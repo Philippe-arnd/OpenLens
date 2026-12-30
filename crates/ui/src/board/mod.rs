@@ -212,6 +212,9 @@ fn block_name(block: BoardBlock) -> &'static str {
     match block {
         BoardBlock::Vitals => "Web Vitals",
         BoardBlock::Curves => "daily curves",
+        BoardBlock::Movement => "who is new, back or gone",
+        BoardBlock::FeatureMoves => "what changed in the features",
+        BoardBlock::TopErrors => "the most frequent errors",
         BoardBlock::Lifecycle => "lifecycle",
         BoardBlock::Visitors => "visitors",
         BoardBlock::Mood => "how people feel",
@@ -288,7 +291,7 @@ fn long_numbers(b: &Board, revenue: bool) -> Vec<&'static str> {
 }
 
 /// What a period block covers, in a sentence: the window's label
-/// (D-161, D-060), or the block's fixed window `fixed` ("last 7 days").
+/// (D-373, D-060), or the block's fixed window `fixed` ("last 7 days").
 pub(crate) fn period(b: &Board, fixed: &str) -> String {
     let Some(w) = &b.window else {
         return fixed.to_owned();
@@ -314,15 +317,16 @@ pub(crate) fn days_before(w: &openlens_engine::BoardWindow) -> String {
 }
 
 /// The page head's one line (#588): the window and what it is compared
-/// with (D-161), and for a window of time (not one release) how many
-/// releases went out in it, linked to the Releases page; or what the
-/// board reads without a window. The numbers are in the outcomes and the
+/// with, if the data go back that far (D-373), and for a window of time
+/// (not one release) how many releases went out in it, linked to the
+/// Releases page; or what the board reads without a window. The numbers are in the outcomes and the
 /// Trends card, not repeated here.
 fn subtitle(pid: &str, b: &Board, f: &Filters, scope: &str) -> Markup {
     match &b.window {
         Some(w) => html! {
             p {
-                (w.label) " in " strong { (f.environment) } ", compared with the " (days_before(w)) " before."
+                (w.label) " in " strong { (f.environment) }
+                @if w.previous.is_some() { ", compared with the " (days_before(w)) " before" } "."
                 @if w.release.is_none() {
                     " " (releases_in_period(pid, f, w))
                 }

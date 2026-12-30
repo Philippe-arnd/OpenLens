@@ -61,6 +61,7 @@ pub(crate) fn store(
         let changed = days.iter().copied();
         state.boards.closed().days_changed(project, changed);
         state.query.kept().forget(project);
+        state.caches.forget_drafts(project);
         stored
     })
 }
