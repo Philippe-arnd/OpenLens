@@ -215,12 +215,10 @@ async fn errors_read_the_days_of_the_board() {
         error("of today", start),
     ]);
     let (_d, q) = store(&evs);
-    let src = openlens_engine::source(None);
-    let report = async |f: &Filters| {
-        openlens_engine::errors_report(&q, "p", &src, f, openlens_engine::Origin::All).await
-    };
-    let said = |r: &openlens_engine::ErrorsReport| {
-        let mut all: Vec<String> = r.groups.iter().map(|g| g.sample.clone()).collect();
+    use openlens_engine::errors::list::{Ask, ErrorList, read};
+    let report = async |f: &Filters| read(&q, "p", None, f, Ask::default()).await;
+    let said = |r: &ErrorList| {
+        let mut all: Vec<String> = r.groups.iter().map(|g| g.group.sample.clone()).collect();
         all.sort();
         all
     };

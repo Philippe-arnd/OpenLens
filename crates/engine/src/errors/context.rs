@@ -10,7 +10,7 @@ use serde::Serialize;
 use super::list::ListedError;
 use super::{ErrorGroup, events_sql};
 use crate::app_text::code;
-use crate::{EngineError, PagePeriod, Result, int, text};
+use crate::{EngineError, Filters, PagePeriod, Result, int, text};
 
 /// Recorded sessions given per group.
 pub const WATCH_MAX: usize = 3;
@@ -122,6 +122,34 @@ impl Groups<'_> {
                     browser: text(r, "browser"),
                     sessions: int(r, "sessions"),
                 });
+        }
+        Ok(out)
+    }
+
+    /// The sessions of each group on each day (`YYYY-MM-DD`, in the zone of
+    /// `f`) it came in.
+    pub(super) async fn days(
+        &self,
+        q: &QueryEngine,
+        project: &str,
+        f: &Filters,
+    ) -> Result<HashMap<String, HashMap<String, i64>>> {
+        let sql = format!(
+            "{errors}, s AS (SELECT DISTINCT fp, session_id, \
+               CAST(CAST({day} AS DATE) AS VARCHAR) AS day FROM g \
+               WHERE session_id <> '' AND {only}) \
+             SELECT fp, day, count(*) AS sessions FROM s GROUP BY fp, day \
+             ORDER BY day DESC, fp LIMIT 5000",
+            errors = events_sql(self.src, self.w),
+            only = self.only,
+            day = f.local("timestamp")?,
+        );
+        let rows = q.with_params(&self.params).sql(project, &sql).await?.rows;
+        let mut out: HashMap<String, HashMap<String, i64>> = HashMap::new();
+        for r in &rows {
+            if let (Some(fp), Some(day)) = (text(r, "fp"), text(r, "day")) {
+                out.entry(fp).or_default().insert(day, int(r, "sessions"));
+            }
         }
         Ok(out)
     }

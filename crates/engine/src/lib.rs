@@ -230,8 +230,8 @@ pub use digest::{
     release_week,
 };
 pub use errors::{
-    ErrorGroup, ErrorsReport, FailedRequests, LINKED_MAX, LinkedSession, Origin, ReachSplit,
-    error_groups, error_groups_of, errors_report, failed_requests, mark_replays,
+    ErrorGroup, FailedRequests, LINKED_MAX, LinkedSession, Origin, ReachSplit, error_groups,
+    error_groups_of, failed_requests, mark_replays,
 };
 pub use event_source::*;
 pub use events::*;

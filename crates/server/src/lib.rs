@@ -192,9 +192,7 @@ pub use for_tests::{
     stop_judged_alerts,
 };
 pub use jobs::background;
-pub(crate) use maps::{
-    load_map, map_history, map_release, read_map, record_release_maps, resolve_frames,
-};
+pub(crate) use maps::{load_map, map_history, map_release, read_map, record_release_maps};
 pub use public_url::fixed_public_url;
 pub(crate) use public_url::{public_url, trusted_headers_layer};
 pub use serve::{HEADER_READ_TIMEOUT, serve};

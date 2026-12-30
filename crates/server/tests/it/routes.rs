@@ -215,8 +215,8 @@ async fn the_errors_page_tells_the_origin_and_links_a_server_error_to_its_replay
         body_text(get(&h, &format!("/p/default/errors{q}"), Some(&cookie), false).await).await
     };
     let (server_tag, browser_tag, replay) = (
-        "tag tone-accent",
-        "tag tone-info",
+        "On a server",
+        "In the browser",
         "title=\"Replay this session\"",
     );
     let all = page("").await;

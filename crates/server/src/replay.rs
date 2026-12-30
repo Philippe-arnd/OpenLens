@@ -323,32 +323,3 @@ pub(crate) async fn keep_recorded<T>(
         }
     }
 }
-
-/// The errors page's groups (#624, #1040), with one check per distinct
-/// session: their linked browser sessions marked when recorded, and the
-/// latest session forgotten when it was not, so no replay link opens an
-/// empty player.
-pub(crate) async fn mark_groups(
-    state: &AppState,
-    project: &str,
-    groups: &mut [openlens_engine::ErrorGroup],
-) {
-    let ids = groups
-        .iter()
-        .flat_map(|g| {
-            g.linked
-                .iter()
-                .map(|s| s.session.clone())
-                .chain(g.last_session.clone())
-        })
-        .collect();
-    let kept = recorded(state, project, ids).await;
-    for g in groups.iter_mut() {
-        for s in &mut g.linked {
-            s.replay = kept.contains(&s.session);
-        }
-        if g.last_session.as_ref().is_some_and(|id| !kept.contains(id)) {
-            g.last_session = None;
-        }
-    }
-}

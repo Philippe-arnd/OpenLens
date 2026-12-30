@@ -5,30 +5,6 @@ use super::*;
 
 pub(crate) use openlens_errors::map_release;
 
-/// The original source position of each error group's latest stack, using
-/// the source maps uploaded for that occurrence's release.
-pub(crate) async fn resolve_frames(
-    state: &AppState,
-    project: &str,
-    groups: &[openlens_engine::ErrorGroup],
-) -> Vec<Option<openlens_errors::Original>> {
-    let root = state.data_dir.clone();
-    let project = project.to_owned();
-    let work: Vec<(Option<String>, Option<String>)> = groups
-        .iter()
-        .map(|g| (g.stack.clone(), g.last_release.as_deref().map(map_release)))
-        .collect();
-    tokio::task::spawn_blocking(move || {
-        let stacks: Vec<Option<(&str, &str)>> = work
-            .iter()
-            .map(|(stack, release)| Some((release.as_deref()?, stack.as_deref()?)))
-            .collect();
-        openlens_errors::resolve(&root, &project, &stacks)
-    })
-    .await
-    .unwrap_or_else(|_| vec![None; groups.len()])
-}
-
 /// The project's latest feature map, if it has one; or why it cannot be
 /// read.
 pub(crate) async fn read_map(

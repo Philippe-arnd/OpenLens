@@ -43,6 +43,7 @@ mod digest_mail;
 mod environments;
 mod erase_data;
 mod erasure;
+mod errors_page;
 mod event_pages;
 mod evidence;
 mod feature_health;
