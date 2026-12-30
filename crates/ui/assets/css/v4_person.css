@@ -1,7 +1,7 @@
 /* UI v4: a person's page. */
 @layer components {
   .p-head h1 { min-width: 0; overflow-wrap: anywhere; } .p-head .actions { flex-wrap: wrap; }
-  .p-facts { margin: 0 0 16px; } .p-facts dd { margin: 0; overflow-wrap: anywhere; }
+  .p-facts { margin: 0 0 16px; } .p-facts dd { margin: 0; overflow-wrap: anywhere; } .p-facts .p-word { font-size: var(--step-2); }
   .p-days { max-width: 588px; padding-top: 14px; border-top: 1px solid var(--line-2); } .p-days svg { width: 100%; }
   .p-days p { display: flex; justify-content: space-between; gap: 12px; margin: 4px 0 0; }
   @media (min-width: 641px) { .fv-pair :is(.ll-title, .ll-names > span:first-child) { flex: 1 1 100px; } .fv-pair :is(.ll-names > span, .ll-cell).wide { flex-basis: 150px; } .fv-pair :is(.ll-names > span + span, .ll-cell):not(.wide) { flex-basis: 70px; } }

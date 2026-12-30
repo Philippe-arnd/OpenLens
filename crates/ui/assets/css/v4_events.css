@@ -9,7 +9,8 @@
   @media (max-width: 640px) {
     .ev-add :is(summary, input, select, button) { min-height: 44px; }
     /* Who, and when beside it; then what, where and with which browser. */
-    .ev-list .lline .ll-title:has(~ .ll-cell) { flex: 0 0 auto; color: var(--muted); font-size: 13px; }
-    .ev-list .ll-cell { order: 1; } .ev-list .lline .ll-cell:nth-child(3) { order: -1; flex: 1 1 0; font-size: 15px; }
+    .ev-list details.lline > summary { display: grid; grid-template-columns: minmax(0, 1fr) fit-content(60%); gap: 4px 12px; padding-right: 26px; }
+    .ev-list .lline .ll-title { grid-area: 1 / 2; padding: 0; text-align: right; color: var(--muted); font-size: 13px; }
+    .ev-list .lline .ll-cell:nth-child(3) { grid-area: 1 / 1; font-size: 15px; } .ev-list .ll-cell:nth-child(4) { text-align: right; }
   }
 }

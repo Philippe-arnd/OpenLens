@@ -144,7 +144,11 @@ fn page_card(v: &InstanceStatusSettings<'_>, visible: usize) -> Markup {
     };
     let lines = [
         Line {
-            note: "Off: the page, its data, its badge and its feed answer that they do not exist.",
+            note: if v.enabled {
+                ""
+            } else {
+                "Off: the page, its data, its badge and its feed answer that they do not exist."
+            },
             value: html! { (v.url) },
             ..Line::switch(
                 "page",

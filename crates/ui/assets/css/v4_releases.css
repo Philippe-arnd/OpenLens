@@ -25,7 +25,7 @@
   .rl-dot:is(.live, .rolling) { border-color: var(--use); } .rl-dot.live { background: var(--use); }
   .rl-days { flex: 0 0 210px; color: var(--ink-2); }
   .rl-counts { flex: 0 0 160px; display: flex; gap: 16px; font-weight: 500; } .rl-counts > .muted { font-weight: 400; }
-  .rl-list .ll-facts dt { flex-basis: 110px; } .rl-list .table-card { margin: 14px 0 0; }
+  .rl-list .title-row { margin: 0 0 8px; } .rl-list .ll-facts dt { flex-basis: 110px; } .rl-list .table-card { margin: 14px 0 0; }
   /* A phone: the name and the counts, the state under them, then the days. */
   @media (max-width: 640px) {
     .rl-list .lline > summary { gap: 2px 12px; }

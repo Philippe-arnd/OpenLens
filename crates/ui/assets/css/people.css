@@ -5,7 +5,7 @@
 
   /* Breakdowns: the share as a bar cell, the count after it. */
   table.share-bars th { max-width: 9em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
-  table.share-bars td.bar { width: 60%; } .people-grid table.share-bars :is(th, td) { padding-inline: 0 10px; } .people-grid .share-bars :is(.barcell, .barcell svg) { min-width: 0; } .people-grid .share-bars td.num { padding-right: 0; white-space: nowrap; }
+  table.share-bars td.bar { width: 60%; } .people-grid table.share-bars :is(th, td) { padding-inline: 0 10px; } .people-grid .share-bars :is(.barcell, .barcell svg) { min-width: 0; } .people-grid table.share-bars td.bar { width: 40%; } .people-grid .share-bars td.num { padding-right: 0; white-space: nowrap; }
   .table-card td.bar { min-width: 160px; }
 
 

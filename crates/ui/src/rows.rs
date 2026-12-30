@@ -172,7 +172,7 @@ pub fn segmented(label: &str, all: &[Choice<'_>]) -> Markup {
 pub fn choice_menu(id: &str, label: &str, all: &[Choice<'_>]) -> Markup {
     let now = all.iter().find(|c| c.on).map_or(label, |c| c.label);
     html! {
-        button.btn.choice type="button" popovertarget=(id) { span.sr-only { (label) ": " } (now) (icon("chev")) }
+        button.btn.pick type="button" popovertarget=(id) { span.sr-only { (label) ": " } (now) (icon("chev")) }
         nav.me-menu.more-menu id=(id) popover aria-label=(label) {
             @for c in all { a href=(c.href) aria-current=[c.on.then_some("true")] { (c.label) } }
         }

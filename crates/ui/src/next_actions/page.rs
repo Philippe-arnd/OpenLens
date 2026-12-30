@@ -35,7 +35,7 @@ fn outcome(p: &Past) -> &'static str {
 pub(super) fn issue(url: &str) -> Markup {
     html! {
         @if url.starts_with("https://") {
-            a href=(url) rel="noopener noreferrer" { "The issue" (icon("external")) }
+            a href=(url) rel="noopener noreferrer" { "The issue" " " (icon("external")) }
         } @else { (url) }
     }
 }

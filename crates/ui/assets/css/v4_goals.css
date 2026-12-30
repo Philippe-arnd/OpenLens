@@ -35,7 +35,7 @@
     .goal-two { grid-template-columns: minmax(0, 1fr); }
     #set-goal :is(.btn, input, select) { min-height: 44px; font-size: 16px; } #set-goal .goal-step :is(.btn, input) { min-width: 44px; font-size: 22px; }
     /* The name and what can be done, the value and how it stands, then the line on the whole width. */
-    .goal-line { display: block; position: relative; } .goal-line > .btn { position: absolute; z-index: 2; top: 6px; right: 0; margin: 0; }
+    .goal-line { display: block; position: relative; } .goal-list .goal-line > .btn.ghost { position: absolute; z-index: 2; top: 6px; right: 0; margin: 0; }
     .goal-line .lline > summary { padding-right: 0; } .goal-line .lline > summary > .icon:last-child { top: 20px; right: 50px; }
     .goal-line .ll-title { flex: 1 1 100%; padding-right: 84px; } .goal-kr .ll-title { flex: 1 1 100%; }
     .goal-line .gl-value { flex: none; font-size: 22px; } .gl-read { flex: 1; } .gl-range { flex: 1 1 100%; }

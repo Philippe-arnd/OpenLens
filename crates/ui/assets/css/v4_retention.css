@@ -8,6 +8,6 @@
     /* The weeks 1, 2, 4 and 6; the list under the table has them all. */
     .heat :is(th, td):is(:nth-child(2), :nth-child(5), :nth-child(7), :nth-child(n+9)) { display: none; }
     .coh-all { display: block; }
-    .rh-list .ll-title { flex: 1 1 60%; } .rh-n { order: 1; text-align: left; } .rh-line { flex: 1 0 70%; order: 1; } .rh-line:empty { display: none; } .rh-expected, .rh-people { flex: 0 0 auto; order: 2; color: var(--muted); }
+    .rh-list .ll-title { flex: 1 1 60%; } .rh-n { flex: none; } .rh-line { flex: 1 0 70%; order: 1; } .rh-line:empty { display: none; } .rh-expected, .rh-people { flex: 0 0 auto; order: 2; color: var(--muted); }
   }
 }

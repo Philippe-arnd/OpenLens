@@ -9,7 +9,7 @@ import { createRequire } from "node:module";
 import { plant as decide, walk } from "./decisions.mjs";
 import { dirname, join } from "node:path";
 import { plant } from "./screens-data.mjs";
-import { firstDays, mockups } from "./screens-mockups.mjs";
+import { cards, firstDays, mockups } from "./screens-mockups.mjs";
 import { ADMIN_PAGES, PROJECT_PAGES, eachState, withoutScript } from "./settings-states.mjs";
 
 // axe-core is injected by this test only (the dashboard ships no script).
@@ -377,6 +377,7 @@ if (after !== next || after === before) problems.push(`JS off: the Appearance fo
 await withoutScript(nj, server, problems);
 await noJs.close();
 console.log(`JS off: ${noJsPages.length} pages, ${forms} forms with a submit button, ${scriptControls} script controls hidden, theme ${before} -> ${after}`);
+await cards(browser, server, token, out, problems);
 await browser.close();
 
 if (problems.length) {

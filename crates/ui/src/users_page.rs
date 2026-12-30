@@ -295,7 +295,7 @@ pub fn users(v: &TeamView<'_>) -> Markup {
             @if let Some(n) = v.notice { (flash(n)) }
             @if let Some(l) = &v.link { (new_link(l)) }
             section.card.wide #team aria-labelledby="team-h" {
-                (card_head("team-h", "Team", None, html! {}))
+                (card_head("team-h", "Team", Some(html! { "Everyone who can sign in, what each may do, in which projects, and when they last came." }), html! {}))
                 (dialog_box(
                     &ActionDialog {
                         id: "invite",

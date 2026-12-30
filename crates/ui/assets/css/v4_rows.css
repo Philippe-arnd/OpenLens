@@ -43,7 +43,7 @@
   label.swrow { padding: 8px 0; } label.swrow:has(:disabled) { cursor: default; color: var(--muted); }
   .sw-word { flex: 0 0 24px; } .sw-word .on, .swrow :checked + .sw-word .off { display: none; } .swrow :checked + .sw-word .on { display: inline; }
   input[role=switch]:disabled { opacity: .5; cursor: default; }
-  .search-row { display: flex; flex-wrap: wrap; gap: 8px; margin: 0; } .search-row select { min-height: 36px; } .search-row input { flex: 1 1 220px; min-width: 0; max-width: 340px; min-height: 36px; }
+  .search-row { display: flex; gap: 8px; margin: 0; } .search-row:has(select) { flex-wrap: wrap; } .search-row select { min-height: 36px; } .search-row input { flex: 1 1 220px; min-width: 0; max-width: 340px; min-height: 36px; }
   .show-more { margin: 12px 0 0; }
   .danger-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 24px; padding: 14px 0; border-top: 1px solid var(--line-2); }
   .card.danger { margin-top: 16px; } .card.danger > h2 { margin: 0 0 6px; font-size: var(--step-1); } h2 + .danger-row { border-top: 0; }

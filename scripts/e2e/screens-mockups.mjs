@@ -75,7 +75,6 @@ const SCREENS = [
   ["HomeA3", P],
   ["HomeFirstDays", FEW],
   ["HomeA3Perf", `${P}?m=performance`],
-  ["HomeChurn", `${P}?m=churn`],
   ["HomeErrors", `${P}?m=errors`],
   ["HomeInfo", P, press(".kpi-info", "main .info-btn", "main button[popovertarget]"), "phone"],
   ["Ask", `${P}/ask`],
@@ -99,7 +98,6 @@ const SCREENS = [
   ["AcquisitionLifecycle", `${P}/acquisition?view=lifecycle`],
   ["Person", `${P}/people/u2`],
   ["Retention", `${P}/retention`],
-  ["Churn", `${P}/churn`, churned],
   ["Acquisition", `${P}/acquisition`],
   ["Revenue", `${P}/revenue`],
   ["Features", `${P}/features`],
@@ -126,9 +124,7 @@ const SCREENS = [
   ["AdminStatus", "/settings/status-page"],
   ["AdminAbout", "/settings/about"],
   ["AdminAudit", "/audit"],
-  // Late: the server reads the rules, the churn and the days of the cards in
-  // the background first.
-  ["NextActions", `${P}/actions`, drawn],
+  // Late: the server reads the rules and the churn in the background first.
   ["NextDetail", `${P}/actions`, press(".nc-open > summary")],
   ["NextWhy", `${P}/actions`, press("[popovertarget^=why-]")],
   ["NextHistory", `${P}/actions/history`],
@@ -188,6 +184,15 @@ export async function mockups(browser, server, token, out, problems) {
   }
   await ctx.close();
 }
+
+/** What the server counts in the background first: the churn, the curves of
+ * Next actions. To call last. */
+export const cards = (browser, server, token, out, problems) =>
+  each(browser, server, token, out, problems, [
+    ["Churn", `${P}/churn`, churned],
+    ["HomeChurn", `${P}?m=churn`],
+    ["NextActions", `${P}/actions`, drawn],
+  ]);
 
 /** Fills the fields of a form of a page and sends it. */
 async function send(tab, page, form, fields, problems) {

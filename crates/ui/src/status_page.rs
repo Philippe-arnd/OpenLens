@@ -402,7 +402,7 @@ pub(crate) fn status_page_card(p: &ProjectInfo<'_>, v: &StatusPageCard, of: Line
     };
     let lines = [
         Line {
-            note: "Off: the page, its data, its badge and its feed answer that they do not exist.",
+            note: if v.enabled { "" } else { "Off: the page, its data, its badge and its feed answer that they do not exist." },
             action: html! {
                 @if v.admin {
                     @if chosen { (crate::project_settings::switch_button(&action, "enabled", "Show a public status page", v.enabled)) }

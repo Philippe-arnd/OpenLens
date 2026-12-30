@@ -357,8 +357,8 @@ fn line(by: &str, r: &AcquisitionRow, most: i64, linked: bool) -> Markup {
         cells: html! {
             (line_title(name(by, r), &behind(by, r)))
             span.acq-n { strong.num { (compact(r.users)) } span.sr-only { " people" } (thin_bar(share(r.users, most), Tone::Use)) }
-            span.acq-ring { @if some { (ring(r.value_rate())) span.sr-only { " first success" } } @else { span.muted { "—" } } }
-            span.acq-back { @if some { span.num { (pct(share(r.returned, r.users))) } span.sr-only { " came back" } } @else { span.muted { "—" } } }
+            span.acq-ring { @if some { (ring(r.value_rate())) span.ll-name { " first success" } } @else { span.muted { "—" } } }
+            span.acq-back { @if some { span.num { (pct(share(r.returned, r.users))) } span.ll-name { " came back" } } @else { span.muted { "—" } } }
         },
         facts,
         actions: html! {},

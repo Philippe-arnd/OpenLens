@@ -21,7 +21,7 @@
   .sw-btn[aria-checked=true]::before { background: radial-gradient(circle 8px at 26px 50%, var(--surface) 95%, transparent) var(--ink); }
   .list-head { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 12px; margin: 0 0 16px; }
   .list-head .search-row { flex: 0 1 420px; }
-  .choice .icon { color: var(--muted); }
+  .pick .icon { color: var(--muted); }
   @media (min-width: 641px) { :is(.lline > summary, a.lline, .ll-row):has(> .ll-cell) { flex-wrap: nowrap; } .ll-name { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; } }
   @media (max-width: 640px) {
     .ll-names, .ll-names + .ll-switch { display: none; } .sw-btn { min-height: 44px; }

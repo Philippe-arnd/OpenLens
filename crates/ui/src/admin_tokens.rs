@@ -223,7 +223,7 @@ fn line(t: &TokenRow, v: &TokensView) -> Markup {
             div {
                 @match &t.last_used {
                     Some(at) => { (state("Used", Tone::Better)) " " (ago(at)) @if let Some(c) = &t.last_client { span.muted.small { " by " (c) } } }
-                    None => { (state("Never used", Tone::Quiet)) span.muted.small { ", made " (ago(&t.created_at)) } }
+                    None => { (state("Never used", Tone::Quiet)) div.muted.small { "Made " (ago(&t.created_at)) } }
                 }
             }
             a.btn.ghost.sm href=(crate::detail::confirm_item_href("/settings/tokens", Confirm::Revoke, &t.id)) { "Revoke…" }
@@ -277,7 +277,7 @@ pub fn tokens(v: &TokensView) -> Markup {
                 }
             }
             section.card.wide #tokens aria-labelledby="tokens-h" {
-                (card_head("tokens-h", "Tokens", None, html! {}))
+                (card_head("tokens-h", "Tokens", Some(html! { "A token lets an agent or a script use OpenLens, with the rights of its owner at most. Revoke one that nobody uses." }), html! {}))
                 (nobody_uses(v))
                 (create(v))
                 (by_owner(v))

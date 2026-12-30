@@ -79,7 +79,7 @@ fn came_from(t: Option<&FirstTouch>) -> Markup {
     let site = t.host.as_ref().or(t.source.as_ref());
     number(
         "Came from",
-        html! { (channel(&t.channel)) },
+        html! { span.p-word { (channel(&t.channel)) } },
         html! { @if let Some(h) = site { (h) } },
     )
 }
