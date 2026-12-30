@@ -249,7 +249,7 @@ fn every_feature_is_listed_by_area_and_the_markdown_says_the_same() {
         "Pay for the cart",
         "- **Health:** Most people use it.",
         "- **Numbers:** used by 40 of 50 active people · finished 60% (60 of 100 sessions) · 12 feedbacks, 4.2 / 5",
-        "- **Owner:** ana@example.com (Ana Lima)",
+        "- **Owner:** Ana Lima",
         "- **Targets:** completion 80% (not read yet)",
         "- **Tickets:** “Make paying faster” (closed, improved)",
         "## No area",
