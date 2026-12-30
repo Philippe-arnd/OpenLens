@@ -741,7 +741,8 @@ async fn the_settings_forms_post_the_fields_their_handlers_read() {
             .replace(openlens_ui::dialog_tag(), "")
             .replace(openlens_ui::palette_tag(), "")
             .replace(openlens_ui::filters_tag(), "")
-            .replace(openlens_ui::toast_tag(), "");
+            .replace(openlens_ui::toast_tag(), "")
+            .replace(openlens_ui::info_tag(), "");
         assert!(!page.contains(" style=") && !rest.contains("<script"));
     }
 }

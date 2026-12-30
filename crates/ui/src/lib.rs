@@ -57,6 +57,8 @@ pub use feedback_page::feedback_page;
 mod handbook;
 pub use handbook::handbook_page;
 mod icons;
+mod info_script;
+pub use info_script::{INFO_JS, info_file, info_src, info_tag};
 mod live;
 mod live_screens;
 mod maintainers;
