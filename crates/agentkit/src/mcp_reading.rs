@@ -211,7 +211,8 @@ pub(crate) const NOTES: &[(&str, &[&str])] = &[
     (
         "pages",
         &[
-            "Without `path`, per page: views, `all_visitors` (logged in or not), median scroll depth (%, -1 when unknown), the share of visits that reached half and the end of the page, and the 5 most clicked elements (label, feature, clicks, rage clicks). With `path`: `cells` as [column, row, clicks, rage] busiest first (a column is 1/`columns` of the viewport width, a row `row` page pixels), the clicks with a position and their median viewport width in px (`viewport`), clicks per viewport class (`viewports`), and the 20 most clicked elements.",
+            "Without `path`, per page: views, `all_visitors` (logged in or not), median scroll depth (%, -1 when unknown), the share of visits that reached half and the end of the page, and the 5 most clicked elements (label, feature, clicks, rage clicks). With `path`: `cells` as [column, row, clicks, rage] busiest first (a column is 1/`columns` of the viewport width, a row `row` page pixels), the clicks with a position and their median viewport width in px (`viewport`), clicks per viewport class (`viewports`), and the 20 most clicked elements, `at` the middle of their clicks (`x` a share of the width, `y` in page pixels).",
+            "With `path`, `scroll.tenths` is the share of the visits measured that reached 10%, 20%… of the page. `dead` is read from recordings, over its own `days` and `recordings`: `elements` null means that nothing was recorded or read (`note` says which), not that every click worked. An element without `at` is one that no counted click names.",
             "Read elements before pixels: dynamic pages move pixels, not elements. A `viewport` class (mobile < 768 px <= tablet < 1024 px <= desktop) filters clicks only: views and scroll count every device.",
         ],
     ),

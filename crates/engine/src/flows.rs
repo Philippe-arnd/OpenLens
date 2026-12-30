@@ -4,17 +4,21 @@
 //! (it reached a success event) or *exit*. A flow that starts at a chosen
 //! feature counts the successes from its first use on: one before it is not
 //! where that feature led. Per step, the widest [`WIDTH`] nodes are kept
-//! and the rest fold into *Other*.
+//! and the rest fold into *Other*. A session with more features than that
+//! ends in *goes on*: it did not stop there (#1440).
+//!
+//! [`Flow::paths`] counts how the sessions start, over their whole path.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use openlens_featuremap::FeatureMap;
 use openlens_query::QueryEngine;
 use serde::Serialize;
 
+use crate::accounts::MIN_USERS;
 use crate::keylist::among;
 use crate::whole::{ASK, whole};
-use crate::{Filters, Result, int, source, text};
+use crate::{Filters, PagePeriod, Result, int, source, text};
 
 /// Most steps shown.
 pub const DEPTH: usize = 5;
@@ -24,6 +28,12 @@ pub const WIDTH: usize = 8;
 pub const SUCCESS: &str = "✓ success";
 /// Node for a session that ended without one.
 pub const EXIT: &str = "exit";
+/// Node for a session with more than [`DEPTH`] features, and no success.
+pub const GOES_ON: &str = "goes on";
+/// Lengths of the starts counted in [`Flow::paths`], in features.
+const STARTS: [usize; 2] = [2, 3];
+/// Starts given, at most.
+pub const PATHS: usize = 10;
 /// Node for the folded rest of a step.
 pub const OTHER: &str = "Other";
 
@@ -40,6 +50,19 @@ pub struct FlowLink {
     pub sessions: i64,
 }
 
+/// How sessions start: their first features, in order.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Start {
+    /// 2 or 3 features.
+    pub features: Vec<String>,
+    /// Sessions that start with them, those that went on included: a longer
+    /// start never has more of them than the shorter one it begins with.
+    pub sessions: i64,
+    /// The people of these sessions. With anonymous users, those of an
+    /// average day.
+    pub people: i64,
+}
+
 /// A flow: nodes per step and the links between them.
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct Flow {
@@ -51,9 +74,14 @@ pub struct Flow {
     pub sessions: i64,
     /// Of which reached a success event.
     pub succeeded: i64,
-    /// Only part of the 30 days' sessions were read, each of them whole:
+    /// Only part of the period's sessions were read, each of them whole:
     /// one read does not return more (#1184).
     pub partial: bool,
+    /// The most taken starts of these sessions, 2 or 3 features long, the
+    /// most sessions first; the shorter first when equal.
+    pub paths: Vec<Start>,
+    /// Starts left out because fewer than 3 people took them.
+    pub paths_left_out: usize,
 }
 
 /// Which sessions and where they start.
@@ -71,33 +99,79 @@ pub struct FlowQuery {
 /// when it last succeeded (none: it never did).
 pub type Session = (Vec<String>, Option<usize>);
 
+/// The features of `session` in the flow `q` asks, repeats collapsed, and
+/// whether it succeeded; none when it is not in that flow.
+fn path_of((features, won): &Session, q: &FlowQuery) -> Option<(Vec<String>, bool)> {
+    let (start, ok) = match &q.from {
+        None => (0, won.is_some()),
+        Some(from) => {
+            let i = features.iter().position(|f| f == from)?;
+            (i, won.is_some_and(|used| used > i))
+        }
+    };
+    if q.to_success && !ok {
+        return None;
+    }
+    let mut path = features[start..].to_vec();
+    path.dedup();
+    (!path.is_empty()).then_some((path, ok))
+}
+
+/// The starts of `sessions` in the flow `q` asks, and how many are left out.
+/// `who`: the person of each session; `people`: how many a number of them is.
+fn starts(
+    sessions: &[Session],
+    who: &[String],
+    q: &FlowQuery,
+    people: impl Fn(i64) -> i64,
+) -> (Vec<Start>, usize) {
+    let mut taken: HashMap<Vec<String>, (i64, HashSet<&str>)> = HashMap::new();
+    for (session, person) in sessions.iter().zip(who) {
+        let Some((path, _)) = path_of(session, q) else {
+            continue;
+        };
+        for start in STARTS.iter().filter_map(|n| path.get(..*n)) {
+            let (n, by) = taken.entry(start.to_vec()).or_default();
+            *n += 1;
+            by.insert(person);
+        }
+    }
+    let all = taken.len();
+    let mut out: Vec<Start> = taken
+        .into_iter()
+        .map(|(features, (sessions, by))| Start {
+            features,
+            sessions,
+            people: people(by.len() as i64),
+        })
+        .filter(|s| s.people >= MIN_USERS)
+        .collect();
+    let left_out = all - out.len();
+    out.sort_by(|a, b| {
+        (b.sessions.cmp(&a.sessions))
+            .then(a.features.len().cmp(&b.features.len()))
+            .then(a.features.cmp(&b.features))
+    });
+    out.truncate(PATHS);
+    (out, left_out)
+}
+
 /// Fold sessions into a [`Flow`]. Pure, so it is tested without data.
 #[must_use]
 pub fn fold(sessions: &[Session], q: &FlowQuery) -> Flow {
     let mut paths: Vec<Vec<String>> = Vec::new();
     let mut succeeded = 0;
-    for (features, won) in sessions {
-        let (start, ok) = match &q.from {
-            None => (0, won.is_some()),
-            Some(from) => match features.iter().position(|f| f == from) {
-                Some(i) => (i, won.is_some_and(|used| used > i)),
-                None => continue,
-            },
+    for session in sessions {
+        let Some((mut path, ok)) = path_of(session, q) else {
+            continue;
         };
-        if q.to_success && !ok {
-            continue;
-        }
-        let mut path: Vec<String> = Vec::new();
-        for f in &features[start..] {
-            if path.last() != Some(f) {
-                path.push(f.clone());
-            }
-        }
-        if path.is_empty() {
-            continue;
-        }
+        let end = match (ok, path.len() > DEPTH) {
+            (true, _) => SUCCESS,
+            (false, true) => GOES_ON,
+            (false, false) => EXIT,
+        };
         path.truncate(DEPTH);
-        path.push(if ok { SUCCESS } else { EXIT }.to_owned());
+        path.push(end.to_owned());
         if ok {
             succeeded += 1;
         }
@@ -119,7 +193,7 @@ pub fn fold(sessions: &[Session], q: &FlowQuery) -> Flow {
         keep.push(
             v.iter()
                 .enumerate()
-                .filter(|(i, (n, _))| *i < WIDTH || *n == SUCCESS || *n == EXIT)
+                .filter(|(i, (n, _))| *i < WIDTH || is_end(n))
                 .map(|(_, (n, _))| (*n).to_owned())
                 .collect(),
         );
@@ -157,9 +231,8 @@ pub fn fold(sessions: &[Session], q: &FlowQuery) -> Flow {
             .map(|m| {
                 let mut v: Vec<(String, i64)> = m.into_iter().collect();
                 v.sort_by(|a, b| {
-                    let end = |n: &str| n == SUCCESS || n == EXIT;
-                    end(&a.0)
-                        .cmp(&end(&b.0))
+                    is_end(&a.0)
+                        .cmp(&is_end(&b.0))
                         .then(b.1.cmp(&a.1))
                         .then(a.0.cmp(&b.0))
                 });
@@ -169,22 +242,30 @@ pub fn fold(sessions: &[Session], q: &FlowQuery) -> Flow {
         links: out_links,
         sessions: paths.len() as i64,
         succeeded,
-        partial: false,
+        ..Flow::default()
     }
 }
 
-/// The flow of the last 30 days (sessions with at least one feature; past
-/// what one read returns, part of them, whole: [`Flow::partial`]).
+/// Whether the node `n` is where sessions end, and not a feature.
+fn is_end(n: &str) -> bool {
+    [SUCCESS, EXIT, GOES_ON].contains(&n)
+}
+
+/// The flow of `period` (sessions with at least one feature; past what one
+/// read returns, part of them, whole: [`Flow::partial`]).
+///
+/// # Errors
+/// A failed query, or a filter that is not acceptable.
 pub async fn flows(
     q: &QueryEngine,
     project: &str,
     map: Option<&FeatureMap>,
-    f: &Filters,
+    (f, period): (&Filters, &PagePeriod),
     fq: &FlowQuery,
 ) -> Result<Flow> {
     let q = &q.with_params(&f.params()?);
     let src = source(map);
-    let w = f.clause(30)?;
+    let w = period.clause(f)?;
     let successes: Vec<String> = map
         .map(|m| {
             m.features
@@ -195,17 +276,21 @@ pub async fn flows(
         .unwrap_or_default();
     let ok = among("event", successes.iter().map(String::as_str))?;
     let sql = format!(
-        "SELECT session_id, feature, CASE WHEN {ok} THEN 1 ELSE 0 END AS ok FROM {src} \
+        "SELECT session_id, on_day(distinct_id, timestamp) AS person, feature, \
+                CASE WHEN {ok} THEN 1 ELSE 0 END AS ok FROM {src} \
          WHERE {w} AND session_id IS NOT NULL AND (feature IS NOT NULL OR {ok}) \
          ORDER BY session_id, timestamp LIMIT {ASK}"
     );
     let (rows, partial) = whole(q.sql(project, &sql).await?, "session_id");
+    let daily = q.daily(project).await?;
     let mut sessions: Vec<Session> = Vec::new();
+    let mut who: Vec<String> = Vec::new();
     let mut current: Option<String> = None;
     for r in &rows {
         let sid = text(r, "session_id");
         if sid != current {
             sessions.push((Vec::new(), None));
+            who.push(text(r, "person").unwrap_or_default());
             current = sid;
         }
         let Some(last) = sessions.last_mut() else {
@@ -218,8 +303,12 @@ pub async fn flows(
             last.1 = Some(last.0.len());
         }
     }
+    let mean = |n| period.span().mean(daily, n);
+    let (paths, paths_left_out) = starts(&sessions, &who, fq, mean);
     Ok(Flow {
         partial,
+        paths,
+        paths_left_out,
         ..fold(&sessions, fq)
     })
 }
@@ -303,6 +392,46 @@ mod tests {
         assert_eq!(f.steps.len(), DEPTH + 1, "5 steps + the end");
     }
 
+    /// A session with more features than the flow has steps did not stop at
+    /// the last one shown (#1440).
+    #[test]
+    fn a_session_cut_at_the_last_step_goes_on() {
+        let five = ["a", "b", "c", "d", "e"];
+        let seven = ["a", "b", "c", "d", "e", "f", "g"];
+        let f = fold(&[s(&five, false), s(&seven, false)], &FlowQuery::default());
+        let mut ends = f.steps[DEPTH].clone();
+        ends.sort();
+        assert_eq!(ends, [(EXIT.to_owned(), 1), (GOES_ON.to_owned(), 1)]);
+        // One that succeeded further on reached its success all the same.
+        let f = fold(&[s(&seven, true)], &FlowQuery::default());
+        assert_eq!(f.steps[DEPTH], [(SUCCESS.to_owned(), 1)]);
+    }
+
+    #[test]
+    fn a_longer_start_never_has_more_sessions_than_a_shorter_one() {
+        let data = [
+            s(&["a", "a", "b", "c", "d"], false),
+            s(&["a", "b", "c"], true),
+            s(&["a", "b", "c"], false),
+            s(&["a", "b"], false),
+            s(&["b", "a"], false),
+            s(&["a"], false),
+        ];
+        let who = ["u1", "u2", "u3", "u3", "u4", "u5"].map(str::to_owned);
+        let (paths, left_out) = starts(&data, &who, &FlowQuery::default(), |n| n);
+        let start = |features: &[&str], sessions, people| Start {
+            features: features.iter().map(|f| (*f).to_owned()).collect(),
+            sessions,
+            people,
+        };
+        // One person went from b to a: left out, and said to be.
+        assert_eq!(left_out, 1);
+        assert_eq!(
+            paths,
+            [start(&["a", "b"], 4, 3), start(&["a", "b", "c"], 3, 3)]
+        );
+    }
+
     /// What a session did before the feature the flow starts at is not
     /// where that feature led it.
     #[tokio::test]
@@ -332,7 +461,9 @@ mod tests {
         let read = async |from: Option<&str>, to_success| {
             let from = from.map(str::to_owned);
             let asked = FlowQuery { from, to_success };
-            let f = flows(&q, "p", Some(&map), &Filters::default(), &asked).await;
+            let f = Filters::default();
+            let period = f.period(&q, "p", 30).await.unwrap();
+            let f = flows(&q, "p", Some(&map), (&f, &period), &asked).await;
             f.map(|f| (f.sessions, f.succeeded)).unwrap()
         };
         assert_eq!(read(None, false).await, (2, 2));
@@ -358,7 +489,8 @@ mod tests {
         for (max_rows, sessions, partial) in [(100, 4, false), (5, 2, true)] {
             let (_dir, q) = engine(&all, max_rows);
             let f = Filters::default();
-            let flow = flows(&q, "p", None, &f, &FlowQuery::default())
+            let period = f.period(&q, "p", 30).await.unwrap();
+            let flow = flows(&q, "p", None, (&f, &period), &FlowQuery::default())
                 .await
                 .unwrap();
             assert_eq!((flow.sessions, flow.partial), (sessions, partial));

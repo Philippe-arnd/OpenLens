@@ -6,7 +6,10 @@
 //! from the same facts; this file lays them out.
 
 use crate::*;
-use openlens_engine::handbook::{Entry, Handbook, health_words, numbers, targets_words};
+use openlens_engine::handbook::{
+    Entry, Handbook, goals_words, health_words, numbers, targets_words, use_words, waiting_words,
+    without_owner_words,
+};
 
 /// `s` with its `code` spans (between backticks) as code.
 fn with_code(s: &str) -> Markup {
@@ -47,6 +50,7 @@ pub fn handbook_page(p: &ProjectInfo<'_>, h: Option<&Handbook>, error: Option<&s
                         (h.features) " feature" @if h.features != 1 { "s" }
                         " · map version " (h.map_version) " · " (h.environment)
                     }
+                    @if let Some(w) = without_owner_words(&h.without_owner) { p.muted.small { (w) } }
                     @for n in &h.notes { p.muted.small { (with_code(n)) } }
                     @for a in &h.areas {
                         @let name = a.name.as_deref().unwrap_or("No area");
@@ -75,7 +79,10 @@ fn entry(p: &ProjectInfo<'_>, h: &Handbook, e: &Entry) -> Markup {
         dl.facts {
             dt { "Health" } dd { (health_words(h, e)) }
             @if let Some(x) = &e.health { dt { "Numbers" } dd { (numbers(x).join(" · ")) } }
+            dt { "Used by" } dd { (use_words(h, e)) }
             @if let Some(n) = &e.finding { dt { "Finding" } dd { (n.line()) } }
+            @if let Some(w) = waiting_words(e) { dt { "To decide" } dd { (w) } }
+            @if let Some(g) = goals_words(e) { dt { "Goals" } dd { (g) } }
             @if let Some(o) = &e.owner {
                 dt { "Owner" }
                 dd {
@@ -97,6 +104,10 @@ fn entry(p: &ProjectInfo<'_>, h: &Handbook, e: &Entry) -> Markup {
             @if !e.says.is_empty() {
                 dt { "Users call it" }
                 dd { @for (i, w) in e.says.iter().enumerate() { @if i > 0 { ", " } "“" (w) "”" } }
+            }
+            @if !e.routes.is_empty() {
+                dt { "Pages" }
+                dd { @for (i, r) in e.routes.iter().enumerate() { @if i > 0 { ", " } code { (r) } } }
             }
             @if let Some(ok) = &e.success { dt { "Success" } dd { code { (ok) } } }
             @if !targets.is_empty() { dt { "Targets" } dd { (targets.join(" · ")) } }
@@ -149,6 +160,7 @@ mod tests {
     owner: product
     purpose: Pay for the cart
     success: paid
+    entry: { routes: ['/pay'] }
     cadence: weekly
     says: [pay]
     targets: { completion: 0.8 }
@@ -159,12 +171,15 @@ mod tests {
         .map
         .expect("a valid map");
         let history = openlens_engine::inforce::History::default();
+        let waiting = std::collections::BTreeMap::from([("checkout".to_owned(), 2)]);
         let h = build(&Sources {
             project: "p1",
             environment: "production",
             map: &map,
             version: 2,
             health: None,
+            goals: None,
+            waiting: Some(&waiting),
             tickets: &[],
             findings: &Ok(std::collections::BTreeMap::new()),
             history: &history,
@@ -185,8 +200,24 @@ mod tests {
             "“pay”",
             "completion 80% (not read yet)",
             "<code>owner</code>",
+            "<code>/pay</code>",
+            "2 recommendations wait for a decision",
+            "The goals could not be read now.",
+            "Without an owner: Settings.",
+            "<dt>Used by</dt>",
         ] {
             assert!(html.contains(part), "{part} missing:\n{html}");
+        }
+
+        // The Markdown is written from the same facts.
+        for part in [
+            "/pay",
+            "2 recommendations wait for a decision",
+            "The goals could not be read now.",
+            "Without an owner: Settings.",
+            "Used by",
+        ] {
+            assert!(h.markdown.contains(part), "{part} missing:\n{}", h.markdown);
         }
 
         // No map: why, and the way to the feature map.
