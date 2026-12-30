@@ -300,7 +300,17 @@ The same test on the last commit of 0.20 (`b2559448`), one run for each size ([r
 | Time the server waited for the disk | none | 0 % | 0 % | 0 % |
 
 - **At 68 M, one target is still missed:** the age of the live numbers, by ten seconds. The filtered board meets its own, with little to spare: a machine as slow as that of the third column would miss it.
-- **Midnight UTC costs a large app more than the rest of the day.** The server read some pages from the events again, and one more day was rolled up. The memory peak came during the traffic of that run, and in neither of the others. Which of the jobs of midnight takes it is not known yet.
+- **Midnight UTC costs a large app more than the rest of the day.** The server read some pages from the events again, and made the daily tables of one more day. One of them, `person_day`, took the memory of the third column.
+
+**Closing a day** had never been measured: the generator made the tables of every closed day. The test now leaves the last one to the server. At 68 M, a day of 750,000 events, on the whole of 0.21, before and after that table was counted another way ([before](https://github.com/Philippe-arnd/OpenLens/actions/runs/52654512309), [after](https://github.com/Philippe-arnd/OpenLens/actions/runs/52658796289)):
+
+| The daily tables of one day | Before | After |
+| --- | --- | --- |
+| Peak memory of the server, `person_day` | **926 MB** | 240 MB |
+| Peak memory of the server, all nine tables | **926 MB** | 277 MB |
+| Time, `person_day` | 2.5 s | 0.25 s |
+
+The second machine was about 1.3 times faster than the first, on the queries that both ran. Its disk was slow: one small write in a hundred took over 162 ms outside the server too, and one capture in a hundred over 142 ms. On the other machines the same probe reads 1.3 to 1.6 ms, and the capture about 4 ms.
 
 The same app when 90 % of the people are measured anonymously, each with an id that changes every day ([run 52600477586](https://github.com/Philippe-arnd/OpenLens/actions/runs/52600477586)):
 
