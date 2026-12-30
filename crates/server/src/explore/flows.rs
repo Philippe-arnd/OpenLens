@@ -152,7 +152,6 @@ pub(crate) async fn api_flows(
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::unwrap_used)]
     use super::*;
 
     /// A form of the page sends the feature and the two days under the same

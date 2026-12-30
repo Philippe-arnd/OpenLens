@@ -1,8 +1,6 @@
 //! The HTML of the Monday email: what it holds, what it never does, and that
 //! no page uses it.
 
-#![allow(clippy::unwrap_used)]
-
 use super::*;
 use openlens_engine::digest_week::{DecisionsWeek, FeedbackWeek};
 use openlens_engine::owners::OwnedFeature;

@@ -228,7 +228,6 @@ pub(super) fn flag_said(now: &Flag, enabled: Option<bool>, rollout: Option<u8>) 
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::unwrap_used)]
     use super::*;
 
     #[test]

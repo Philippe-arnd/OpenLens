@@ -1,8 +1,6 @@
 //! The digest's page: its cards, what each part says when it was not read,
 //! and what a share link never shows.
 
-#![allow(clippy::unwrap_used)]
-
 use super::*;
 use openlens_engine::digest_week::{
     AccountsWeek, DecisionsWeek, FeedbackWeek, FrictionLine, ReleasesWeek, VitalChange,

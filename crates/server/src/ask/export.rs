@@ -78,7 +78,6 @@ fn curve(md: &mut String, c: &AskChart) {
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::unwrap_used)]
     use super::*;
 
     #[test]
