@@ -104,6 +104,10 @@ fn mark_sql(key: &str, answer: &str, surveys: &[Survey], params: &mut Params) ->
         whens.push_str(&format!(" WHEN {key} IN ({}) THEN false", texts.join(", ")));
     }
     let any = MARKS.map(|m| format!("'{m}'")).join(", ");
+    if whens.is_empty() {
+        // `CASE` takes one condition at least: a project without a survey.
+        return Ok(format!("{answer} IN ({any})"));
+    }
     Ok(format!("CASE{whens} ELSE {answer} IN ({any}) END"))
 }
 
