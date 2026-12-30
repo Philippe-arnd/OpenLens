@@ -13,7 +13,7 @@ pub(crate) struct Delta {
 }
 
 /// `d` with its sign, a real minus.
-fn signed(d: f64, decimals: usize) -> String {
+pub(super) fn signed(d: f64, decimals: usize) -> String {
     format!("{d:+.decimals$}").replacen('-', "−", 1)
 }
 

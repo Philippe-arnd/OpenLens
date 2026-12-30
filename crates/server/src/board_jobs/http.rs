@@ -156,7 +156,7 @@ pub(crate) async fn page(
             &p,
             &job.filters,
             &host,
-            (v.admin, crate::setup::shown_to(&v), None),
+            (v.admin, crate::setup::shown_to(&v)),
             Ok(done.board.clone()),
             job.params
                 .iter()

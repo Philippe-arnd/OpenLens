@@ -13,14 +13,12 @@ mod agent_visitors;
 mod charts;
 mod features;
 mod findings;
-mod friction;
-mod in_flight;
 mod lifecycle;
 mod measures;
+pub(crate) mod moved;
 mod notices;
-mod now;
 mod seen;
-mod since;
+pub(crate) mod since;
 mod states;
 mod tasks;
 mod tiles;
@@ -29,6 +27,9 @@ mod visitors;
 pub(crate) use charts::{bar_with, barcell, tenth};
 // The board's deltas, also on the Releases page (#549).
 pub(crate) use tiles::{Kpi, delta, delta_mark, kpi_tile, relative};
+// The blocks of Home that other pages show (#1317).
+pub use findings::findings_section;
+pub use moved::FromHome;
 
 /// The board page before its content (#301): the layout and a waiting
 /// panel, sent while a cold board is computed. `wait`: the seconds the
@@ -93,19 +94,10 @@ pub fn board(
                         (long_line(at, &["active people"], &f.tz))
                     }
                 }
-                @if let Some(s) = &b.since_visit { (since::strip(p.id, f, s)) }
                 (notices::notices(p.id, b))
-                (now::strip(p.id, f, b))
                 (measures::measures(p.id, f, b, open))
-                (seen::seen(b))
-                (findings::findings(p.id, f, b))
                 (features::features(p, f, b))
                 (notices::last_line(p.id, f, b, crate::shell::waiting_in(p.id)))
-                (friction::frictions(p.id, f, b))
-                (in_flight::in_flight(p.id, b))
-                (lifecycle::lifecycle(b))
-                (visitors::visitors(b))
-                (agent_visitors::agent_visitors(b))
             }
         },
     )

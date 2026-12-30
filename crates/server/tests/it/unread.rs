@@ -44,14 +44,17 @@ async fn a_shared_board_says_what_it_could_not_read_and_is_not_kept() {
     assert_eq!(s, StatusCode::OK);
     openlens_server::flush_now(&h.state).unwrap();
     let link = board_link(&h).await;
-    h.state.meta.lose_table_for_tests("flags").unwrap();
+    h.state.meta.lose_table_for_tests("findings").unwrap();
     // Twice: the first one was not kept.
     for _ in 0..2 {
         let r = get(&h, &link, None, false).await;
         assert_eq!(r.status(), StatusCode::OK, "the rest of the board shows");
         assert_eq!(r.headers()["cache-control"], "no-store");
         let html = body_text(r).await;
-        assert!(html.contains("The flags could not be read now"), "{html}");
+        assert!(
+            html.contains("The findings could not be read now"),
+            "{html}"
+        );
         assert!(!html.contains("no such table"), "never why");
     }
     h.state.meta.lose_table_for_tests("share_links").unwrap();

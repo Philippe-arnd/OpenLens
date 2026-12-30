@@ -85,10 +85,21 @@ pub(crate) async fn page(
             ..openlens_ui::OrdersView::default()
         });
     let orders = openlens_ui::orders_section(&info(&p), &orders);
+    // Every open finding (#1148, #1317), read now, with the names and the
+    // measures that Home counted last: nothing is counted for this page.
+    let zone = crate::auth::tz_for(&state, &headers);
+    let kept = crate::boards::kept_default(&state, &p, Some(&zone)).await;
+    let mut board = kept.board.map(|(b, _)| (*b).clone()).unwrap_or_default();
+    let f = openlens_engine::Filters::default();
+    board.read_findings(&state.meta, &p.id, &f.environment, &zone);
+    let below = maud::html! {
+        (openlens_ui::findings_section(&p.id, &f, &board))
+        (orders)
+    };
     match cmd::inbox(&state, &p.id).await {
         Ok(out) => html_page(
             StatusCode::OK,
-            openlens_ui::next_actions(&info(&p), &out, v.admin, &orders),
+            openlens_ui::next_actions(&info(&p), &out, v.admin, &below),
         ),
         Err(e) => {
             let title = "Next actions are not available now";

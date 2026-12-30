@@ -94,6 +94,7 @@ pub fn audience(
     a: &openlens_engine::Audience,
     geo: bool,
     accounts: Option<&openlens_engine::accounts::Accounts>,
+    home: &FromHome,
 ) -> Markup {
     // With anonymous users, the counts are averages rounded to whole people:
     // the shares are made before that (D-322).
@@ -189,6 +190,7 @@ pub fn audience(
                     (list("aud-screens", "Screens", shares(|a| &a.screens), None))
                 }
                 @if let Some(x) = accounts { (accounts::section(p.id, f, x)) (teams::section(x)) }
+                (crate::board::moved::audience(home))
             }
         },
     )
@@ -211,6 +213,7 @@ pub fn acquisition(
     rows: &[openlens_engine::AcquisitionRow],
     by: &str,
     last: bool,
+    home: &FromHome,
 ) -> Markup {
     let touch = if last { "last" } else { "first" };
     // A tab keeps the page's filters (environment, role, release, team).
@@ -316,6 +319,7 @@ pub fn acquisition(
                         } } },
                     }.render())
                 }
+                (crate::board::moved::acquisition(home))
             }
         },
     )
@@ -377,6 +381,7 @@ pub fn revenue(
             div.board.people {
                 (head("Revenue", html! { "Amounts carried by success events (" code { "revenue" } " or " code { "value" } ", with an optional " code { "currency" } "), last 30 days, " strong { (f.environment) } "." }))
                 @if let Some(x) = subscriptions { (recurring::section(x)) }
+                (crate::board::moved::plans(b))
                 @match r {
                     None if subscriptions.is_some() => {}
                     // One explained empty state (#544): which event, with the snippet.

@@ -196,10 +196,10 @@ async fn a_board_keeps_the_date_of_the_first_payment() {
     assert!(first().is_some_and(|at| at > before), "{:?}", first());
 }
 
-/// The time of the last event is read with the board: read on every page,
-/// it cost a cached page a query over the day's events.
+/// The time of the last event is on Uptime alone (#1317): read on every
+/// Home, it cost a cached page a query over the day's events.
 #[tokio::test]
-async fn a_cached_board_page_keeps_its_last_event() {
+async fn the_last_event_is_on_uptime_and_not_on_home() {
     let h = harness();
     let owner = login_cookie(&h).await;
     let seen = |at: chrono::DateTime<chrono::Utc>| {
@@ -215,15 +215,10 @@ async fn a_cached_board_page_keeps_its_last_event() {
     let (status, _) = post(&h, "/capture", old, false).await;
     assert_eq!(status, StatusCode::OK);
     openlens_server::flush_now(&h.state).unwrap();
-    let first = body_text(get(&h, "/p/default", Some(&owner), false).await).await;
-    assert!(first.contains("no event since"), "silent for 3 hours");
-
-    // A row written behind the cache's back, as above.
-    let (status, _) = post(&h, "/capture", seen(now), false).await;
-    assert_eq!(status, StatusCode::OK);
-    h.state.writer.lock().unwrap().flush().unwrap();
-    let second = body_text(get(&h, "/p/default", Some(&owner), false).await).await;
-    assert!(second.contains("no event since"), "no event read again");
+    let page = async |uri| body_text(get(&h, uri, Some(&owner), false).await).await;
+    assert!(!page("/p/default").await.contains("ast event"));
+    let uptime = page("/p/default/uptime").await;
+    assert!(uptime.contains("Last event received: "), "{uptime}");
 }
 
 /// D-373: the default period ends yesterday, so new events of today read its

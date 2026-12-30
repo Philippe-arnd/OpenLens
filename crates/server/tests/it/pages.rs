@@ -115,11 +115,8 @@ async fn feature_map_put_refuses_errors_and_stores_valid_maps() {
             .unwrap(),
     )
     .to_string();
-    assert!(html.contains("Feature map v1"));
-    assert!(
-        html.contains("Not used in"),
-        "search is declared but unused"
-    );
+    let map = super::home_blocks::page_with(&h, "/p/default/map", &cookie, "Not used in").await;
+    assert!(map.contains("Version 1") && map.contains("/p/default/features/search"));
     // The roles to filter by are the map's: the raw `owner` is its `admin`.
     assert!(html.contains(r#"value="admin""#), "owner resolves to admin");
     assert!(!html.contains(r#"value="owner""#), "no raw role left");

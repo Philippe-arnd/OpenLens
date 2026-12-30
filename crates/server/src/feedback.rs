@@ -124,15 +124,24 @@ pub(crate) async fn page(
         limit: None,
     };
     let caller = crate::commands::caller(&state, &headers);
-    let (read, map) = futures::join!(
+    // How people feel is a number of Home (#1317), over its period.
+    let tz = auth::tz_for(&state, &headers);
+    let mut f = openlens_engine::Filters {
+        tz: tz.clone(),
+        ..openlens_engine::Filters::default()
+    };
+    if let Some(env) = &input.environment {
+        f.environment.clone_from(env);
+    }
+    let map = crate::load_map(&state, &p.id).await;
+    let (read, home) = futures::join!(
         List::run(&state, &caller, input),
-        crate::load_map(&state, &p.id)
+        crate::boards::from_home(&state, &p.id, &f, map.as_ref().map(|(m, v)| (m, *v)))
     );
     let names: Vec<(String, String)> = map
         .map(|(m, _)| m.features.into_iter().map(|f| (f.key, f.name)).collect())
         .unwrap_or_default();
     let error = read.as_ref().err().map(ToString::to_string);
-    let tz = auth::tz_for(&state, &headers);
     // The themes' switch, for admins (#1127).
     let themes = caller
         .detail
@@ -146,6 +155,7 @@ pub(crate) async fn page(
             &tz,
             error.as_deref(),
             themes.as_ref(),
+            &home,
         ),
     )
 }

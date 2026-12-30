@@ -39,11 +39,12 @@ pub(crate) async fn audience(
     crate::streamed::page(shell, async move {
         let map = crate::load_map(&state, &p.id).await;
         let caller = Caller::default();
-        let (b, a, accounts) = tokio::join!(
+        let (b, a, accounts, home) = tokio::join!(
             filter_bar(&state, &p.id, &f, map.as_ref().map(|(m, _)| m)),
             cmd::GetAudience::run(&state, &caller, filtered(&p, &f)),
             // Account health, shown when the app sends `account` (#719).
-            crate::accounts::of_project(&state, &p.id, &f.environment, sort.as_deref())
+            crate::accounts::of_project(&state, &p.id, &f.environment, sort.as_deref()),
+            crate::boards::from_home(&state, &p.id, &f, map.as_ref().map(|(m, v)| (m, *v)))
         );
         let info = openlens_ui::ProjectInfo {
             id: &p.id,
@@ -60,6 +61,7 @@ pub(crate) async fn audience(
                     &a,
                     crate::audience::has_geo(),
                     accounts.as_ref(),
+                    &home,
                 ),
             ),
             (Err(e), _) => cant_show(&e.to_string()),

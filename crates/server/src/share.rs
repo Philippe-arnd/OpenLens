@@ -265,11 +265,10 @@ pub(crate) async fn view(
                 else {
                     return unread();
                 };
-                // The status strip's App and Incidents cells (#614).
-                b.alerts = Some(openlens_engine::commands::alerts::status_kept(
+                // An open incident has a line (#1316).
+                b.alerts = Some(openlens_engine::commands::alerts::status(
                     &state.meta,
                     &p.id,
-                    b.alerts.as_ref(),
                 ));
                 b.in_flight =
                     openlens_engine::commands::in_flight::in_flight(&state.meta, &p.id, &b);

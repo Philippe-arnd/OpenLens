@@ -112,8 +112,8 @@ async fn the_digest_without_a_project_has_a_section_per_project() {
     );
 }
 
-/// #1148 (D-212): what an agent records over MCP reads the same on the
-/// board, in the digest and in the portfolio. Before it, each says that
+/// #1148 (D-212): what an agent records over MCP reads the same in Next
+/// actions, in the digest and in the portfolio. Before it, each says that
 /// nobody analysed the app, and still gives its numbers. A page without a
 /// login keeps the conclusion and its date only.
 #[tokio::test(flavor = "multi_thread")]
@@ -124,13 +124,14 @@ async fn a_finding_reads_the_same_everywhere_and_a_share_names_no_one() {
     post(&h, "/capture", batch(&h.key), false).await;
     openlens_server::flush_now(&h.state).unwrap();
     let owner = login_cookie(&h).await;
-    let pages = ["/p/default", "/p/default/digest", "/portfolio"];
+    let pages = ["/p/default/actions", "/p/default/digest", "/portfolio"];
     for page in pages {
         let html = body_text(get(&h, page, Some(&owner), false).await).await;
         assert!(html.contains("Not analysed yet"), "{page}: {html}");
         assert!(!html.contains("Next step"), "{page}: {html}");
     }
     let board = body_text(get(&h, "/p/default", Some(&owner), false).await).await;
+    assert!(board.contains("Not analysed yet"), "{board}");
     for part in ["m-people", "m-churn", "m-errors", "m-performance"] {
         assert!(board.contains(&format!("id=\"{part}\"")), "{part}");
     }
@@ -173,9 +174,16 @@ async fn a_finding_reads_the_same_everywhere_and_a_share_names_no_one() {
         "{md}"
     );
 
+    let home = body_text(get(&h, "/p/default", Some(&owner), false).await).await;
+    assert!(home.contains("Last analysis: ") && home.contains("weekly review"));
     for kind in ["board", "digest"] {
         let view = super::mood::shared(&h, &owner, kind).await;
-        assert!(view.contains("The app: problem"), "{kind}: {view}");
+        // The findings are on Next actions; a shared Home has the date.
+        assert_eq!(
+            view.contains("The app: problem"),
+            kind == "digest",
+            "{view}"
+        );
         assert!(view.contains("Last analysis: "), "{kind}: {view}");
         for secret in [REASON, NEXT, "weekly review"] {
             assert!(!view.contains(secret), "{secret} on a shared {kind}");

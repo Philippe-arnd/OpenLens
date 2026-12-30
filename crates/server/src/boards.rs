@@ -242,6 +242,41 @@ pub(crate) async fn board(
     Ok(with_revenue(state, project, f, map).await?.0)
 }
 
+/// How long a page waits for the board of Home before it shows the rest.
+const SOON: Duration = Duration::from_millis(800);
+
+/// The board of Home for the environment, the role and the release of `f`,
+/// for a page that shows a block of it beside its own numbers (#1317). It is
+/// the kept one when Home has the same filters. A page does not wait for a
+/// cold one: it goes on in the background, for the next time.
+pub(crate) async fn from_home(
+    state: &AppState,
+    project: &str,
+    f: &Filters,
+    map: Option<(&FeatureMap, i64)>,
+) -> openlens_ui::FromHome {
+    use openlens_ui::FromHome;
+    let f = Filters {
+        window: Window::DEFAULT_PAGE,
+        ..f.clone()
+    };
+    let map = map.map(|(m, v)| (m.clone(), v));
+    let (state, id) = (state.clone(), project.to_owned());
+    let read = tokio::spawn(async move {
+        let m = map.as_ref().map(|(m, v)| (m, *v));
+        board(&state, &id, &f, m).await
+    });
+    match tokio::time::timeout(SOON, read).await {
+        Ok(Ok(Ok(b))) => FromHome::Read(Box::new(b)),
+        Ok(Ok(Err(err))) => FromHome::Unread(openlens_engine::UnreadReason::of(&err)),
+        Ok(Err(err)) => {
+            tracing::warn!(project, %err, "board of Home not read");
+            FromHome::Unread(openlens_engine::UnreadReason::Error)
+        }
+        Err(_) => FromHome::BeingCounted,
+    }
+}
+
 /// [`board`] and the revenue of the same filters (#231), from the cache
 /// when possible: the revenue query reads 30 days of properties, so
 /// running it on every board page made a cached board page as slow as a
@@ -371,11 +406,8 @@ async fn compute(
         .await
     };
     let long = openlens_engine::Long::of(&state.query, project, f, map.map(|(_, v)| v)).await;
-    // The newest release compared, for the status strip and the lead (#614,
-    // #615): read with the board, so the page reads it from the cache too.
-    // The app's status too, for its last event: read on every page, it cost
-    // a cached board page a query over the day's events, as the feedback
-    // did (#791). The page reads the rest of the status again.
+    // The newest release compared, beside the finding on it (#615): read with
+    // the board, so a page reads it from the cache too.
     let blocks = async {
         tokio::join!(
             Box::pin(openlens_engine::board_reusing(
@@ -404,14 +436,11 @@ async fn compute(
                 let tile =
                     openlens_engine::commands::accounts::tile(state, project, &f.environment);
                 long.read("accounts", tile).await
-            }),
-            Box::pin(openlens_engine::commands::alerts::status_now(
-                state, project
-            ))
+            })
         )
     };
     let (blocks, own) = openlens_query::timed(Box::pin(blocks)).await;
-    let (board, revenue, latest, frictions, accounts, status) = blocks;
+    let (board, revenue, latest, frictions, accounts) = blocks;
     let revenue = revenue.map_err(|err| {
         tracing::warn!(project, %err, "revenue not computed");
         err.to_string()
@@ -463,7 +492,6 @@ async fn compute(
     board.accounts = accounts;
     board.unread_beside = unread_beside;
     board.long_computed_at = long.oldest();
-    board.alerts = Some(status);
     // The week's feedback per feature for the findings (#718), read only
     // when a map names features. Kept with the board, as the
     // revenue is (#480): read on every page, it made a cached board page
