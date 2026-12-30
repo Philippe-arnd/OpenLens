@@ -24,6 +24,8 @@ const browser = await chromium.launch();
 const ctx = await browser.newContext({ viewport: { width: 1360, height: 900 }, deviceScaleFactor: 2, reducedMotion: "reduce" });
 const tab = await ctx.newPage();
 const problems = [];
+// A step that throws must not hide what was found before it.
+process.on("uncaughtExceptionMonitor", () => console.error(problems.join("\n")));
 tab.on("console", (m) => m.type() === "error" && problems.push(`${tab.url()}: ${m.text()}`));
 tab.on("pageerror", (e) => problems.push(`${tab.url()}: ${e.message}`));
 
@@ -189,7 +191,7 @@ const se = await phone.newPage();
 await se.setViewportSize({ width: 375, height: 667 });
 await se.goto(`${server}/theme/light`);
 await se.goto(`${server}/p/default/map`);
-const featureHref = await se.evaluate(() => document.querySelector("main a[href*='/features/']")?.getAttribute("href") ?? "");
+const featureHref = await se.evaluate(() => document.querySelector("main a[href*='/features/']:not([href*='map.yaml'])")?.getAttribute("href") ?? "");
 const phonePages = ["/p/default", featureHref || "/p/default/map", "/p/default/settings", "/setup"];
 for (const p of phonePages) {
   await se.goto(`${server}${p}`);
