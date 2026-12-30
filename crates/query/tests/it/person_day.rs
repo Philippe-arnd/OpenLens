@@ -60,6 +60,15 @@ fn seed(root: &std::path::Path) {
     identify.received_at = identify.timestamp;
     identify.properties = r#"{"$anon_distinct_id":"anon-1"}"#.into();
     evs.push(identify);
+    // In no session: they are events, and no session.
+    for i in 0..2 {
+        let mut e = crate::ev("a", "admin", 0);
+        e.uuid = format!("no-session-{i}");
+        e.distinct_id = "bob".into();
+        e.timestamp = format!("2026-03-02T2{i}:00:00Z").parse().unwrap();
+        e.received_at = e.timestamp;
+        evs.push(e);
+    }
     w.append(&evs).unwrap();
     w.flush().unwrap();
 }
@@ -153,6 +162,19 @@ async fn assert_matches_events(q: &QueryEngine) {
             "SELECT date, person, release, role, feature, interactions, \
              first_interaction_ts, last_interaction_ts \
              FROM person_day ORDER BY 1, 2, 3, 4, 5"
+                .to_owned(),
+        ),
+        // The people of each event, counted in the same way.
+        (
+            format!(
+                "SELECT date_part('epoch', date_bin(INTERVAL '{} minutes', timestamp, TIMESTAMP '1970-01-01T00:00:00Z')) \
+                 AS bucket, release, role, event, feature, count(*) AS events, \
+                 count(DISTINCT distinct_id) AS persons \
+                 FROM events GROUP BY 1, 2, 3, 4, 5 ORDER BY 1, 2, 3, 4, 5",
+                rollup::BUCKET_MINUTES
+            ),
+            "SELECT date_part('epoch', bucket) AS bucket, release, role, event, feature, events, persons \
+             FROM metric_q ORDER BY 1, 2, 3, 4, 5"
                 .to_owned(),
         ),
     ];
